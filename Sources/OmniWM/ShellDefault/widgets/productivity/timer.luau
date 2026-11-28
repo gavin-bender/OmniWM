@@ -67,6 +67,14 @@ function timer.read(ctx)
     end
     return record, math.ceil(seconds)
 end
+function timer.selectRound(round)
+    if record.mode ~= "Pomodoro" or record.round == round then return end
+    record.round = round
+    if record.phase ~= "Focus" and not record.deadline and not record.remaining then
+        record.phase = if round == 4 then "Long break" else "Break"
+    end
+    save()
+end
 function timer.mode(mode)
     if mode == record.mode then return end
     if record.ready then omniwm.run("ringtone stop") end

@@ -161,6 +161,9 @@
     "Start focus session" : {
       "extractionState" : "manual"
     },
+    "Select round %lld" : {
+      "extractionState" : "manual"
+    },
     "Ping my iPhone" : {
       "extractionState" : "manual"
     },

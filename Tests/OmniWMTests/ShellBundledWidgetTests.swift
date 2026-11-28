@@ -432,6 +432,39 @@ final class ShellBundledWidgetTests: XCTestCase {
         try startNext("Start break")
     }
 
+    func testProductivitySelectRoundDuringFocusAndBeforeBreak() throws {
+        let bundled = try ShellRenderedWidget.bundledSource("productivity")
+        let source = bundled.main + """
+
+        local controls = popout
+        function popout(ctx)
+            return ui.column{ controls(ctx), ui.box{ help = "Expire", onClick = function(next)
+                timer.read(next).deadline = os.time() - 1
+                timer.toggle(next)
+            end } }
+        end
+        """
+        let widget = try ShellRenderedWidget(name: "productivity", source: source, modules: bundled.modules, chunk: bundled.chunk)
+        widget.render(ShellBarData())
+        @discardableResult func click(_ label: String) throws -> [String] {
+            let button = try XCTUnwrap(widget.renderPopout().first { widget.text.string($0.content.help) == label })
+            return widget.invoke(button.content.action, view: OMNI_VIEW_POPOUT)
+        }
+        try click("Start")
+        XCTAssertTrue(try click("Select round 4").isEmpty)
+        _ = widget.renderPopout()
+        XCTAssertTrue(widget.strings(OMNI_VIEW_POPOUT).contains("Pause"))
+        try click("Expire")
+        _ = widget.renderPopout()
+        XCTAssertTrue(widget.strings(OMNI_VIEW_POPOUT).contains("15:00"))
+        try click("Select round 2")
+        _ = widget.renderPopout()
+        XCTAssertTrue(widget.strings(OMNI_VIEW_POPOUT).contains("5:00"))
+        try click("Timer")
+        _ = widget.renderPopout()
+        XCTAssertFalse(widget.strings(OMNI_VIEW_POPOUT).contains("Select round 2"))
+    }
+
     func testProductivityPhoneToggleReschedulesAndCancels() throws {
         let widget = try ShellRenderedWidget("productivity")
         widget.render(ShellBarData())
