@@ -339,12 +339,14 @@ final class ShellBundledWidgetTests: XCTestCase {
             let labels = nodes.map { text.string($0.text) }
             let tasks = try XCTUnwrap(labels.firstIndex(of: "Today in Notion"))
             let timer = try XCTUnwrap(labels.firstIndex(of: "25:00"))
+            let total = try XCTUnwrap(labels.firstIndex(of: "Completed Pomodoros · 0"))
             let radio = try XCTUnwrap(labels.firstIndex(of: "Lofi hip hop radio"))
             XCTAssertTrue(labels.contains("Notion Settings"))
             XCTAssertEqual(ShellAction("shell settings widget"), .widgetSettings(.widget))
             XCTAssertEqual(ShellAction("shell settings permissions"), .widgetSettings(.permissions))
             XCTAssertLessThan(tasks, timer)
-            XCTAssertLessThan(timer, radio)
+            XCTAssertLessThan(timer, total)
+            XCTAssertLessThan(total, radio)
             XCTAssertTrue(labels.contains("Start"))
         })
     }
@@ -469,15 +471,59 @@ final class ShellBundledWidgetTests: XCTestCase {
         try assertDots(round: 4)
         _ = widget.renderPopout()
         XCTAssertTrue(widget.strings(OMNI_VIEW_POPOUT).contains("Pause"))
+        XCTAssertTrue(widget.strings(OMNI_VIEW_POPOUT).contains("Completed Pomodoros · 0"))
         try click("Expire")
         _ = widget.renderPopout()
         XCTAssertTrue(widget.strings(OMNI_VIEW_POPOUT).contains("15:00"))
+        XCTAssertTrue(widget.strings(OMNI_VIEW_POPOUT).contains("Completed Pomodoros · 1"))
         try click("Next round")
         _ = widget.renderPopout()
         XCTAssertTrue(widget.strings(OMNI_VIEW_POPOUT).contains("5:00"))
+        try click("Start")
+        try click("Expire")
         try click("Timer")
         _ = widget.renderPopout()
         XCTAssertFalse(widget.strings(OMNI_VIEW_POPOUT).contains("Next round"))
+        try click("Start")
+        try click("Expire")
+        try click("Pomodoro")
+        _ = widget.renderPopout()
+        XCTAssertTrue(widget.strings(OMNI_VIEW_POPOUT).contains("Completed Pomodoros · 1"))
+        try click("Start")
+        try click("Expire")
+        _ = widget.renderPopout()
+        XCTAssertTrue(widget.strings(OMNI_VIEW_POPOUT).contains("Completed Pomodoros · 2"))
+    }
+
+    func testProductivityRestoresAnExpiredFocusSessionExactlyOnce() async throws {
+        let bundled = try ShellRenderedWidget.bundledSource("productivity")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let seed = """
+        assert(omniwm.store.set("timer", { mode = "Pomodoro", phase = "Focus", round = 3, deadline = os.time() - 1 }))
+        """
+        let restore = """
+        local ctx = { select = function() return "Silent" end, data = {} }
+        timer.restore(ctx)
+        local record = timer.read(ctx)
+        assert(record.completedPomodoros == 1 and record.phase == "Break" and record.round == 3)
+        """
+        let checkSaved = """
+        local saved = omniwm.store.get("timer")
+        assert(saved.completedPomodoros == 1 and saved.deadline == nil)
+        """
+        for (generation, script) in [seed, restore, checkSaved + "\n" + restore].enumerated() {
+            let package = ShellWidgetPackage(
+                name: "productivity", generation: generation, outbox: ShellWidgetOutbox { _ in },
+                store: ShellStore(directoryURL: directory)
+            )
+            let source = ShellWidgetSource(
+                chunk: bundled.chunk, main: bundled.main + "\n" + script, modules: bundled.modules
+            )
+            let failure = await package.load(source)
+            XCTAssertNil(failure)
+            await package.close()
+        }
     }
 
     func testProductivityPhoneToggleReschedulesAndCancels() throws {

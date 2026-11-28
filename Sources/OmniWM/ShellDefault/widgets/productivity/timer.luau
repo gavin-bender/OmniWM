@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: GPL-2.0-only
 -- Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 local timer = {}
-local record = { mode = "Pomodoro", phase = "Focus", round = 1 }
+local record = { mode = "Pomodoro", phase = "Focus", round = 1, completedPomodoros = 0 }
 local ringtone = "Radar"
 local completion, restored
 local function save()
@@ -24,7 +24,9 @@ end
 local function finish()
     record.deadline, record.remaining = nil, nil
     if record.mode == "Timer" then record.done = true
-    elseif record.phase == "Focus" then record.phase = if record.round == 4 then "Long break" else "Break"
+    elseif record.phase == "Focus" then
+        record.completedPomodoros += 1
+        record.phase = if record.round == 4 then "Long break" else "Break"
     else record.phase = "Focus"; record.round = record.round % 4 + 1 end
     record.ready = if record.mode == "Pomodoro" then true else nil
     save()
@@ -51,6 +53,8 @@ function timer.restore(ctx)
         and (saved.deadline == nil or type(saved.deadline) == "number")
         and (saved.remaining == nil or type(saved.remaining) == "number") then
         record = table.clone(saved)
+        local total = saved.completedPomodoros
+        record.completedPomodoros = if type(total) == "number" and total >= 0 and total % 1 == 0 then total else 0
         arm()
         if not record.ready then syncPhone() end
     end
@@ -77,8 +81,9 @@ function timer.stepRound(step)
 end
 function timer.mode(mode)
     if mode == record.mode then return end
+    if record.deadline and record.deadline <= os.time() then arm() end
     if record.ready then omniwm.run("ringtone stop") end
-    record = { mode = mode, phase = "Focus", round = 1, ping = record.ping }
+    record = { mode = mode, phase = "Focus", round = 1, ping = record.ping, completedPomodoros = record.completedPomodoros }
     arm()
     save()
     syncPhone()

@@ -156,6 +156,8 @@ local function timerControls(ctx)
         if pomo then roundSelector(phase) else animated(phase, look.text{ text = phase, size = 11, role = "secondary" }),
         ui.row{ w = 284, look.text{ text = clock(if record.done then 0 else seconds), size = 36, style = "mono", weight = "medium" },
             ui.box{ grow = 1 }, button("action", label, timer.toggle, 72, true) },
+        if pomo then look.text{ text = omniwm.l10n("Completed Pomodoros · %lld", record.completedPomodoros),
+            size = 12, role = "secondary" } else nil,
         if pomo then ui.row{ w = 284, h = 26, gap = 7, radius = 6, hover = look.hover,
             onClick = timer.togglePhone, help = omniwm.l10n("Ping my iPhone"),
             look.glyph{ name = if record.ping ~= false then "checkmark.square.fill" else "square",
