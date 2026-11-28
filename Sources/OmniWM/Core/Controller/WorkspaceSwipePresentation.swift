@@ -512,6 +512,7 @@ extension WorkspaceSwipePresentation {
                 guard !Task.isCancelled, let self, let flight, isCurrent(flight), flight.liveSlide === slide else { return }
                 finishLiveSlide(slide, keepingIncomingPlacement: true)
                 flight.liveSlide = nil
+                self.controller?.surfaceReconciler.noteBorderChanged()
             }
         }
         guard controller.workspaceManager.setActiveWorkspace(
@@ -580,6 +581,16 @@ extension WorkspaceSwipePresentation {
             guard !flight.committing, let early = flight.earlyFocus, early.target == token else { return false }
             return controller?.intentLedger.newestFocusIntentId() == early.intent
         }
+    }
+
+    func presentedFocus(for focused: WindowToken) -> WindowToken {
+        for flight in flights.values where flight.serial == latestSerial && !flight.committing {
+            if let early = flight.earlyFocus, early.source == focused,
+               controller?.intentLedger.newestFocusIntentId() == early.intent {
+                return early.target
+            }
+        }
+        return focused
     }
 
     private func restoreFocusIfSlideAborted(_ flight: Flight) {

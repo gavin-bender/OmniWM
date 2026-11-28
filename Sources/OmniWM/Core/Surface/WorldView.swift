@@ -30,7 +30,23 @@ struct WorldView {
     }
 
     var borderFocusToken: WindowToken? {
-        controller.workspaceManager.borderFocusToken
+        controller.workspaceManager.borderFocusToken.map {
+            controller.layoutRefreshController.workspaceSwipe.presentedFocus(for: $0)
+        }
+    }
+
+    func workspaceSlideFrame(for entry: WindowState) -> CGRect? {
+        let flights = controller.layoutRefreshController.workspaceSwipe.flights
+        guard !flights.isEmpty, entry.layoutReason == .standard,
+              !controller.workspaceManager.isWindowSuppressedByMacOS(entry),
+              entry.hiddenState == nil || entry.hiddenState?.workspaceInactive == true
+        else { return nil }
+        for flight in flights.values
+            where flight.preparation.source.id == entry.workspaceId || flight.destination.id == entry.workspaceId
+        {
+            if let frame = flight.liveSlide?.presentedFrame(for: entry) { return frame }
+        }
+        return nil
     }
 
     var suppressedFocusToken: WindowToken? {
@@ -304,6 +320,10 @@ struct WorldView {
     }
 
     func cachedBorderFrame(for entry: WindowState) -> CGRect? {
+        if entry.target.hostedMetadata != nil, controller.niriLayoutHandler.hasScrollAnimation(for: entry.workspaceId),
+           let frame = controller.shellAppWindowManager.frame(for: entry.token) {
+            return frame
+        }
         if let pending = controller.axManager.pendingFrameWrite(for: entry.windowId) {
             return pending
         }
@@ -317,7 +337,8 @@ struct WorldView {
             if let lastFloatingFrame = entry.floatingState?.lastFrame {
                 return lastFloatingFrame
             }
-        } else if let applied = controller.axManager.lastAppliedFrame(for: entry.windowId) {
+        } else if var applied = controller.axManager.lastAppliedFrame(for: entry.windowId) {
+            if let origin = controller.axManager.skyLightLivePosition(for: entry.windowId) { applied.origin = origin }
             return applied
         }
         return nil

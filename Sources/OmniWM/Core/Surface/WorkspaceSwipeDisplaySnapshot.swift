@@ -13,10 +13,13 @@ enum WorkspaceSwipeDisplaySnapshot {
                 return nil
             }
             let iconLayer = Int(CGWindowLevelForKey(.desktopIconWindow))
-            let rails = Set(registry.visibleSurfaceInfos().filter { $0.kind == .tabRail }.compactMap(\.windowNumber))
+            let decorations = Set(registry.visibleSurfaceInfos().filter {
+                $0.kind == .tabRail || $0.kind == .border
+            }.compactMap(\.windowNumber))
             let included = content.windows.filter {
                 let id = Int($0.windowID)
-                return $0.windowLayer != iconLayer && (rails.contains(id) || registry.isCaptureEligible(windowNumber: id))
+                return $0.windowLayer != iconLayer
+                    && (decorations.contains(id) || registry.isCaptureEligible(windowNumber: id))
             }
             let rect = ScreenCoordinateSpace.toWindowServer(rect: frame)
             let config = SCStreamConfiguration()

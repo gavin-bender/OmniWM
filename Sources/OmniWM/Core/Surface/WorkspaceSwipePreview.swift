@@ -7,15 +7,34 @@ import QuartzCore
 
 @MainActor
 final class WorkspaceSwipePreview {
+    struct Border {
+        let config: BorderConfig
+        let corners: WindowCornerSample?
+
+        @MainActor func layer(around frame: CGRect, scale: CGFloat) -> CALayer {
+            let geometry = config.resolvedGeometry(for: frame, scale: scale)
+            let effects = BorderEffectLayers()
+            effects.root.frame = geometry.surfaceFrame
+            effects.updateEffects(
+                geometry: geometry.localized(), cornerRadii: corners?.radii ?? .systemDefault,
+                config: config, baseColor: BorderEffectLayers.cgColor(config.color), scale: scale,
+                cornerContour: corners?.contour, drawSolidRing: true
+            )
+            return effects.root
+        }
+    }
+
     struct Item {
         let handle: WindowHandle
         let token: WindowToken
         let frame: CGRect
 
         let tabRail: TabRailInfo?
+        let border: Border?
 
-        init(handle: WindowHandle, frame: CGRect, tabRail: TabRailInfo? = nil) {
+        init(handle: WindowHandle, frame: CGRect, tabRail: TabRailInfo? = nil, border: Border? = nil) {
             self.tabRail = tabRail
+            self.border = border
             self.handle = handle
             token = handle.token
             self.frame = frame
@@ -343,6 +362,9 @@ extension WorkspaceSwipePreview {
             )
             contents[item.handle, default: []].append(content)
             layer.addSublayer(content.layer)
+            if let border = item.border {
+                content.layer.addSublayer(border.layer(around: content.layer.bounds, scale: scale))
+            }
             if let info = item.tabRail, let style = info.styleOverride {
                 let rect = TabRailPlacement.frame(for: info.visibleTileFrame, tabCount: info.tabCount, style: style, displayFrame: info.displayFrame)
                 let bar = TabRailView(frame: CGRect(origin: .zero, size: rect.size), motionPolicy: MotionPolicy(animationsEnabled: false))

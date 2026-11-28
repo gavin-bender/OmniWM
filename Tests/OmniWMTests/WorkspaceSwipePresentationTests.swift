@@ -3,6 +3,7 @@
 
 import AppKit
 import ApplicationServices
+import IOSurface
 @testable import OmniWM
 import XCTest
 
@@ -685,6 +686,88 @@ final class WorkspaceSwipePresentationTests: XCTestCase {
         XCTAssertNotNil(swipe.flights[monitor.id]?.liveSlide)
         XCTAssertTrue(swipe.previews.isEmpty)
         swipe.cancelAll(reason: "test-complete")
+    }
+
+    func testFocusBorderTravelsWithLiveWindowAndReturnsAfterCancellation() throws {
+        let (controller, swipe, monitor, source) = try fixture()
+        controller.settings.borders.enabled = true
+        controller.settings.captureFreeWorkspaceSwipes = true
+        let window = NSPanel(contentRect: Self.sourceFrame, styleMask: [.borderless, .nonactivatingPanel],
+                             backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.orderFront(nil)
+        defer {
+            swipe.cancelAll(reason: "test")
+            controller.hasStartedServices = false
+            window.close()
+        }
+        var metadata = HostedWindowMetadata(appId: "border-test", title: "Border",
+                                           minimumSize: CGSize(width: 100, height: 100), admitsFloating: true)
+        let token = try XCTUnwrap(controller.shellAppWindowManager.admit(window, metadata: metadata, to: source))
+        let child = NSPanel(
+            contentRect: Self.sourceFrame.insetBy(dx: 100, dy: 100),
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
+        )
+        child.isReleasedWhenClosed = false
+        metadata.role = .utility(parent: token, declarationID: "tools")
+        let utility = try XCTUnwrap(controller.shellAppWindowManager.admit(child, metadata: metadata, to: source))
+        window.addChildWindow(child, ordered: .above)
+        let manager = controller.workspaceManager
+        XCTAssertTrue(manager.setManagedFocus(token, in: source))
+        let original = window.frame
+        let world = WorldView(controller: controller, liveBoundsProvider: { _ in original })
+        _ = swipe.prepare(monitorId: monitor.id, timestamp: 1)
+        XCTAssertTrue(swipe.begin(axis: .horizontal, cumulative: -20, timestamp: 1.01))
+        XCTAssertNotNil(swipe.flight?.liveSlide)
+        XCTAssertTrue(swipe.update(cumulative: -80, timestamp: 1.1))
+        XCTAssertNotEqual(window.frame, original)
+        let moving = try XCTUnwrap(SurfaceDerivation.deriveBorder(world: world))
+        XCTAssertEqual(moving.frame, window.frame)
+        XCTAssertTrue(moving.isMoving)
+        XCTAssertEqual(SurfaceDerivation.deriveAnimationBorder(world: world, previous: nil), moving)
+        XCTAssertTrue(manager.setManagedFocus(utility, in: source))
+        XCTAssertEqual(SurfaceDerivation.deriveBorder(world: world)?.frame, child.frame)
+        XCTAssertTrue(manager.setManagedFocus(token, in: source))
+
+        XCTAssertTrue(swipe.update(cumulative: -1600, timestamp: 1.2))
+        XCTAssertFalse(window.isVisible)
+        XCTAssertNil(SurfaceDerivation.deriveAnimationBorder(world: world, previous: moving))
+        swipe.cancelAll(reason: "test-cancel")
+        XCTAssertEqual(window.frame, original)
+        XCTAssertTrue(window.isVisible)
+        let settled = try XCTUnwrap(SurfaceDerivation.deriveBorder(world: world))
+        XCTAssertEqual(settled.frame, original)
+        XCTAssertFalse(settled.isMoving)
+    }
+
+    func testCapturedWindowAndBorderShareTheWorkspaceTranslation() async throws {
+        let fixture = try previewFixture()
+        let controller = fixture.controller
+        controller.settings.borders.enabled = true
+        controller.hasStartedServices = true
+        defer { controller.hasStartedServices = false }
+        let manager = controller.workspaceManager
+        let token = fixture.handle.token
+        let workspaceId = try XCTUnwrap(manager.workspace(for: token))
+        XCTAssertTrue(manager.setManagedFocus(token, in: workspaceId))
+        controller.surfaceReconciler.reconcileAnimationTick()
+        try await cachePreviewThroughContact(fixture)
+        let workspace = try XCTUnwrap(fixture.swipe.makeWorkspace(workspaceId, monitor: fixture.monitor, active: true))
+        let item = try XCTUnwrap(workspace.items.first)
+        let border = try XCTUnwrap(item.border)
+        XCTAssertTrue(fixture.preview.begin(source: [item], destination: [], monitor: fixture.monitor))
+        let surfaces = controller.ownedWindowRegistry.visibleSurfaceInfos()
+        let surface = try XCTUnwrap(surfaces.first { $0.kind == .workspaceSwipe })
+        let root = try XCTUnwrap(surface.window?.contentView?.layer)
+        let content = try XCTUnwrap(root.sublayers?.flatMap { $0.sublayers ?? [] }.first { $0.contents is IOSurface })
+        let ring = try XCTUnwrap(content.sublayers?.first)
+        let geometry = border.config.resolvedGeometry(for: content.bounds, scale: content.contentsScale)
+        XCTAssertEqual(ring.frame, geometry.surfaceFrame)
+        for offset in [CGPoint(x: 45, y: 0), CGPoint(x: 0, y: -80), .zero] {
+            fixture.preview.update(sourceOffset: .init(dx: offset.x, dy: offset.y), destinationOffset: .zero)
+            XCTAssertEqual(content.convert(content.bounds, to: root), item.frame.offsetBy(dx: offset.x, dy: offset.y))
+            XCTAssertEqual(ring.convert(ring.bounds, to: root), content.convert(geometry.surfaceFrame, to: root))
+        }
     }
 
     func testCaptureFreeShortcutsSlideAndQueueTheLatestDestinationUntilPlacement() throws {

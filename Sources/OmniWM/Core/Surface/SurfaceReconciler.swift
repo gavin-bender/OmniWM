@@ -303,11 +303,8 @@ final class SurfaceReconciler {
         for border: DesiredBorderSurface?,
         controller: WMController
     ) -> Bool {
-        guard let border,
-              let workspaceId = controller.workspaceManager.workspace(for: border.token)
-        else { return false }
-        return !controller.workspaceManager.animationDriver.hasMotion(in: workspaceId)
-            && !controller.axManager.hasPendingFrameWrite(for: border.windowId)
+        guard let border else { return false }
+        return !border.isMoving && !controller.axManager.hasPendingFrameWrite(for: border.windowId)
     }
 
     private func applyFull(
@@ -367,6 +364,10 @@ extension SurfaceReconciler {
 extension SurfaceReconciler {
     func ringWindowId(orderedAbove target: UInt32) -> UInt32? {
         borderApplier.ringWindowId(orderedAbove: target)
+    }
+
+    func previewBorder(for token: WindowToken, config: BorderConfig) -> WorkspaceSwipePreview.Border {
+        WorkspaceSwipePreview.Border(config: config, corners: borderApplier.fallbackCornerSample(for: token))
     }
 
     func noteInvalidation(_ scope: SessionSurfaceInvalidationScope) {

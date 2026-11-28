@@ -2073,6 +2073,29 @@ final class WindowCornerRadiiTests: XCTestCase {
 
 extension BorderSurfaceTests {
     @MainActor
+    func testNiriScrollBorderUsesTheCompositorOriginUntilAXTakesOver() throws {
+        let (controller, entry) = try reconcileFixture()
+        defer { controller.hasStartedServices = false }
+        let ax = controller.axManager
+        let driver = controller.workspaceManager.animationDriver
+        XCTAssertNotNil(driver.beginGesture(in: entry.workspaceId, isTrackpad: true))
+        let world = WorldView(controller: controller, liveBoundsProvider: { _ in self.frame })
+        for dx: CGFloat in [75, 150, 40] {
+            let moved = frame.offsetBy(dx: dx, dy: 0)
+            ax.recordSkyLightMove(windowId: entry.windowId, origin: moved.origin)
+            XCTAssertEqual(SurfaceDerivation.deriveAnimationBorder(world: world, previous: nil)?.frame, moved)
+            XCTAssertEqual(SurfaceDerivation.deriveBorder(world: world)?.frame, moved)
+        }
+        let next = frame.offsetBy(dx: 10, dy: 0)
+        XCTAssertNotNil(ax.stageFrameWrite(for: .init(
+            pid: entry.pid, window: try XCTUnwrap(entry.axRef), frame: next
+        )))
+        XCTAssertEqual(SurfaceDerivation.deriveAnimationBorder(world: world, previous: nil)?.frame, next)
+        driver.removeMotions(for: [entry.workspaceId])
+        XCTAssertEqual(SurfaceDerivation.deriveBorder(world: world)?.frame, frame)
+    }
+
+    @MainActor
     func testSettlingOnAnUnchangedFrameIsNotShortCircuited() throws {
         let recorder = BorderOperationsRecorder()
         let applier = makeApplier(recorder)
@@ -2080,10 +2103,11 @@ extension BorderSurfaceTests {
         var desired = DesiredBorderSurface(token: token(), frame: frame, config: configRed, isMoving: true)
         XCTAssertTrue(applier.apply(desired, forceOrdering: false, refreshCornerRadii: false).didApply)
         let panel = try XCTUnwrap(recorder.layerPanels.first)
-        let moved = frame.offsetBy(dx: 40 + 1 / recorder.backingScale, dy: 0)
+        let moved = frame.offsetBy(dx: 1 / recorder.backingScale, dy: 0)
         desired.frame = moved
         XCTAssertTrue(applier.apply(desired, forceOrdering: false, refreshCornerRadii: false).didApply)
         let geometry = configRed.resolvedGeometry(for: moved, scale: recorder.backingScale)
+        XCTAssertEqual(panel.surfaceFrame.origin, geometry.surfaceFrame.origin)
         XCTAssertNotEqual(panel.surfaceFrame, geometry.surfaceFrame.integral)
 
         desired.isMoving = false

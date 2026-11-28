@@ -167,6 +167,7 @@ final class BorderSurfaceApplier {
 
     private func canReuseAppliedBorder(_ desired: DesiredBorderSurface, cornerSample: WindowCornerSample?) -> Bool {
         guard let applied else { return false }
+        let moving = desired.presentation?.isMoving ?? desired.isMoving
         return !scaleInvalidated
             && borderWindow?.needsWindowLevelRetry != true
             && borderWindow?.hasDeferredLevelUpdate != true
@@ -175,7 +176,8 @@ final class BorderSurfaceApplier {
             && applied.presentation == desired.presentation
             && applied.isMoving == desired.isMoving
             && appliedCornerSample == cornerSample
-            && desired.frame.approximatelyEqual(to: applied.frame, tolerance: FrameTolerance.frameWrite)
+            && (moving ? desired.frame == applied.frame
+                : desired.frame.approximatelyEqual(to: applied.frame, tolerance: FrameTolerance.frameWrite))
     }
 
     func ringWindowId(orderedAbove target: UInt32) -> UInt32? {
@@ -282,7 +284,7 @@ final class BorderSurfaceApplier {
         cornerTargetToken = token
     }
 
-    private func fallbackCornerSample(for token: WindowToken) -> WindowCornerSample? {
+    func fallbackCornerSample(for token: WindowToken) -> WindowCornerSample? {
         if let cachedCornerSample, cachedCornerSample.token == token {
             return cachedCornerSample.sample
         }

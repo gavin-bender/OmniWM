@@ -93,6 +93,11 @@ extension WorkspaceSwipePresentation {
             frames = [:]
         }
         let live = active && liveFrames
+        let config = controller.resolvedBorderConfig()
+        let borderToken: WindowToken? = if config.enabled, !controller.settings.captureFreeWorkspaceSwipes {
+            active ? controller.surfaceReconciler.appliedScene.border?.token
+                : controller.workspaceManager.resolveWorkspaceFocusToken(in: id)
+        } else { nil }
         var items: [WorkspaceSwipePreview.Item] = []
         for entry in entries {
             guard let handle = controller.workspaceManager.handle(for: entry.token) else { return nil }
@@ -108,7 +113,10 @@ extension WorkspaceSwipePresentation {
             guard let frame, !frame.isNull, !frame.isInfinite, frame.width > 0, frame.height > 0 else { return nil }
             if frame.intersects(monitor.visibleFrame) {
                 let rail = controller.dwindleLayoutHandler.swipeTabRail(for: entry.token, frame: frame, in: id)
-                items.append(.init(handle: handle, frame: frame, tabRail: rail))
+                let border = entry.token == borderToken && entry.target.hostedMetadata?.role.isSheet != true
+                    && !WorldView(controller: controller).isWindowFullscreenInLayout(entry)
+                    ? controller.surfaceReconciler.previewBorder(for: entry.token, config: config) : nil
+                items.append(.init(handle: handle, frame: frame, tabRail: rail, border: border))
             }
         }
         return Workspace(id: id, items: items)

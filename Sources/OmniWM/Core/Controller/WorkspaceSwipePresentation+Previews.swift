@@ -68,6 +68,8 @@ extension WorkspaceSwipePresentation {
             }
             if !slide.update(source: flight.offset(destination: false), destination: flight.offset(destination: true)) {
                 liveRendererInterrupted(flight, reason: "live-slide-update-failed")
+            } else if !slide.followsDisplayLink, flight.motion.target == nil {
+                controller?.surfaceReconciler.noteBorderChanged()
             }
             return
         }

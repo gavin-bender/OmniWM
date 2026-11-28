@@ -102,6 +102,26 @@ final class LiveWorkspaceSlide {
         return CGPoint(x: base.minX, y: y)
     }
 
+    func presentedFrame(for entry: WindowState) -> CGRect? {
+        let frame: CGRect
+        if let hosted = entry.target.hostedMetadata {
+            let owner = hosted.role.parent ?? entry.token
+            guard hostedMembers.contains(where: { $0.token == owner }) else { return nil }
+            guard let window = hostedManager?.windows[entry.token], window.isVisible else { return .null }
+            frame = window.frame
+        } else if let member = members.first(where: { $0.token == entry.token }) {
+            if let translated = dockSlide?.presentedFrame(for: UInt32(member.window.windowId)) {
+                frame = translated
+            } else {
+                frame = lastFrames[member.window.windowId] ?? member.original
+                if frame.origin == member.parkOrigin { return .null }
+            }
+        } else {
+            return nil
+        }
+        return frame.intersection(viewport).isEmpty ? .null : frame
+    }
+
     func update(source: CGVector, destination: CGVector) -> Bool {
         railManager?.presentSwipeRails(outgoingRails, offset: source, viewport: viewport)
         railManager?.presentSwipeRails(incomingRails, offset: destination, viewport: viewport)
@@ -421,6 +441,12 @@ private final class DockWorkspaceSlide {
 
     func handles(_ member: LiveWorkspaceSlide.Member) -> Bool {
         bases[UInt32(member.window.windowId)] != nil
+    }
+
+    func presentedFrame(for window: UInt32) -> CGRect? {
+        guard var frame = bases[window] else { return nil }
+        if let position = positions[window] { frame.origin = position }
+        return ScreenCoordinateSpace.toAppKit(rect: frame)
     }
 
     func update(source: CGVector, destination: CGVector) -> Bool {

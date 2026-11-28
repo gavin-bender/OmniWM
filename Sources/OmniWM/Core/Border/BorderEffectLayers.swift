@@ -51,13 +51,14 @@ extension BorderEffectLayers {
         config: BorderConfig,
         baseColor: CGColor,
         scale: CGFloat,
-        cornerContour: WindowCornerContour? = nil
+        cornerContour: WindowCornerContour? = nil,
+        drawSolidRing: Bool = false
     ) {
         let gradient = config.gradient.flatMap { $0.enabled ? $0 : nil }
         let surfaceBounds = CGRect(origin: .zero, size: geometry.surfaceFrame.size)
         updateGradient(
             gradient, geometry: geometry, cornerRadii: cornerRadii,
-            cornerContour: cornerContour, baseColor: baseColor
+            cornerContour: cornerContour, baseColor: baseColor, drawSolidRing: drawSolidRing
         )
         glowColorLayer.frame = surfaceBounds
         glowMaskLayer.frame = surfaceBounds
@@ -95,9 +96,10 @@ extension BorderEffectLayers {
         geometry: BorderConfig.ResolvedGeometry,
         cornerRadii: WindowCornerRadii,
         cornerContour: WindowCornerContour?,
-        baseColor: CGColor
+        baseColor: CGColor,
+        drawSolidRing: Bool
     ) {
-        guard gradient != nil || cornerContour != nil else {
+        guard drawSolidRing || gradient != nil || cornerContour != nil else {
             gradientStrokeLayer.isHidden = true
             return
         }

@@ -88,16 +88,17 @@ enum SurfaceDerivation {
         guard !world.hasPendingNativeFullscreenTransition(for: token) else { return nil }
         guard !world.hasPendingWindowClose(for: entry) else { return nil }
         guard world.systemModalFocusToken != token else { return nil }
-        let picture = world.edgePicturePresentation(for: entry)
+        let slideFrame = world.workspaceSlideFrame(for: entry)
+        let picture = slideFrame == nil ? world.edgePicturePresentation(for: entry) : nil
         guard world.suppressedFocusToken != token,
               !world.hasPendingNativeFullscreenTransition(in: entry.workspaceId),
               !world.isWindowFullscreenInLayout(entry),
-              picture != nil || world.isManagedWindowDisplayable(entry),
-              world.isWorkspaceVisible(entry.workspaceId)
+              slideFrame != nil || picture != nil || world.isManagedWindowDisplayable(entry),
+              slideFrame != nil || world.isWorkspaceVisible(entry.workspaceId)
         else {
             return nil
         }
-        guard let frame = picture?.frame ?? borderFrame(
+        guard let frame = slideFrame ?? picture?.frame ?? borderFrame(
                   for: entry,
                   world: world,
                   policy: framePolicy
@@ -114,7 +115,7 @@ enum SurfaceDerivation {
                     otherDisplayFrames: $0.otherDisplayFrames, isMoving: $0.isMoving
                 )
             },
-            isMoving: world.hasMotion(in: entry.workspaceId)
+            isMoving: slideFrame != nil || world.hasMotion(in: entry.workspaceId)
         )
     }
 
