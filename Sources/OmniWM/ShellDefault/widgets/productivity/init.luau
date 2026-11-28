@@ -119,15 +119,15 @@ local function tasks(ctx)
     return animated("notion", ui.column(list))
 end
 
-local function roundSelector(phase, selected)
-    local row = { w = 284, gap = 4, animated(phase, look.text{ text = phase, size = 11, role = "secondary" }),
-        ui.box{ grow = 1 } }
-    for round = 1, 4 do
-        local choice = button("round-" .. round, tostring(round), function() timer.selectRound(round) end, 27, round == selected)
-        choice.help = omniwm.l10n("Select round %lld", round)
-        table.insert(row, choice)
+local function roundSelector(phase)
+    local function arrow(key, symbol, help, step)
+        return ui.stack{ key = key, w = 27, h = 27, radius = 9, fill = "surface", hover = look.hover,
+            help = help, onClick = function() timer.stepRound(step) end, look.glyph{ name = symbol, size = 12 } }
     end
-    return ui.row(row)
+    return ui.row{ w = 284, gap = 6,
+        arrow("previous-round", "chevron.left", omniwm.l10n("Previous round"), -1),
+        ui.box{ grow = 1 }, look.text{ text = phase, size = 11, role = "secondary" }, ui.box{ grow = 1 },
+        arrow("next-round", "chevron.right", omniwm.l10n("Next round"), 1) }
 end
 
 local function timerControls(ctx)
@@ -140,7 +140,7 @@ local function timerControls(ctx)
     return animated("timer", ui.column{ gap = 7, center = false,
         ui.row{ gap = 4, button("pomodoro", omniwm.l10n("Pomodoro"), function() timer.mode("Pomodoro") end, 140, pomo),
             button("standard", omniwm.l10n("Timer"), function() timer.mode("Timer") end, 140, not pomo) },
-        if pomo then roundSelector(phase, record.round) else animated(phase, look.text{ text = phase, size = 11, role = "secondary" }),
+        if pomo then roundSelector(phase) else animated(phase, look.text{ text = phase, size = 11, role = "secondary" }),
         ui.row{ w = 284, look.text{ text = clock(if record.done then 0 else seconds), size = 36, style = "mono", weight = "medium" },
             ui.box{ grow = 1 }, button("action", label, timer.toggle, 72, true) },
         if pomo then ui.row{ w = 284, h = 26, gap = 7, radius = 6, hover = look.hover,

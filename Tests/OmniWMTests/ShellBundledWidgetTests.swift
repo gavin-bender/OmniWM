@@ -451,18 +451,18 @@ final class ShellBundledWidgetTests: XCTestCase {
             return widget.invoke(button.content.action, view: OMNI_VIEW_POPOUT)
         }
         try click("Start")
-        XCTAssertTrue(try click("Select round 4").isEmpty)
+        XCTAssertTrue(try click("Previous round").isEmpty)
         _ = widget.renderPopout()
         XCTAssertTrue(widget.strings(OMNI_VIEW_POPOUT).contains("Pause"))
         try click("Expire")
         _ = widget.renderPopout()
         XCTAssertTrue(widget.strings(OMNI_VIEW_POPOUT).contains("15:00"))
-        try click("Select round 2")
+        try click("Next round")
         _ = widget.renderPopout()
         XCTAssertTrue(widget.strings(OMNI_VIEW_POPOUT).contains("5:00"))
         try click("Timer")
         _ = widget.renderPopout()
-        XCTAssertFalse(widget.strings(OMNI_VIEW_POPOUT).contains("Select round 2"))
+        XCTAssertFalse(widget.strings(OMNI_VIEW_POPOUT).contains("Next round"))
     }
 
     func testProductivityPhoneToggleReschedulesAndCancels() throws {

@@ -67,11 +67,11 @@ function timer.read(ctx)
     end
     return record, math.ceil(seconds)
 end
-function timer.selectRound(round)
-    if record.mode ~= "Pomodoro" or record.round == round then return end
-    record.round = round
+function timer.stepRound(step)
+    if record.mode ~= "Pomodoro" then return end
+    record.round = (record.round - 1 + step) % 4 + 1
     if record.phase ~= "Focus" and not record.deadline and not record.remaining then
-        record.phase = if round == 4 then "Long break" else "Break"
+        record.phase = if record.round == 4 then "Long break" else "Break"
     end
     save()
 end

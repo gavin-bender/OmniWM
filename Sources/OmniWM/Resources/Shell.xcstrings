@@ -161,7 +161,10 @@
     "Start focus session" : {
       "extractionState" : "manual"
     },
-    "Select round %lld" : {
+    "Previous round" : {
+      "extractionState" : "manual"
+    },
+    "Next round" : {
       "extractionState" : "manual"
     },
     "Ping my iPhone" : {
