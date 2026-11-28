@@ -33,7 +33,7 @@
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>OmniWM shows your upcoming events in shell widgets.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>OmniWM shows your reminders in shell widgets and completes reminders you choose.</string>
+	<string>OmniWM shows and updates reminders in shell widgets and schedules iCloud reminders for Pomodoro alerts.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSLocationUsageDescription</key>

@@ -103,6 +103,9 @@ enum ShellAction: Equatable, Sendable {
     case microphone(ShellMicrophoneCommand)
     case brightness(ShellBrightnessCommand)
     case awake(ShellAwakeCommand)
+    case pomodoroReminder(PomodoroReminderCommand)
+    case stopRingtone
+    case ringtone(ShellRingtone)
     case media(ShellMediaCommand)
     case calendar(ShellCalendarCommand)
     case reminders(ShellRemindersCommand)
@@ -129,6 +132,12 @@ enum ShellAction: Equatable, Sendable {
         "volume": { ShellVolumeCommand(words: $0).map(ShellAction.volume) },
         "microphone": { ShellMicrophoneCommand(words: $0).map(ShellAction.microphone) },
         "brightness": { ShellBrightnessCommand(words: $0).map(ShellAction.brightness) },
+        "pomodoro-reminder": { PomodoroReminderCommand(words: $0).map(ShellAction.pomodoroReminder) },
+        "ringtone": { words in
+            if words == ["stop"] { return .stopRingtone }
+            guard words.count == 1, let tone = ShellRingtone(rawValue: words[0]) else { return nil }
+            return .ringtone(tone)
+        },
         "media": { ShellMediaCommand(words: $0).map(ShellAction.media) },
         "calendar": { ShellCalendarCommand(words: $0).map(ShellAction.calendar) },
         "reminders": { ShellRemindersCommand(words: $0).map(ShellAction.reminders) },

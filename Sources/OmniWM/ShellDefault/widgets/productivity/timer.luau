@@ -2,16 +2,33 @@
 -- Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 local timer = {}
 local record = { mode = "Pomodoro", phase = "Focus", round = 1 }
+local ringtone = "Radar"
 local completion, restored
 local function save()
     omniwm.store.set("timer", record)
+end
+local function syncPhone()
+    timer.phoneError = nil
+    if record.mode == "Pomodoro" and record.ping ~= false and record.deadline then
+        local phase = if record.phase == "Focus" then "focus" else "break"
+        omniwm.run(string.format("pomodoro-reminder %s %d", phase, record.deadline))
+    else
+        omniwm.run("pomodoro-reminder cancel")
+    end
+end
+function timer.togglePhone()
+    record.ping = record.ping == false
+    save()
+    syncPhone()
 end
 local function finish()
     record.deadline, record.remaining = nil, nil
     if record.mode == "Timer" then record.done = true
     elseif record.phase == "Focus" then record.phase = if record.round == 4 then "Long break" else "Break"
     else record.phase = "Focus"; record.round = record.round % 4 + 1 end
+    record.ready = if record.mode == "Pomodoro" then true else nil
     save()
+    if record.ready and ringtone ~= "Silent" then omniwm.run("ringtone " .. ringtone) end
 end
 local function arm()
     if completion then completion:cancel(); completion = nil end
@@ -23,9 +40,10 @@ local function arm()
         arm()
     end)
 end
-function timer.restore()
+function timer.restore(ctx)
     if restored then return end
     restored = true
+    ringtone = ctx.select("settings", "ringtone") or "Radar"
     local saved = omniwm.store.get("timer")
     if type(saved) == "table" and (saved.mode == "Timer" or saved.mode == "Pomodoro")
         and table.find({"Focus", "Break", "Long break"}, saved.phase)
@@ -34,9 +52,11 @@ function timer.restore()
         and (saved.remaining == nil or type(saved.remaining) == "number") then
         record = table.clone(saved)
         arm()
+        if not record.ready then syncPhone() end
     end
 end
 function timer.read(ctx)
+    ringtone = ctx.select("settings", "ringtone") or "Radar"
     local seconds = record.remaining
     if record.deadline then seconds = math.max(0, record.deadline - (ctx.data.seconds or os.time())) end
     if not seconds then
@@ -49,9 +69,11 @@ function timer.read(ctx)
 end
 function timer.mode(mode)
     if mode == record.mode then return end
-    record = { mode = mode, phase = "Focus", round = 1 }
+    if record.ready then omniwm.run("ringtone stop") end
+    record = { mode = mode, phase = "Focus", round = 1, ping = record.ping }
     arm()
     save()
+    syncPhone()
 end
 function timer.toggle(ctx)
     if record.deadline then
@@ -59,10 +81,15 @@ function timer.toggle(ctx)
         if remaining <= 0 then arm(); return end
         record.remaining, record.deadline = remaining, nil
     else
+        if record.ready then omniwm.run("ringtone stop"); record.ready = nil end
         local _, duration = timer.read(ctx)
         record.deadline, record.remaining, record.done = os.time() + duration, nil, nil
     end
     arm()
     save()
+    syncPhone()
+end
+function timer.startNext(ctx)
+    if record.ready then timer.toggle(ctx) end
 end
 return timer

@@ -388,6 +388,69 @@ final class ShellBundledWidgetTests: XCTestCase {
         XCTAssertFalse(widget.strings().contains("pause.fill"))
     }
 
+    func testProductivityAlarmAndOneClickNextPhase() throws {
+        let bundled = try ShellRenderedWidget.bundledSource("productivity")
+        let source = bundled.main + """
+
+        function popout(ctx)
+            return ui.box{ onClick = function(next)
+                local record = timer.read(next)
+                record.deadline = os.time() - 1
+                timer.toggle(next)
+            end }
+        end
+        """
+        let widget = try ShellRenderedWidget(name: "productivity", source: source, modules: bundled.modules, chunk: bundled.chunk)
+        func expire() throws -> [String] {
+            let action = try XCTUnwrap(widget.renderPopout().first { $0.content.action != 0 })
+            return widget.invoke(action.content.action, view: OMNI_VIEW_POPOUT)
+        }
+        func startNext(_ label: String) throws {
+            widget.render(ShellBarData())
+            let button = try XCTUnwrap(widget.tree().first { widget.text.string($0.content.help) == label })
+            let commands = widget.invoke(button.content.action)
+            XCTAssertEqual(commands.first, "ringtone stop")
+            let schedule = try XCTUnwrap(commands.last.flatMap(ShellAction.init))
+            guard case let .pomodoroReminder(.schedule(phase, deadline)) = schedule else {
+                return XCTFail("Expected a phone reminder for the next phase")
+            }
+            XCTAssertEqual(phase, label == "Start break" ? .break : .focus)
+            XCTAssertEqual(deadline.timeIntervalSinceNow, phase == .break ? 300 : 1500, accuracy: 3)
+            widget.render(ShellBarData())
+            XCTAssertFalse(widget.strings().contains(label))
+        }
+        widget.render(ShellBarData())
+        XCTAssertEqual(try expire(), ["ringtone Radar"])
+        try startNext("Start break")
+        widget.set("settings") { ShellServiceValue.object(["ringtone": .text("Marimba")]).write(to: &$0) }
+        widget.render(ShellBarData())
+        XCTAssertEqual(try expire(), ["ringtone Marimba"])
+        try startNext("Start focus session")
+        widget.set("settings") { ShellServiceValue.object(["ringtone": .text("Silent")]).write(to: &$0) }
+        widget.render(ShellBarData())
+        XCTAssertEqual(try expire(), [])
+        try startNext("Start break")
+    }
+
+    func testProductivityPhoneToggleReschedulesAndCancels() throws {
+        let widget = try ShellRenderedWidget("productivity")
+        widget.render(ShellBarData())
+        func click(_ label: String) throws -> ShellAction? {
+            let node = try XCTUnwrap(widget.renderPopout().first { widget.text.string($0.content.help) == label })
+            return widget.invoke(node.content.action, view: OMNI_VIEW_POPOUT).last.flatMap(ShellAction.init)
+        }
+        let started = try click("Start")
+        guard case .pomodoroReminder(.schedule(.focus, _)) = started else { return XCTFail("Expected default-on alert") }
+        XCTAssertEqual(try click("Ping my iPhone"), .pomodoroReminder(.cancel))
+        XCTAssertEqual(try click("Ping my iPhone"), started)
+        XCTAssertEqual(try click("Pause"), .pomodoroReminder(.cancel))
+        _ = try click("Ping my iPhone")
+        XCTAssertEqual(try click("Resume"), .pomodoroReminder(.cancel))
+        _ = try click("Timer")
+        _ = try click("Pomodoro")
+        XCTAssertEqual(try click("Start"), .pomodoroReminder(.cancel))
+    }
+
     func testProductivityChecklistPaginatesAndCommitsOnlyAcknowledgedEdits() throws {
         let bundled = try ShellRenderedWidget.bundledSource("productivity")
         let notion = try XCTUnwrap(bundled.modules.first { $0.path.hasSuffix("/productivity/notion.luau") })

@@ -15,6 +15,7 @@ final class ShellResources {
     let appVolumes: AppVolumeMixer?
     let media: MediaController?
     let calendar: CalendarController?
+    let ringtonePlayer = ShellRingtonePlayer()
     let devices = ShellDevices()
     let notifications: ShellNotificationsController
     var resourceImages: ShellResourceImages?

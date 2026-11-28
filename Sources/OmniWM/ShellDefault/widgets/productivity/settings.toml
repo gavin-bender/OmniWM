@@ -16,3 +16,9 @@ default = 10
 min = 1
 max = 180
 step = 1
+
+[options.ringtone]
+type = "choice"
+title = "Pomodoro alarm sound"
+default = "Radar"
+choices = ["Radar", "Alarm", "Beacon", "Chimes", "Marimba", "Opening", "Silk", "Silent"]

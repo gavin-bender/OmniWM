@@ -33,8 +33,10 @@ end
 
 function trigger(ctx, event)
     if event.source == "host" and event.name == "reloaded" then
-        timer.restore()
+        timer.restore(ctx)
         notion.start(ctx)
+    elseif event.name == "phoneReminderError" then
+        timer.phoneError = event.value
     elseif event.name == "refresh" then
         notion.refresh(ctx)
     elseif event.name == "status" then
@@ -54,7 +56,15 @@ function render(ctx)
     local props = { key = "productivity", animate = motion, help = omniwm.l10n("Productivity"), onClick = ui.popout,
         if rows then animated("progress", stats.gauge(if count > 0 then 100 * done / count else 0, 15 * scale, "accent", check))
         else animated("checklist", look.glyph{ name = "checklist", size = 15 * scale }) }
-    if not ctx.data.bar.style.vertical then
+    if record.ready then
+        local nextPhase = if record.phase == "Focus" then omniwm.l10n("Start focus session")
+            elseif record.phase == "Long break" then omniwm.l10n("Start long break") else omniwm.l10n("Start break")
+        props.onClick, props.help = timer.startNext, nextPhase
+        table.insert(props, look.glyph{ name = "play.fill", size = 12 * scale })
+        if not ctx.data.bar.style.vertical then
+            table.insert(props, look.text{ text = nextPhase, size = 13 * scale })
+        end
+    elseif not ctx.data.bar.style.vertical then
         if rows and not complete then table.insert(props, animated("tasks", look.text{ text = done .. "/" .. count, size = 13 * scale })) end
         if record.deadline or record.remaining then
             if record.mode == "Pomodoro" and record.phase ~= "Focus" then
@@ -121,7 +131,13 @@ local function timerControls(ctx)
             button("standard", omniwm.l10n("Timer"), function() timer.mode("Timer") end, 140, not pomo) },
         animated(phase, look.text{ text = phase, size = 11, role = "secondary" }),
         ui.row{ w = 284, look.text{ text = clock(if record.done then 0 else seconds), size = 36, style = "mono", weight = "medium" },
-            ui.box{ grow = 1 }, button("action", label, timer.toggle, 72, true) } })
+            ui.box{ grow = 1 }, button("action", label, timer.toggle, 72, true) },
+        if pomo then ui.row{ w = 284, h = 26, gap = 7, radius = 6, hover = look.hover,
+            onClick = timer.togglePhone, help = omniwm.l10n("Ping my iPhone"),
+            look.glyph{ name = if record.ping ~= false then "checkmark.square.fill" else "square",
+                color = if record.ping ~= false then "accent" else "secondaryForeground", size = 14 },
+            look.text{ text = omniwm.l10n("Ping my iPhone"), size = 12 } } else nil,
+        if timer.phoneError then look.text{ text = timer.phoneError, size = 11, color = "error", maxWidth = 284, lines = 3 } else nil })
 end
 
 local function radio(ctx)

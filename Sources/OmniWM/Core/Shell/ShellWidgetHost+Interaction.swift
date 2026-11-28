@@ -171,6 +171,13 @@ extension ShellWidgetHost {
         case let .microphone(command): ShellAudio.perform(command)
         case let .brightness(command): resources.devices.brightness.perform(command)
         case let .awake(command): resources.keepAwake(command)
+        case let .pomodoroReminder(command):
+            guard state.name == "productivity" else { return }
+            PomodoroReminder.shared.apply(command) { [weak self] message in
+                _ = self?.trigger("productivity", name: "phoneReminderError", value: message)
+            }
+        case .stopRingtone: resources.ringtonePlayer.stop()
+        case let .ringtone(tone): resources.ringtonePlayer.play(tone)
         case let .media(command): resources.media?.perform(command)
         case let .calendar(command): resources.calendar?.perform(command)
         case let .reminders(command): resources.calendar?.perform(command)

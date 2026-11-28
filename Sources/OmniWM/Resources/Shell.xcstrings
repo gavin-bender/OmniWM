@@ -152,6 +152,21 @@
     "Pause" : {
       "extractionState" : "manual"
     },
+    "Start break" : {
+      "extractionState" : "manual"
+    },
+    "Start long break" : {
+      "extractionState" : "manual"
+    },
+    "Start focus session" : {
+      "extractionState" : "manual"
+    },
+    "Ping my iPhone" : {
+      "extractionState" : "manual"
+    },
+    "Pomodoro alarm sound" : {
+      "extractionState" : "manual"
+    },
     "Pomodoro" : {
       "extractionState" : "manual"
     },
