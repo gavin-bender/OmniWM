@@ -46,6 +46,16 @@ function trigger(ctx, event)
     end
 end
 
+local function roundDots(round, scale)
+    local dots = { gap = 3 * scale, help = omniwm.l10n("Round %lld of 4", round) }
+    for index = 1, 4 do
+        local current = index == round
+        table.insert(dots, ui.box{ w = (if current then 7 else 3) * scale, h = 3 * scale,
+            radius = 1.5 * scale, fill = if current then "accent" else "secondaryForeground/0.45" })
+    end
+    return ui.row(dots)
+end
+
 function render(ctx)
     local rows = notion.snapshot(ctx)
     local done, count = totals(rows)
@@ -70,8 +80,11 @@ function render(ctx)
             if record.mode == "Pomodoro" and record.phase ~= "Focus" then
                 table.insert(props, animated("break", look.glyph{ name = "cup.and.saucer", size = 12 * scale }))
             end
-            table.insert(props, animated("countdown", look.text{ text = clock(seconds), reserve = "180:00",
-                size = 12 * scale, style = "mono" }))
+            local pomo = record.mode == "Pomodoro"
+            local countdown = look.text{ text = clock(seconds), reserve = if pomo then "25:00" else "180:00",
+                size = 12 * scale, style = "mono" }
+            table.insert(props, animated("countdown", if pomo then ui.column{ center = true, gap = 2 * scale,
+                countdown, roundDots(record.round, scale) } else countdown))
             if record.remaining then table.insert(props, animated("paused", look.glyph{ name = "pause.fill", size = 10 * scale })) end
         end
     end

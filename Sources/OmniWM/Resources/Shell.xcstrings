@@ -161,6 +161,9 @@
     "Start focus session" : {
       "extractionState" : "manual"
     },
+    "Round %lld of 4" : {
+      "extractionState" : "manual"
+    },
     "Previous round" : {
       "extractionState" : "manual"
     },

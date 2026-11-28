@@ -450,8 +450,23 @@ final class ShellBundledWidgetTests: XCTestCase {
             let button = try XCTUnwrap(widget.renderPopout().first { widget.text.string($0.content.help) == label })
             return widget.invoke(button.content.action, view: OMNI_VIEW_POPOUT)
         }
+        func assertDots(round: Int) throws {
+            widget.render(ShellBarData())
+            let nodes = widget.tree()
+            let row = try XCTUnwrap(nodes.firstIndex { widget.text.string($0.content.help) == "Round \(round) of 4" })
+            let dots = Array(nodes[(row + 1) ..< Int(nodes[row].subtreeEnd)])
+            XCTAssertEqual(dots.count, 4)
+            for (index, dot) in dots.enumerated() {
+                let current = index + 1 == round
+                XCTAssertEqual(dot.layout.width / dot.layout.height, current ? 7.0 / 3 : 1, accuracy: 0.01)
+                let role: ShellRole = current ? .accent : .secondaryForeground
+                XCTAssertEqual(Int(dot.paint.fill.role & 0xFF), role.rawValue + 1)
+            }
+        }
         try click("Start")
+        try assertDots(round: 1)
         XCTAssertTrue(try click("Previous round").isEmpty)
+        try assertDots(round: 4)
         _ = widget.renderPopout()
         XCTAssertTrue(widget.strings(OMNI_VIEW_POPOUT).contains("Pause"))
         try click("Expire")
