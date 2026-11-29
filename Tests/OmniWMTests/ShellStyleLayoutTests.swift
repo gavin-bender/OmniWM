@@ -2722,6 +2722,36 @@ final class ShellStyleLayoutTests: XCTestCase {
         XCTAssertFalse(widget.surface.layout.core.elements { widget.text.string($0.action) == "focus settings" }.isEmpty)
     }
 
+    func testClockUsesCourseCodeForOverflowAndKeepsFullTitleInAgenda() throws {
+        let widget = try ShellRenderedWidget("clock")
+        var snapshot = calendarFixture(widget)
+        let start = try XCTUnwrap(Calendar.current.date(from: DateComponents(
+            year: 2026, month: 11, day: 30, hour: 9
+        ))).timeIntervalSince1970
+        widget.set("seconds") { $0.number(start - 86400) }
+        for (title, expected) in [
+            ("PHYSICS 240 - General Physics II Lecture", "PHYS 240"),
+            ("EECS 280 - Prog&Data Struct Lecture", "EECS 280"),
+            ("HIST ART 271 – History of Modern Architecture Lecture", "HIST ART 271"),
+            ("MATH 217A — Applied Linear Algebra Discussion", "MATH 217A"),
+            ("EECS 280 - Lab", "EECS 280 - Lab")
+        ] {
+            snapshot.events = [ShellCalendarEvent(
+                id: "class", title: title, compactTitle: "PHYSICS II", calendar: "School", color: "#112233",
+                start: start, end: start + 3600, allDay: false, location: nil, time: "9:00 AM", day: "Tomorrow"
+            )]
+            widget.set("calendar") { snapshot.write(into: &$0) }
+            widget.render(ShellBarData())
+            XCTAssertFalse(widget.surface.layout.core.elements { widget.text.string($0.text) == expected }.isEmpty, title)
+            XCTAssertTrue(widget.strings().contains("tmrw at 9am"), title)
+            XCTAssertFalse(widget.strings().contains("PHYSICS II"), title)
+            var request = omni_service_request()
+            XCTAssertFalse(omni_vm_next_service(widget.vm, &request), title)
+            widget.layoutPopout()
+            XCTAssertTrue(widget.strings(OMNI_VIEW_POPOUT).contains(title))
+        }
+    }
+
     func testClockRequestsOneLabelForOverflowAndKeepsFullTitleInAgenda() throws {
         let widget = try ShellRenderedWidget("clock")
         var snapshot = calendarFixture(widget)

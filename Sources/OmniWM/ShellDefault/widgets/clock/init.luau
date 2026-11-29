@@ -55,6 +55,11 @@ end
 local function fittingTitle(ctx, event, slot, size, width, scale)
     local font = { size = size }
     if ctx.format.measure(event.title, font) <= width then return event.title end
+    local subject, number, separator = string.match(event.title, "^([A-Z][A-Z ]-) +(%d%d%d[A-Z]?) +(%S+) +")
+    if subject and (separator == "-" or separator == "–" or separator == "—") then
+        subject = string.gsub(subject, " +", " ")
+        return (if subject == "PHYSICS" then "PHYS" else subject) .. " " .. number
+    end
     if event.compactTitle and ctx.format.measure(event.compactTitle, font) <= width then return event.compactTitle end
 
     -- Ask once per visible title and width, then retry transient model unavailability after five minutes.
