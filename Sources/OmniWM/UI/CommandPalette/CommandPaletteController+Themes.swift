@@ -44,7 +44,7 @@ extension CommandPaletteController {
 
     func themeRow(_ item: DesktopThemeChoice, thumbnailPoints: CGFloat) -> ShellCommandPaletteData.Row {
         let selection = CommandPaletteSelectionID.theme(item.id)
-        let credit = item.wallpaperArtist.map { String(localized: "Wallpaper by \($0)") } ?? ""
+        let credit = item.wallpaperArtist ?? ""
         var row = shellLauncherRow(selection, kind: .theme, title: item.title, subtitle: credit, symbol: "paintpalette")
         row.swatches = item.swatches
         if item.isSelected {

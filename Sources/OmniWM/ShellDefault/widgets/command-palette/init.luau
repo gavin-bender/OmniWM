@@ -250,8 +250,10 @@ local function row(ctx, item, width)
         body.center = false
         body.help = item.subtitle
         body[#body + 1] = ui.row(content)
-        body[#body + 1] = look.text{ text = item.subtitle, size = 11, color = "secondaryForeground",
-            maxWidth = contentWidth, lines = 2 }
+        body[#body + 1] = ui.row{ gap = 4,
+            look.glyph{ name = "photo", size = 11, w = 13, color = "secondaryForeground" },
+            look.text{ text = item.subtitle, size = 11, color = "secondaryForeground",
+                maxWidth = math.max(contentWidth - 17, 1), lines = 2 } }
         return ui.column(body)
     end
     return ui.row(body)

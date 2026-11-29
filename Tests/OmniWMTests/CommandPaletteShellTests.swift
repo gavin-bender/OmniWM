@@ -13,7 +13,7 @@ final class CommandPaletteShellTests: XCTestCase {
 
     func testBundledThemeRowPlacesFullCreditUnderThumbnail() throws {
         let widget = try ShellRenderedWidget(ShellWidgetHost.commandPaletteWidget)
-        let credit = "Wallpaper by Test Artist"
+        let credit = "Test Artist"
         var data = ShellCommandPaletteData()
         data.open = true
         data.expanded = true
@@ -41,12 +41,15 @@ final class CommandPaletteShellTests: XCTestCase {
         })
         let caption = try XCTUnwrap(layout.core.elements { $0.text != 0 && widget.text.string($0.text) == credit }
             .first)
+        let icon = try XCTUnwrap(layout.core.elements { $0.text != 0 && widget.text.string($0.text) == "photo" }.first)
+        let iconFrame = CGRect(layout.core.absoluteFrame(of: icon))
         let row = try XCTUnwrap(layout.handle(forKey: "theme-row"))
         let pictureFrame = CGRect(layout.core.absoluteFrame(of: picture))
         let captionFrame = CGRect(layout.core.absoluteFrame(of: caption))
         XCTAssertGreaterThan(pictureFrame.width, 0)
         XCTAssertGreaterThanOrEqual(captionFrame.minY, pictureFrame.maxY)
-        XCTAssertGreaterThan(captionFrame.width, pictureFrame.width)
+        XCTAssertGreaterThanOrEqual(captionFrame.minX, iconFrame.maxX)
+        XCTAssertGreaterThanOrEqual(iconFrame.minY, pictureFrame.maxY)
         XCTAssertTrue(CGRect(layout.core.absoluteFrame(of: row)).contains(captionFrame))
     }
 

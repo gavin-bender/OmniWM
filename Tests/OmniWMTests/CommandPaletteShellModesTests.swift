@@ -132,8 +132,7 @@ final class CommandPaletteShellModesTests: XCTestCase {
             XCTAssertFalse(themes.isEmpty)
             XCTAssertTrue(themes.allSatisfy { $0.swatches == ["#88C0D0"] })
             let artist = "Night Artist"
-            let credit = String(localized: "Wallpaper by \(artist)")
-            XCTAssertTrue(themes.allSatisfy { $0.subtitle == credit })
+            XCTAssertTrue(themes.allSatisfy { $0.subtitle == artist })
             XCTAssertEqual(Set(fixture.palette.shellFileIconRequests.map(\.item.fileURL)), [night])
             XCTAssertEqual(fixture.palette.searchText, "nord")
             XCTAssertEqual(fixture.palette.selectedItemID, selection)

@@ -41,7 +41,8 @@ struct DesktopThemeWallpaperPicker: View {
             .frame(width: 166, height: 94)
             .background(.quaternary).clipShape(.rect(cornerRadius: 6))
             if let artist = config.themeWallpapers.artist(isDark: dark) {
-                Text("Wallpaper by \(artist)")
+                Label(artist, systemImage: "photo")
+                    .accessibilityLabel(Text("Wallpaper by \(artist)"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
