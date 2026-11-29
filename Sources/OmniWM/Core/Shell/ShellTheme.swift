@@ -178,8 +178,9 @@ final class ShellPalette {
         theme.deriveRoles(&resolved, dark: dark)
         if forTransparentBar {
             let contrast = ShellBarContrast(background: resolved[ShellRole.background.rawValue])
-            barContrast = contrast
-            (invertBarInk ? contrast.opposite : contrast).adjust(&resolved)
+            let backdrop = invertBarInk ? contrast.opposite : contrast
+            barContrast = backdrop
+            backdrop.adjust(&resolved)
         }
         colors = resolved
         for (index, color) in resolved.enumerated() where index < shaderColors.count {

@@ -146,9 +146,9 @@ private struct WorkspaceBarContentView: View {
         let style = snapshot.backgroundStyle
         let outline = style.outline(contrast: colorSchemeContrast, colorScheme: colorScheme)
         if style == .transparent {
-            if let contrast = snapshot.barContrast {
+            if darkWallpaper != false, snapshot.barContrast != nil || position?.usesNotch == true {
                 let edge = position ?? .overlappingMenuBar
-                let stops = contrast.gradientStops(opacity: snapshot.backgroundOpacity)
+                let stops = ShellBarContrast.gradientStops(opacity: snapshot.backgroundOpacity)
                 LinearGradient(
                     stops: stops.map { .init(color: Color(cgColor: $0.color), location: $0.location) },
                     startPoint: edge.gradientStart, endPoint: edge.gradientEnd
@@ -156,12 +156,6 @@ private struct WorkspaceBarContentView: View {
                 .clipShape(barShape)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-            } else if position?.usesNotch == true, snapshot.backgroundOpacity > 0 {
-                WorkspaceBarFadingBackdrop(
-                    dark: darkWallpaper ?? (colorScheme == .dark), strength: snapshot.backgroundOpacity
-                )
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
             }
         } else {
             WorkspaceBarSurfaceFill(
@@ -191,45 +185,4 @@ private struct WorkspaceBarShaderBackground: NSViewRepresentable {
     }
 
     func updateNSView(_: NSView, context _: Context) {}
-}
-
-@MainActor
-private struct WorkspaceBarFadingBackdrop: NSViewRepresentable {
-    let dark: Bool
-    let strength: Double
-
-    final class Coordinator {
-        var strength: Double?
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    // AppKit stretches the alpha mask across the effect view. Keep the strongest
-    // part behind the labels and fade the lower edge back into the desktop.
-    private func mask() -> NSImage {
-        let color = NSColor.black.withAlphaComponent(strength)
-        let image = NSImage(size: NSSize(width: 1, height: 64), flipped: false) { rect in
-            NSGradient(colors: [.clear, color, color], atLocations: [0, 0.55, 1], colorSpace: .deviceRGB)?
-                .draw(in: rect, angle: 90)
-            return true
-        }
-        image.resizingMode = .stretch
-        return image
-    }
-
-    func makeNSView(context _: Context) -> NSVisualEffectView {
-        let effect = NSVisualEffectView()
-        effect.material = .menu
-        effect.blendingMode = .behindWindow
-        effect.state = .active
-        return effect
-    }
-
-    func updateNSView(_ effect: NSVisualEffectView, context: Context) {
-        if context.coordinator.strength != strength {
-            effect.maskImage = mask()
-            context.coordinator.strength = strength
-        }
-        effect.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-    }
 }

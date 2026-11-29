@@ -98,8 +98,8 @@ extension ShellSettingsPreview {
         let shape = CGPath(
             roundedRect: CGRect(origin: .zero, size: size), cornerWidth: radius, cornerHeight: radius, transform: nil
         )
-        if backgroundStyle == .transparent, let contrast, request.style.opacity > 0 {
-            let stops = contrast.gradientStops(opacity: request.style.opacity)
+        if backgroundStyle == .transparent, contrast == .dark, request.style.opacity > 0 {
+            let stops = ShellBarContrast.gradientStops(opacity: request.style.opacity)
             let position = request.display.map {
                 WorkspaceBarGeometry.effectivePosition(for: $0.monitor, resolved: $0.resolved)
             } ?? WorkspaceBarPosition(rawValue: request.style.position) ?? .overlappingMenuBar

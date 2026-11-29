@@ -128,7 +128,8 @@ extension ShellWidgetHost {
         if bars[key]?.style.solidBlack == true { return resources.darkPalette }
         guard bars[key]?.style.transparent == true else { return resources.palette }
         if config.desktopThemeName != nil {
-            return resources.transparentBarPalette(forDarkWallpaper: widget.flatMap { widgetWallpaperIsDark[key]?[$0] })
+            let dark = widget.flatMap { widgetWallpaperIsDark[key]?[$0] } ?? wallpaperIsDark[key] ?? true
+            return resources.transparentBarPalette(forDarkWallpaper: dark)
         }
         guard let dark = wallpaperIsDark[key] else { return resources.palette }
         return dark ? resources.darkPalette : resources.lightPalette

@@ -34,14 +34,15 @@ final class WorkspaceBarWallpaperSamples {
 
     func sample(_ layout: Layout, image: CGImage, key: ShellBarKey) -> Sample {
         if let cached = panels[key], cached.image === image, cached.layout == layout { return cached }
+        let panel = WorkspaceBarManager.wallpaperIsDark(
+            image, behind: layout.frame, on: layout.screen, position: layout.position, contrast: layout.contrast
+        )
         let local = layout.widgets.compactMapValues {
             WorkspaceBarManager.wallpaperIsDark(
                 image, behind: $0, on: layout.screen, barFrame: layout.frame, position: layout.position,
-                contrast: layout.contrast, opacity: layout.opacity
+                contrast: layout.contrast, opacity: panel == false ? 0 : layout.opacity
             )
         }
-        let panel = layout.contrast == nil
-            ? WorkspaceBarManager.wallpaperIsDark(image, behind: layout.frame, on: layout.screen) : nil
         let sample = Sample(image: image, layout: layout, panelDark: panel, widgetDark: local)
         panels[key] = sample
         return sample
@@ -160,8 +161,8 @@ extension WorkspaceBarManager {
         else { return nil }
         context.interpolationQuality = .high
         context.draw(strip, in: CGRect(x: 0, y: 0, width: w, height: h))
-        if let contrast, let barFrame, opacity > 0 {
-            let stops = contrast.gradientStops(opacity: opacity)
+        if contrast != nil, let barFrame, opacity > 0 {
+            let stops = ShellBarContrast.gradientStops(opacity: opacity)
             if let gradient = CGGradient(
                 colorsSpace: space,
                 colors: stops.map(\.color) as CFArray,
@@ -190,8 +191,7 @@ extension WorkspaceBarManager {
                 blue: Double(pixels[i + 2]) / 255
             ).luminance
         }
-        if contrast == nil { return luminances.reduce(0, +) / Double(luminances.count) < 0.179 }
-        // Median local luminance avoids choosing dark ink for foliage punctuated by small sky gaps.
-        return luminances.sorted()[luminances.count / 2] < ShellBarContrast.inkCrossover
+        // Require most of the area under the glyphs to be bright before removing their dark backing.
+        return luminances.sorted()[luminances.count / 4] < ShellBarContrast.lightGround
     }
 }

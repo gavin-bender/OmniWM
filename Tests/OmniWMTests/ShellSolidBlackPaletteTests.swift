@@ -49,7 +49,7 @@ final class ShellSolidBlackPaletteTests: XCTestCase {
         host.config.desktopThemeName = "everforest"
         for dark in [false, true] {
             host.setWallpaperContrast([key: dark])
-            XCTAssertTrue(surface.palette === resources.transparentBarPalette)
+            XCTAssertEqual(surface.palette.barContrast, dark ? .dark : .light)
         }
         host.config.themeName = ShellWallpaperPalette.themeName
         host.config.desktopThemeName = nil
@@ -107,7 +107,7 @@ final class ShellSolidBlackPaletteTests: XCTestCase {
         let volume = try surface("volume")
 
         let forest = ShellRGBA(red: 0.04, green: 0.14, blue: 0.10)
-        let sky = ShellRGBA(red: 0.83, green: 0.91, blue: 0.92)
+        let sky = ShellRGBA(red: 1, green: 1, blue: 1)
         let context = try XCTUnwrap(CGContext(
             data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
             space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
@@ -131,21 +131,31 @@ final class ShellSolidBlackPaletteTests: XCTestCase {
             )
             return samples.sample(layout, image: image, key: key)
         }
-        let normal = sample(clock: left, volume: right, opacity: 0.3)
-        XCTAssertNil(normal.panelDark)
+        let normal = sample(clock: left, volume: right, opacity: 0.2)
+        XCTAssertEqual(normal.panelDark, true)
         XCTAssertEqual(normal.widgetDark, ["clock": true, "volume": false])
         let strong = sample(clock: left, volume: right, opacity: 1)
-        XCTAssertEqual(strong.widgetDark["clock"], false, "The strong Light gradient changes which ink reads best.")
+        XCTAssertEqual(strong.widgetDark["clock"], true)
+        XCTAssertEqual(strong.widgetDark["volume"], true)
 
         host.setWallpaperContrast([:], widgets: [key: normal.widgetDark])
         let paleInk = ShellRGBA(clock.palette.color(.clear, default: .foreground))
         let darkInk = ShellRGBA(volume.palette.color(.clear, default: .foreground))
         XCTAssertGreaterThan(paleInk.luminance, darkInk.luminance)
-        let middleStop = try XCTUnwrap(contrast.gradientStops(opacity: 0.3)
-            .first { (0.2 ... 0.8).contains($0.location) })
-        let shade = ShellRGBA(middleStop.color)
-        let shadedForest = forest.mixed(with: shade, shade.alpha)
-        let shadedSky = sky.mixed(with: shade, shade.alpha)
+        for role in [ShellRole.foreground, .secondaryForeground] {
+            let label = ShellRGBA(clock.palette.color(.clear, default: role))
+            XCTAssertEqual(label.luminance, 1, accuracy: 0.001)
+            XCTAssertEqual(label.alpha, 1)
+        }
+        let stops = ShellBarContrast.gradientStops(opacity: 0.2)
+        XCTAssertEqual(stops.map(\.location), [0, 1])
+        XCTAssertEqual(stops[0].color.alpha, 0.2, accuracy: 0.001)
+        XCTAssertEqual(stops[1].color.alpha, 0)
+        XCTAssertEqual(WorkspaceBarPosition.overlappingMenuBar.gradientStart, .top)
+        XCTAssertEqual(WorkspaceBarPosition.overlappingMenuBar.gradientEnd, .bottom)
+        let shade = ShellRGBA(stops[0].color)
+        let shadedForest = forest.mixed(with: shade, shade.alpha / 2)
+        let shadedSky = sky.mixed(with: shade, shade.alpha / 2)
         for role in [ShellRole.foreground, .secondaryForeground] {
             let overForest = ShellRGBA(clock.palette.color(.clear, default: role))
             let overSky = ShellRGBA(volume.palette.color(.clear, default: role))
@@ -154,16 +164,16 @@ final class ShellSolidBlackPaletteTests: XCTestCase {
         }
         for palette in [clock.palette, volume.palette] {
             XCTAssertEqual(palette.color(.clear, default: .background), shared.color(.clear, default: .background))
-            XCTAssertEqual(palette.barContrast, contrast)
+            XCTAssertEqual(palette.barContrast, palette === clock.palette ? .dark : .light)
         }
 
-        let moved = sample(clock: right, volume: left, opacity: 0.3)
+        let moved = sample(clock: right, volume: left, opacity: 0.2)
         host.setWallpaperContrast([:], widgets: [key: moved.widgetDark])
         XCTAssertEqual(ShellRGBA(clock.palette.color(.clear, default: .foreground)), darkInk)
         XCTAssertEqual(ShellRGBA(volume.palette.color(.clear, default: .foreground)), paleInk)
         host.setWallpaperContrast([:])
-        XCTAssertTrue(clock.palette === shared)
-        XCTAssertTrue(volume.palette === shared)
+        XCTAssertEqual(clock.palette.barContrast, .dark)
+        XCTAssertEqual(volume.palette.barContrast, .dark)
     }
 
     func testDarkPaletteForegroundIsReadableOnBlackWhileTheAppIsLight() throws {
@@ -178,7 +188,7 @@ final class ShellSolidBlackPaletteTests: XCTestCase {
         }
     }
 
-    func testTransparentBarInksRemainReadableOnTheThemeGroundAndUseAnOpposingGlyphShadow() throws {
+    func testTransparentBarInksRemainReadableOnTheThemeGroundAndUseBlackGlyphShadows() throws {
         let sources = try ShellStyleFixture.themes()
         XCTAssertTrue(sources.contains { $0.source.lastPathComponent == "everforest.toml" })
         let roles: [ShellRole] = [
@@ -194,7 +204,8 @@ final class ShellSolidBlackPaletteTests: XCTestCase {
                 let palette = ShellPalette(theme: theme, appearance: appearance, forTransparentBar: true)
                 let contrast = try XCTUnwrap(palette.barContrast)
                 let ground = ShellRGBA(palette.color(.clear, default: .background))
-                let shadow = ShellRGBA(contrast.glyphShadow)
+                let shadow = ShellRGBA(ShellBarContrast.glyphShadow)
+                XCTAssertEqual(shadow.luminance, 0)
                 XCTAssertGreaterThan(shadow.alpha, 0)
                 for role in roles {
                     let ink = ShellRGBA(palette.color(.clear, default: role))
@@ -202,9 +213,9 @@ final class ShellSolidBlackPaletteTests: XCTestCase {
                     XCTAssertGreaterThanOrEqual(
                         painted.contrast(ground), ShellRGBA.readableTextContrast, "\(name) \(appearance.name) \(role)"
                     )
-                    XCTAssertGreaterThanOrEqual(
-                        painted.contrast(shadow), ShellRGBA.readableTextContrast, "\(name) \(appearance.name) \(role)"
-                    )
+                    if contrast == .dark {
+                        XCTAssertGreaterThanOrEqual(painted.contrast(shadow), ShellRGBA.readableTextContrast)
+                    }
                 }
                 let accent = ShellRGBA(palette.color(.clear, default: .accent))
                 let selectedLabel = ShellRGBA(palette.color(.clear, default: .accentForeground))
@@ -217,32 +228,72 @@ final class ShellSolidBlackPaletteTests: XCTestCase {
     }
 
     func testTransparentBarCastsShadowsFromTextAndSymbolsOnly() throws {
-        let widget = try ShellRenderedWidget(name: "contrast", source: """
-        function render()
-            return ui.row{ ui.symbol{ name = "speaker.wave.2.fill", size = 16 },
-                ui.text{ text = "56%", color = "secondaryForeground" } }
-        end
-        """)
         let theme = ShellConfig().previewPalette(named: "everforest").theme
-        widget.surface.palette = ShellPalette(
-            theme: theme,
-            appearance: ShellPalette.lightAppearance,
-            forTransparentBar: true
-        )
-        widget.render(ShellBarData())
-        let layout = widget.surface.layout
-        let root = layout.core.rootHandle
-        let glyphs = layout.core.elements { _ in true }.filter { [.label, .symbol].contains(layout.core.kind(of: $0)) }
-        XCTAssertEqual(glyphs.count, 2)
-        let scene = widget.surface.scene
-        try ShellLayerScene.engineQueue.sync {
-            XCTAssertEqual(try XCTUnwrap(scene.layers[root.slot]).shadowOpacity, 0)
-            for handle in glyphs {
-                let layer = try XCTUnwrap(scene.layers[handle.slot])
-                XCTAssertEqual(layer.shadowRadius, ShellBarContrast.shadowRadius)
-                XCTAssertGreaterThan(layer.shadowOpacity, 0)
-                XCTAssertEqual(layer.shadowOffset, .zero)
+        for (appearance, expectsShadow) in [(ShellPalette.lightAppearance, false), (
+            ShellPalette.darkAppearance,
+            true
+        )] {
+            let widget = try ShellRenderedWidget(name: "contrast", source: """
+            function render()
+                return ui.row{ ui.symbol{ name = "speaker.wave.2.fill", size = 16 },
+                    ui.text{ text = "56%", color = "secondaryForeground" } }
+            end
+            """)
+            widget.surface.palette = ShellPalette(
+                theme: theme,
+                appearance: appearance,
+                forTransparentBar: true
+            )
+            widget.render(ShellBarData())
+            let layout = widget.surface.layout
+            let root = layout.core.rootHandle
+            let glyphs = layout.core.elements { _ in true }
+                .filter { [.label, .symbol].contains(layout.core.kind(of: $0)) }
+            XCTAssertEqual(glyphs.count, 2)
+            let scene = widget.surface.scene
+            try ShellLayerScene.engineQueue.sync {
+                XCTAssertEqual(try XCTUnwrap(scene.layers[root.slot]).shadowOpacity, 0)
+                for handle in glyphs {
+                    let layer = try XCTUnwrap(scene.layers[handle.slot])
+                    if expectsShadow {
+                        XCTAssertEqual(layer.shadowRadius, ShellBarContrast.shadowRadius)
+                        XCTAssertGreaterThan(layer.shadowOpacity, 0)
+                        XCTAssertEqual(ShellRGBA(try XCTUnwrap(layer.shadowColor)).luminance, 0)
+                        XCTAssertEqual(layer.shadowOffset, .zero)
+                    } else {
+                        XCTAssertEqual(layer.shadowOpacity, 0)
+                    }
+                }
             }
+        }
+    }
+
+    func testMidtonePrefersLightInkButBrightCreamNeedsNoGradient() throws {
+        let frame = CGRect(x: 0, y: 0, width: 100, height: 24)
+        let samples = WorkspaceBarWallpaperSamples()
+        for (background, dark) in [
+            (ShellRGBA(red: 0.60, green: 0.52, blue: 0.68), true),
+            (ShellRGBA(red: 1, green: 0.98, blue: 0.92), false)
+        ] {
+            let context = try XCTUnwrap(CGContext(
+                data: nil, width: 100, height: 24, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+            ))
+            context.setFillColor(background.cgColor)
+            context.fill(frame)
+            let sample = samples.sample(
+                .init(
+                    screen: frame,
+                    frame: frame,
+                    position: .overlappingMenuBar,
+                    contrast: .light,
+                    opacity: 1,
+                    widgets: ["clock": frame]
+                ),
+                image: try XCTUnwrap(context.makeImage()), key: ShellBarKey(monitor: .init(displayId: 92204))
+            )
+            XCTAssertEqual(sample.panelDark, dark)
+            XCTAssertEqual(sample.widgetDark["clock"], dark)
         }
     }
 

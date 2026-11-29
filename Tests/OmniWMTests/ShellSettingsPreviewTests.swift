@@ -272,7 +272,7 @@ final class ShellSettingsPreviewTests: XCTestCase {
                 // Quartz may dither adjacent pixels by one alpha level.
                 XCTAssertEqual((insideWidget.alpha * 255).rounded(), (gap.alpha * 255).rounded(), accuracy: 1)
                 XCTAssertEqual(insideWidget.luminance, gap.luminance, accuracy: 0.01)
-                if opacity == 0 {
+                if opacity == 0 || !dark {
                     XCTAssertEqual(insideWidget.alpha, 0)
                 } else {
                     XCTAssertGreaterThan(gap.alpha, 0)

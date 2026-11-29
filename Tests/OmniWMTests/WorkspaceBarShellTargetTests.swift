@@ -140,6 +140,21 @@ final class WorkspaceBarShellTargetTests: XCTestCase {
         }
     }
 
+    func testTransparentTopBarFadesFromScreenEdgeToDesktop() throws {
+        for contrast: ShellBarContrast? in [nil, .dark] {
+            let painted = try renderedBar(
+                fill: nil, border: nil, opacity: 0.6, transparent: true,
+                barContrast: contrast, position: .overlappingMenuBar
+            )
+            // Bitmap row zero is the top of the captured view.
+            XCTAssertEqual(painted.low.alphaComponent, 0.6, accuracy: 0.06)
+            XCTAssertEqual(painted.center.alphaComponent, 0.3, accuracy: 0.04)
+            XCTAssertEqual(painted.high.alphaComponent, 0, accuracy: 0.06)
+        }
+        let bottom = try renderedBar(fill: nil, border: nil, transparent: true)
+        XCTAssertEqual(bottom.center.alphaComponent, 0)
+    }
+
     private func renderedBar(
         fill: ShellThemeColor?,
         border: ShellThemeColor?,
@@ -147,6 +162,7 @@ final class WorkspaceBarShellTargetTests: XCTestCase {
         transparent: Bool = false,
         solidBlack: Bool = false,
         barContrast: ShellBarContrast? = nil,
+        position: WorkspaceBarPosition = .bottom,
         widgets: [WorkspaceBarShellWidget] = []
     ) throws -> (center: NSColor, edge: NSColor, low: NSColor, high: NSColor) {
         var snapshot = WorkspaceBarSnapshot(
@@ -160,7 +176,7 @@ final class WorkspaceBarShellTargetTests: XCTestCase {
         )
         snapshot.barContrast = barContrast
         let model = WorkspaceBarModel(snapshot: snapshot.replacingShellWidgets(widgets))
-        model.position = .bottom
+        model.position = position
         model.zones = WorkspaceBarZones(notch: nil, mode: .rightOfNotch)
         let frame = CGRect(x: 0, y: 0, width: 80, height: 24)
         let hosting = NSHostingView(rootView: WorkspaceBarView(

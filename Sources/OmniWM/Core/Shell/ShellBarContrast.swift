@@ -8,52 +8,50 @@ enum ShellBarContrast {
     case light, dark
 
     init(background: CGColor) {
-        self = ShellRGBA(background).luminance > 0.179 ? .light : .dark
-    }
-
-    private var gray: CGFloat {
-        self == .light ? 1 : 0
+        self = ShellRGBA(background).luminance >= Self.lightGround ? .light : .dark
     }
 
     var opposite: Self {
         self == .light ? .dark : .light
     }
 
-    private static let lightGround = 0.48
+    // Dark ink is calibrated for this minimum backdrop luminance.
+    static let lightGround = 0.48
     private static let darkGround = 0.08
-    // At the crossover, the two adjusted ink palettes provide the same contrast.
-    static let inkCrossover = sqrt((lightGround + 0.05) * (darkGround + 0.05)) - 0.05
 
-    func gradientStops(opacity: Double) -> [(location: CGFloat, color: CGColor)] {
+    static func gradientStops(opacity: Double) -> [(location: CGFloat, color: CGColor)] {
         let strength = CGFloat(min(max(opacity, 0), 1))
         return [
-            (0, CGColor(srgbRed: gray, green: gray, blue: gray, alpha: strength)),
-            (0.45, CGColor(srgbRed: gray, green: gray, blue: gray, alpha: 0.65 * strength)),
-            (1, CGColor(srgbRed: gray, green: gray, blue: gray, alpha: 0))
+            (0, CGColor(srgbRed: 0, green: 0, blue: 0, alpha: strength)),
+            (1, CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0))
         ]
     }
 
-    static let shadowRadius: CGFloat = 1.25
+    static let shadowRadius: CGFloat = 0.75
 
-    var glyphShadow: CGColor {
-        CGColor(srgbRed: gray, green: gray, blue: gray, alpha: self == .light ? 0.68 : 0.62)
+    static var glyphShadow: CGColor {
+        CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.24)
     }
 
     func adjust(_ colors: inout [CGColor]) {
         // Reserve headroom for text drawn over the partially transparent gradient.
         let ground = self == .light ? Self.lightGround : Self.darkGround
+        // A gray secondary label disappears against wallpaper detail. Keep both text levels
+        // opaque and let their font size and weight carry the hierarchy.
+        let text = self == .dark ? 1.0 : 0.10
+        let muted = self == .dark ? 0.96 : 0.16
+        colors[ShellRole.foreground.rawValue] = ShellRGBA(red: text, green: text, blue: text).cgColor
+        colors[ShellRole.secondaryForeground.rawValue] = colors[ShellRole.foreground.rawValue]
+        colors[ShellRole.mutedForeground.rawValue] = ShellRGBA(red: muted, green: muted, blue: muted).cgColor
         let roles: [ShellRole] = [
-            .foreground, .secondaryForeground, .mutedForeground, .accent, .success, .warning, .error, .focus,
+            .accent, .success, .warning, .error, .focus,
             .red, .orange, .yellow, .green, .mint, .teal, .cyan, .blue, .indigo, .purple, .pink, .brown, .gray,
             .secondaryAccent, .tertiaryAccent
         ]
         for role in roles {
-            let ratio: Double = switch role {
-            case .foreground: 6.5
-            case .secondaryForeground: 5
-            default: ShellRGBA.readableTextContrast
-            }
-            colors[role.rawValue] = Self.ink(colors[role.rawValue], on: ground, minimumRatio: ratio)
+            colors[role.rawValue] = Self.ink(
+                colors[role.rawValue], on: ground, minimumRatio: ShellRGBA.readableTextContrast
+            )
         }
         // The focused workspace number is drawn directly on the corrected accent.
         colors[ShellRole.accentForeground.rawValue] = Self.ink(
@@ -81,7 +79,7 @@ enum ShellBarContrast {
 
 extension ShellWidgetSurface {
     func barGlyphShadow(_ handle: ElementHandle, paint: Paint) -> CGColor? {
-        guard palette.barContrast != nil, !paint.shadow.isVisible, paint.shadowRadius == 0,
+        guard palette.barContrast == .dark, !paint.shadow.isVisible, paint.shadowRadius == 0,
               paint.material == 0, !paint.gradientSpecified else { return nil }
         let ink: CGColor?
         switch layout.core.kind(of: handle) {
@@ -97,6 +95,6 @@ extension ShellWidgetSurface {
             return nil
         }
         guard let ink else { return nil }
-        return ShellRGBA(ink).luminance > 0.179 ? ShellBarContrast.dark.glyphShadow : ShellBarContrast.light.glyphShadow
+        return ShellRGBA(ink).luminance > 0.179 ? ShellBarContrast.glyphShadow : nil
     }
 }

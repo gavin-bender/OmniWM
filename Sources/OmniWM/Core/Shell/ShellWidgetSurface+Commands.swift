@@ -45,10 +45,7 @@ extension ShellWidgetSurface {
                 // Unstyled labels and symbols receive no paint patch on insertion.
                 // Resolve their shadow here too when the glyph's tint changes.
                 if palette.barContrast != nil {
-                    let paint = interactionPaint(handle)
-                    if barGlyphShadow(handle, paint: paint) != nil {
-                        commands.append(paintCommand(handle, paint))
-                    }
+                    commands.append(paintCommand(handle, interactionPaint(handle)))
                 }
                 commands.append(textCommand(
                     handle,
@@ -339,6 +336,13 @@ extension ShellWidgetSurface {
         let opaque = paint.material > 0 && Self.reducesTransparency
         let glass = layout.core.kind(of: handle) == .glass
         let glyphShadow = barGlyphShadow(handle, paint: paint)
+        let explicitShadow = palette.color(paint.shadow).flatMap { color -> CGColor? in
+            switch palette.barContrast {
+            case .light: nil
+            case .dark: CGColor(gray: 0, alpha: color.alpha)
+            case nil: color
+            }
+        }
         return ShellLayerPaint(
             fill: opaque ? palette.color(paint.fill, default: .surface) : palette.color(paint.fill)
                 ?? (glass ? ShellLayerScene.clear : nil),
@@ -347,7 +351,7 @@ extension ShellWidgetSurface {
             radius: CGFloat(paint.cornerRadius),
             opacity: paint.opacity,
             scale: CGFloat(paint.scale),
-            shadow: palette.color(paint.shadow) ?? glyphShadow ?? (glass ? ShellLayerScene.clear : nil),
+            shadow: explicitShadow ?? glyphShadow ?? (glass ? ShellLayerScene.clear : nil),
             shadowRadius: glyphShadow == nil ? CGFloat(paint.shadowRadius) : ShellBarContrast.shadowRadius,
             material: opaque ? 0 : paint.material,
             blurRadius: CGFloat(paint.blurRadius),
