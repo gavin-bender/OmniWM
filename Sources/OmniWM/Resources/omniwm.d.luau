@@ -655,7 +655,7 @@ export type Data = {
     wifi: WiFi?,
     bluetooth: Bluetooth?,
     user: { name: string, account: string, avatar: string? }?,
-    thermal: { cpu: number?, gpu: number?, gpuName: string? }?,
+    thermal: { cpu: number?, gpu: number?, gpuName: string?, sustained: number? }?,
     networkHistory: { down: { number }, up: { number }, received: number, sent: number }?,
     appearance: ("light" | "dark")?,
     lyrics: Lyrics?,

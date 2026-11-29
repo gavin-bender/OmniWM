@@ -41,6 +41,8 @@ To connect a checklist, give a Notion internal connection read and update conten
 
 ## System Stats
 
+On styles that draw the gauge, the needle shows CPU usage. The rim starts filling above 45°C, reaches halfway at 65°C, and fills in the error color at 85°C. It follows the hotter CPU or GPU reading, smoothed over time with a 30-second half-life. When neither sensor is available, the rim shows macOS thermal pressure.
+
 Optionally show a System Stats button that opens a CPU, memory, GPU, disk, and uptime popup. The `Toggle System Stats` hotkey and `omniwmctl command toggle-system-stats` drive the same popup. They do nothing while the bar holding that button is hidden; if the widget isn't in the bar, as in Vitreus, the popup opens at the screen edge. See the [CLI reference](/reference/cli/overview/). The button is the shell's `system-stats` widget, so it must stay in one of the bar's groups (`trailing` by default).
 
 ## Notifications

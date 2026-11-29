@@ -10,15 +10,27 @@ struct ShellThermal: Equatable, Sendable, ShellValueWritable {
     var cpu: Double?
     var gpu: Double?
     var gpuName: String?
+    var sustained: Double?
+
+    mutating func updateSustained(from previous: Double?, elapsed: TimeInterval) {
+        guard let hottest = [cpu, gpu].compactMap({ $0 }).max() else {
+            sustained = nil
+            return
+        }
+        let halfLife: TimeInterval = 30
+        sustained = previous.map { hottest + ($0 - hottest) * exp2(-elapsed / halfLife) } ?? hottest
+    }
 
     func write(into writer: inout ShellValueWriter) {
-        writer.map(3)
+        writer.map(4)
         writer.key("cpu")
         cpu.map { writer.number($0) } ?? writer.null()
         writer.key("gpu")
         gpu.map { writer.number($0) } ?? writer.null()
         writer.key("gpuName")
         gpuName.map { writer.string($0) } ?? writer.null()
+        writer.key("sustained")
+        sustained.map { writer.number($0) } ?? writer.null()
     }
 }
 
@@ -139,6 +151,7 @@ final class ThermalMonitor: ShellDeviceSource {
     private(set) var value: ShellThermal?
     var onChange: ((ShellThermal?) -> Void)?
     private var timer: DispatchSourceTimer?
+    private var lastSampleTime: TimeInterval = 0
 
     func setListening(_ listening: Bool) {
         guard listening != (timer != nil) else { return }
@@ -149,12 +162,14 @@ final class ThermalMonitor: ShellDeviceSource {
             return
         }
         let timer = DispatchSource.makeTimerSource(queue: Self.queue)
+        lastSampleTime = ProcessInfo.processInfo.systemUptime
         timer.schedule(deadline: .now(), repeating: Self.interval, leeway: .milliseconds(500))
         timer.setEventHandler { @Sendable [weak self] in
+            let sampledAt = ProcessInfo.processInfo.systemUptime
             let reading = Self.sample()
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    self?.received(reading)
+                    self?.received(reading, at: sampledAt)
                 }
             }
         }
@@ -162,8 +177,12 @@ final class ThermalMonitor: ShellDeviceSource {
         self.timer = timer
     }
 
-    private func received(_ reading: ShellThermal) {
-        guard timer != nil, reading != value else { return }
+    private func received(_ sample: ShellThermal, at sampledAt: TimeInterval) {
+        guard timer != nil, sampledAt >= lastSampleTime else { return }
+        var reading = sample
+        reading.updateSustained(from: value?.sustained, elapsed: sampledAt - lastSampleTime)
+        lastSampleTime = sampledAt
+        guard reading != value else { return }
         value = reading
         onChange?(reading)
     }

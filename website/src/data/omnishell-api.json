@@ -790,8 +790,10 @@
       "kind": "type",
       "topic": "context-data",
       "anchor": "api-media",
-      "declaration": "export type Media = {\n    title: string,\n    artist: string,\n    album: string,\n    app: string,\n    bundle: string,\n    pid: number,\n    playing: boolean,\n    duration: number?,\n    elapsed: number?,\n    rate: number,\n    sampledAt: number,\n    artwork: string?,\n    shuffle: boolean?,\n    repeatMode: (\"off\" | \"one\" | \"all\")?,\n}",
+      "declaration": "export type Media = {\n    compactTitle: string?,\n    musicTitle: string?,\n    title: string,\n    artist: string,\n    album: string,\n    app: string,\n    bundle: string,\n    pid: number,\n    playing: boolean,\n    duration: number?,\n    elapsed: number?,\n    rate: number,\n    sampledAt: number,\n    artwork: string?,\n    artworkAspectRatio: number?,\n    shuffle: boolean?,\n    repeatMode: (\"off\" | \"one\" | \"all\")?,\n}",
       "fields": [
+        "compactTitle",
+        "musicTitle",
         "title",
         "artist",
         "album",
@@ -804,6 +806,7 @@
         "rate",
         "sampledAt",
         "artwork",
+        "artworkAspectRatio",
         "shuffle",
         "repeatMode"
       ],
@@ -814,8 +817,9 @@
       "kind": "type",
       "topic": "context-data",
       "anchor": "api-calendarevent",
-      "declaration": "export type CalendarEvent = {\n    id: string,\n    title: string,\n    calendar: string,\n    color: string,\n    start: number,\n    [\"end\"]: number,\n    allDay: boolean,\n    location: string?,\n    time: string,\n    day: string,\n}",
+      "declaration": "export type CalendarEvent = {\n    compactTitle: string?,\n    id: string,\n    title: string,\n    calendar: string,\n    color: string,\n    start: number,\n    [\"end\"]: number,\n    allDay: boolean,\n    location: string?,\n    time: string,\n    day: string,\n}",
       "fields": [
+        "compactTitle",
         "id",
         "title",
         "calendar",
@@ -1148,13 +1152,15 @@
       "kind": "type",
       "topic": "context-data",
       "anchor": "api-power",
-      "declaration": "export type Power = {\n    source: \"ac\" | \"battery\" | \"ups\",\n    remaining: number?,\n    full: number?,\n    charged: boolean,\n    lowPower: boolean,\n    cycles: number?,\n    health: number?,\n    temperature: number?,\n    watts: number?,\n    adapter: number?,\n}",
+      "declaration": "export type Power = {\n    source: \"ac\" | \"battery\" | \"ups\",\n    remaining: number?,\n    full: number?,\n    charged: boolean,\n    lowPower: boolean,\n    mode: (\"automatic\" | \"low\" | \"high\")?,\n    supportsHighPower: boolean,\n    cycles: number?,\n    health: number?,\n    temperature: number?,\n    watts: number?,\n    adapter: number?,\n}",
       "fields": [
         "source",
         "remaining",
         "full",
         "charged",
         "lowPower",
+        "mode",
+        "supportsHighPower",
         "cycles",
         "health",
         "temperature",
@@ -1300,10 +1306,12 @@
       "kind": "type",
       "topic": "context-data",
       "anchor": "api-data",
-      "declaration": "export type Data = {\n    clock: string,\n    date: string,\n    seconds: number,\n    cpu: number?,\n    memory: number,\n    battery: number?,\n    charging: boolean,\n    gpu: number?,\n    disk: number?,\n    network: { down: number, up: number }?,\n    volume: number?,\n    muted: boolean?,\n    vars: { [string]: string },\n    weather: Weather?,\n    workspace: string,\n    app: string,\n    bundle: string,\n    title: string,\n    workspaces: { Workspace },\n    bar: Bar,\n    settings: { [string]: any }?,\n    hiddenBar: HiddenBar,\n    system: System?,\n    outputs: { AudioOutput }?,\n    audioApps: AudioApps?,\n    media: Media?,\n    calendar: Calendar?,\n    power: Power?,\n    inputSource: InputSource?,\n    privacy: { microphone: boolean, camera: boolean }?,\n    wifi: WiFi?,\n    bluetooth: Bluetooth?,\n    user: { name: string, account: string, avatar: string? }?,\n    thermal: { cpu: number?, gpu: number?, gpuName: string? }?,\n    networkHistory: { down: { number }, up: { number }, received: number, sent: number }?,\n    appearance: (\"light\" | \"dark\")?,\n    lyrics: Lyrics?,\n    spectrum: { access: \"unknown\" | \"granted\" | \"denied\", bars: { number }, bpm: number? }?,\n    tempo: number?,\n    island: Island?,\n    components: { ComponentInfo }?,\n    catalog: { ComponentCatalogEntry }?,\n    settingsSchema: { [string]: ComponentOption }?,\n    reminders: Reminders?,\n    badges: { [string]: string },\n    menuApp: { pid: number, name: string, bundle: string }?,\n    notifications: Notifications?,\n    awake: Awake?,\n    microphone: Microphone?,\n    brightness: Brightness?,\n    connection: Connection?,\n    commandPalette: CommandPalette?,\n}",
+      "declaration": "export type Data = {\n    clock: string,\n    date: string,\n    focusSymbol: string?,\n    focusModes: { { id: string, name: string, symbol: string, active: boolean } }?,\n    seconds: number,\n    cpu: number?,\n    memory: number,\n    battery: number?,\n    charging: boolean,\n    gpu: number?,\n    disk: number?,\n    network: { down: number, up: number }?,\n    volume: number?,\n    muted: boolean?,\n    vars: { [string]: string },\n    weather: Weather?,\n    workspace: string,\n    app: string,\n    bundle: string,\n    title: string,\n    workspaces: { Workspace },\n    bar: Bar,\n    settings: { [string]: any }?,\n    hiddenBar: HiddenBar,\n    system: System?,\n    outputs: { AudioOutput }?,\n    audioApps: AudioApps?,\n    media: Media?,\n    calendar: Calendar?,\n    power: Power?,\n    inputSource: InputSource?,\n    privacy: { microphone: boolean, camera: boolean }?,\n    wifi: WiFi?,\n    bluetooth: Bluetooth?,\n    user: { name: string, account: string, avatar: string? }?,\n    thermal: { cpu: number?, gpu: number?, gpuName: string?, sustained: number? }?,\n    networkHistory: { down: { number }, up: { number }, received: number, sent: number }?,\n    appearance: (\"light\" | \"dark\")?,\n    lyrics: Lyrics?,\n    spectrum: { access: \"unknown\" | \"granted\" | \"denied\", bars: { number }, bpm: number? }?,\n    tempo: number?,\n    island: Island?,\n    components: { ComponentInfo }?,\n    catalog: { ComponentCatalogEntry }?,\n    settingsSchema: { [string]: ComponentOption }?,\n    reminders: Reminders?,\n    badges: { [string]: string },\n    menuApp: { pid: number, name: string, bundle: string }?,\n    notifications: Notifications?,\n    awake: Awake?,\n    microphone: Microphone?,\n    brightness: Brightness?,\n    connection: Connection?,\n    commandPalette: CommandPalette?,\n    thermalPressure: (\"nominal\" | \"fair\" | \"serious\" | \"critical\")?,\n}",
       "fields": [
         "clock",
         "date",
+        "focusSymbol",
+        "focusModes",
         "seconds",
         "cpu",
         "memory",
@@ -1353,7 +1361,8 @@
         "microphone",
         "brightness",
         "connection",
-        "commandPalette"
+        "commandPalette",
+        "thermalPressure"
       ],
       "related": [
         "Weather",
@@ -2064,12 +2073,14 @@
       "kind": "type",
       "topic": "effects-shaders",
       "anchor": "api-shaderprops",
-      "declaration": "export type ShaderProps = Props & {\n    source: string,\n    texture: string?,\n    values: { number }?,\n    fps: number?,\n    audio: boolean?,\n}",
+      "declaration": "export type ShaderProps = Props & {\n    source: string,\n    texture: string?,\n    values: { number }?,\n    fps: number?,\n    animateInLowPower: boolean?,\n    playFor: number?,\n    audio: boolean?,\n}",
       "fields": [
         "source",
         "texture",
         "values",
         "fps",
+        "animateInLowPower",
+        "playFor",
         "audio"
       ],
       "related": [

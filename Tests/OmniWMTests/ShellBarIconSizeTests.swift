@@ -176,10 +176,40 @@ final class ShellBarIconSizeTests: XCTestCase {
         }
     }
 
+    func testGaugeRimTracksSustainedHeatWhileVisible() throws {
+        let widget = try ShellRenderedWidget("system-stats")
+        var data = try bar(scale: 1)
+        widget.set("thermalPressure") { $0.string("critical") }
+        widget.set("cpu") { $0.number(50) }
+        for temperature in [30.0, 45, 65, 85, 100] {
+            widget.set("thermal") { ShellThermal(sustained: temperature).write(into: &$0) }
+            widget.render(data)
+            let paths = widget.tree().filter { $0.kind == .path }
+            guard paths.count == 3 else { return XCTFail("Expected track, heat segment, and needle") }
+            let heat = paths[1]
+            XCTAssertEqual(heat.paint.opacity, temperature > 45 ? 1 : 0)
+            XCTAssertEqual(heat.content.text == paths[0].content.text, temperature >= 85)
+            let color: ShellRole = temperature >= 85 ? .error : .warning
+            XCTAssertEqual(Int(heat.paint.fill.role & 0xFF), color.rawValue + 1)
+            if temperature == 65 {
+                // Half of the 270° rim ends at twelve o'clock in the 100 × 100 view box.
+                XCTAssertTrue(widget.text.string(heat.content.text).contains("A43 43 0 0 0 50.000 7.000"))
+            }
+            XCTAssertEqual(paths[2].paint.rotate, 0)
+        }
+        let visible = widget.output().withUnsafeBytes { $0.loadUnaligned(as: omni_wire_header.self).deps }
+        XCTAssertNotEqual(visible & ShellDataKey.thermal.bit, 0)
+        data.style.statsButton = false
+        widget.render(data)
+        let hidden = widget.output().withUnsafeBytes { $0.loadUnaligned(as: omni_wire_header.self).deps }
+        XCTAssertEqual(hidden & ShellDataKey.thermal.bit, 0)
+    }
+
     func testGaugeColorsOnlyOnePressureSegmentAndFillsTheTrackAtCritical() throws {
         let widget = try ShellRenderedWidget("system-stats")
         let data = try bar(scale: 1)
         var segments = Set<String>()
+        widget.set("thermal") { ShellThermal(gpuName: "GPU").write(into: &$0) }
         for state in ["nominal", "fair", "serious", "critical"] {
             widget.set("thermalPressure") { $0.string(state) }
             widget.render(data)

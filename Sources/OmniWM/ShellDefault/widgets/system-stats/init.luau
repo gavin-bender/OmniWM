@@ -23,27 +23,33 @@ end
 
 -- A closed outline gives both ends round caps, including at the bar's smallest size.
 local function rimPath(fraction)
-    local angle = math.rad(45 - 270 * fraction)
+    -- Reuse path strings for subpixel changes in the smoothed temperature.
+    local sweep = math.round(270 * fraction * 10) / 10
+    local angle = math.rad(45 - sweep)
     local x, y = math.cos(angle), math.sin(angle)
-    local large = if fraction > 2/3 then 1 else 0
+    local large = if sweep > 180 then 1 else 0
     return string.format("M80.406 80.406 A43 43 0 %d 0 %.3f %.3f A4 4 0 0 0 %.3f %.3f A35 35 0 %d 1 74.749 74.749 A4 4 0 0 0 80.406 80.406 Z",
         large, 50 + 43*x, 50 + 43*y, 50 + 35*x, 50 + 35*y, large)
 end
 
 local rim = rimPath(1)
-local pressurePaths = { fair = rimPath(0.15), serious = rimPath(0.48), critical = rim }
+local emptyRim = rimPath(0)
+local pressureFractions = { fair = 0.15, serious = 0.48, critical = 1 }
 local viewBox = { 0, 0, 100, 100 }
 
 local function gauge(ctx, glyph)
     local size, ink = glyph.size, glyph.color or "foreground"
-    local cpu, pressure = ctx.data.cpu, ctx.data.thermalPressure
-    local heat = pressurePaths[pressure]
+    local cpu, thermal = ctx.data.cpu, ctx.data.thermal
+    local sustained = thermal and thermal.sustained
+    local fraction = if sustained ~= nil then math.clamp((sustained - 45) / 40, 0, 1)
+        else pressureFractions[ctx.data.thermalPressure] or 0
+    local heat = if fraction == 0 then emptyRim elseif fraction == 1 then rim else rimPath(fraction)
     local step = math.round(math.clamp(cpu or 0, 0, 100) / 5)
     return ui.stack{ w = size, h = size,
         ui.path{ w = size, h = size, viewBox = viewBox, d = rim, fill = ink },
-        ui.path{ w = size, h = size, viewBox = viewBox, d = heat or pressurePaths.fair,
-            fill = if pressure == "critical" then "error" else "warning",
-            opacity = if heat then 1 else 0, animate = { duration = 0.5, curve = "easeOut" } },
+        ui.path{ w = size, h = size, viewBox = viewBox, d = heat,
+            fill = if fraction == 1 then "error" else "warning",
+            opacity = if fraction > 0 then 1 else 0, animate = { duration = 0.5, curve = "easeOut" } },
         ui.path{ w = size, h = size, viewBox = viewBox,
             d = "M48 23 Q50 19 52 23 L56 48 A6.3 6.3 0 1 1 44 48 Z", fill = ink,
             rotate = -135 + 270 * step / 20, animate = { duration = 2, curve = "easeOut" } } }

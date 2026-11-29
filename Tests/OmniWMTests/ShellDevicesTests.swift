@@ -222,6 +222,34 @@ final class ShellDevicesTests: XCTestCase {
         XCTAssertTrue(widget.strings().contains("Ada Lovelace user.avatar"))
     }
 
+    func testSustainedHeatTracksTheHottestAvailableSensor() throws {
+        var reading = ShellThermal(cpu: 40)
+        reading.updateSustained(from: nil, elapsed: 0)
+        XCTAssertEqual(reading.sustained, 40)
+
+        reading.gpu = 100
+        reading.updateSustained(from: reading.sustained, elapsed: 2)
+        let spike = try XCTUnwrap(reading.sustained)
+        XCTAssertGreaterThan(spike, 40)
+        XCTAssertLessThan(spike, 43)
+        for _ in 1 ... 14 {
+            reading.updateSustained(from: reading.sustained, elapsed: 2)
+        }
+        XCTAssertEqual(try XCTUnwrap(reading.sustained), 70, accuracy: 0.0001)
+
+        reading.gpu = 20
+        reading.updateSustained(from: reading.sustained, elapsed: 30)
+        XCTAssertEqual(try XCTUnwrap(reading.sustained), 55, accuracy: 0.0001)
+
+        reading.cpu = nil
+        reading.gpu = nil
+        reading.updateSustained(from: reading.sustained, elapsed: 2)
+        XCTAssertNil(reading.sustained)
+        reading.gpu = 62
+        reading.updateSustained(from: reading.sustained, elapsed: 2)
+        XCTAssertEqual(reading.sustained, 62)
+    }
+
     func testTemperaturesAreSampledOffTheMainThreadOnlyWhileAWidgetReadsThem() async throws {
         XCTAssertEqual(ShellSMC.sensor("Tp01"), .cpu)
         XCTAssertEqual(ShellSMC.sensor("Te05"), .cpu)
@@ -248,6 +276,10 @@ final class ShellDevicesTests: XCTestCase {
         feed.setDemand(other.deps, cadence: other.cadence)
         XCTAssertNil(feed.current.thermal)
         XCTAssertNil(devices.thermal.value)
+        feed.setDemand(reading.deps, cadence: reading.cadence)
+        await changes.wait { feed.current.thermal != nil }
+        let fresh = try XCTUnwrap(feed.current.thermal)
+        XCTAssertEqual(fresh.sustained, [fresh.cpu, fresh.gpu].compactMap { $0 }.max())
     }
 
     func testPressureDemandFollowsVisibilityWithoutTemperatureSamples() {
