@@ -102,8 +102,17 @@ function timer.toggle(ctx)
     save()
     syncPhone()
 end
+function timer.canCancel()
+    return record.mode == "Pomodoro" and (record.deadline or record.remaining or record.phase ~= "Focus")
+end
 function timer.cancel()
-    if record.mode ~= "Pomodoro" or not (record.deadline or record.remaining) then return end
+    if not timer.canCancel() then return end
+    if record.ready then omniwm.run("ringtone stop") end
+    if record.phase ~= "Focus" then
+        record.phase = "Focus"
+        record.round = record.round % 4 + 1
+    end
+    record.ready = nil
     record.deadline, record.remaining = nil, nil
     arm()
     save()

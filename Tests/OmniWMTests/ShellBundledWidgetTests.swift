@@ -425,6 +425,64 @@ final class ShellBundledWidgetTests: XCTestCase {
         }
     }
 
+    func testProductivityCancelSkipsBreaksAndAdvancesToFocus() throws {
+        let bundled = try ShellRenderedWidget.bundledSource("productivity")
+        let source = bundled.main + """
+
+        local controls = popout
+        function popout(ctx)
+            return ui.column{ controls(ctx), ui.box{ help = "Expire", onClick = function(next)
+                timer.read(next).deadline = os.time() - 1
+                timer.toggle(next)
+            end } }
+        end
+        """
+        let widget = try ShellRenderedWidget(
+            name: "productivity",
+            source: source,
+            modules: bundled.modules,
+            chunk: bundled.chunk
+        )
+        let bar = ShellBarData()
+        widget.render(bar)
+        @discardableResult func click(_ label: String) throws -> [String] {
+            let button = try XCTUnwrap(widget.renderPopout().first { widget.text.string($0.content.help) == label })
+            return widget.invoke(button.content.action, view: OMNI_VIEW_POPOUT)
+        }
+
+        try click("Start")
+        try click("Expire")
+        XCTAssertEqual(try click("Cancel"), ["ringtone stop", "pomodoro-reminder cancel"])
+        _ = widget.renderPopout()
+        XCTAssertTrue(widget.strings(OMNI_VIEW_POPOUT).contains("Focus · Round 2 of 4"))
+
+        try click("Start")
+        try click("Expire")
+        try click("Start")
+        XCTAssertEqual(try click("Cancel"), ["pomodoro-reminder cancel"])
+        _ = widget.renderPopout()
+        XCTAssertTrue(widget.strings(OMNI_VIEW_POPOUT).contains("Focus · Round 3 of 4"))
+
+        try click("Next round")
+        try click("Start")
+        try click("Expire")
+        _ = widget.renderPopout()
+        XCTAssertTrue(widget.strings(OMNI_VIEW_POPOUT).contains("Long break · Round 4 of 4"))
+        try click("Start")
+        try click("Pause")
+        XCTAssertEqual(try click("Cancel"), ["pomodoro-reminder cancel"])
+        _ = widget.renderPopout()
+        let labels = widget.strings(OMNI_VIEW_POPOUT)
+        XCTAssertTrue(labels.contains("Focus · Round 1 of 4"))
+        XCTAssertTrue(labels.contains("25:00"))
+        XCTAssertTrue(labels.contains("Start"))
+        XCTAssertTrue(labels.contains("Completed Pomodoros · 3"))
+        XCTAssertFalse(labels.contains("Cancel"))
+        widget.render(bar)
+        XCTAssertFalse(widget.strings().contains("cup.and.saucer"))
+        XCTAssertFalse(widget.strings().contains("pause.fill"))
+    }
+
     func testProductivityAlarmAndOneClickNextPhase() throws {
         let bundled = try ShellRenderedWidget.bundledSource("productivity")
         let source = bundled.main + """
