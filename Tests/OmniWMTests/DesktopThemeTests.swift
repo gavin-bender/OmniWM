@@ -42,7 +42,7 @@ final class DesktopThemeTests: XCTestCase {
         ).filter { $0.pathExtension == "toml" }
         let names = Set(urls.map { $0.deletingPathExtension().lastPathComponent })
         XCTAssertEqual(names, [
-            "catppuccin", "dracula", "everforest", "flexoki", "gavino", "gruvbox", "kanagawa",
+            "catppuccin", "dracula", "everforest", "flexoki", "gavino", "gruvbox", "hackers", "kanagawa",
             "monolith", "nord", "ristretto", "rose-pine", "solarized", "tokyo-night"
         ])
         for file in urls {

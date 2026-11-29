@@ -816,7 +816,7 @@ final class ShellProfileTests: XCTestCase {
             ($0.source.deletingPathExtension().lastPathComponent, $0.source)
         })
         let names = [
-            "catppuccin", "celestial", "dracula", "everforest", "flexoki", "gruvbox", "kanagawa", "nocturne", "nord",
+            "catppuccin", "celestial", "dracula", "everforest", "flexoki", "gruvbox", "hackers", "kanagawa", "nocturne", "nord",
             "ristretto", "rose-pine", "solarized", "tokyo-night", "vitreus", "wayline"
         ]
         for name in names {
