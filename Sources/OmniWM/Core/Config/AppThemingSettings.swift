@@ -104,6 +104,9 @@ extension SettingsExport {
         var chatGPT = App()
         var appleTerminal = App()
         var iTerm2 = App()
+        var vsCode = App()
+        var cursor = App()
+        var antigravity = App()
         var systemColors = DesktopThemeSystemColorSettings()
         var custom: [Custom] = []
 
@@ -120,6 +123,9 @@ extension SettingsExport {
             chatGPT = try container.decodeIfPresent(App.self, forKey: .chatGPT) ?? App()
             appleTerminal = try container.decodeIfPresent(App.self, forKey: .appleTerminal) ?? App()
             iTerm2 = try container.decodeIfPresent(App.self, forKey: .iTerm2) ?? App()
+            vsCode = try container.decodeIfPresent(App.self, forKey: .vsCode) ?? App()
+            cursor = try container.decodeIfPresent(App.self, forKey: .cursor) ?? App()
+            antigravity = try container.decodeIfPresent(App.self, forKey: .antigravity) ?? App()
             systemColors = try container.decodeIfPresent(DesktopThemeSystemColorSettings.self, forKey: .systemColors)
                 ?? DesktopThemeSystemColorSettings()
             custom = try container.decodeIfPresent([Custom].self, forKey: .custom) ?? []

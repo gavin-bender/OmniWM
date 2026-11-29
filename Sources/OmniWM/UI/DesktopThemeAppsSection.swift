@@ -58,6 +58,13 @@ struct DesktopThemeAppsSection: View {
                 localized: "Select OmniWM Desktop from iTerm2’s Profiles menu once. iTerm2 watches the generated Dynamic Profile for changes."
             )
             Text(verbatim: DesktopTerminalProfile.iTermPath).font(.caption.monospaced()).textSelection(.enabled)
+        case .vsCode, .cursor, .antigravity:
+            SettingsCaption(
+                localized: "Updates the editor, syntax highlighting, and workbench when you pick a desktop theme."
+            )
+            if let path = app.editorSettingsPath {
+                Text(verbatim: path).font(.caption.monospaced()).textSelection(.enabled)
+            }
         }
     }
 
@@ -88,9 +95,9 @@ struct DesktopThemeAppsSection: View {
                     }
                 }
             }
-            if app == .iTerm2, apps.iTermConflict {
+            if apps.fileConflicts.contains(app) {
                 Button("Review and Replace…") {
-                    do { if let review = try apps.iTermReview() { showReview(review) } }
+                    do { if let review = try apps.fileReview(app) { showReview(review) } }
                     catch { problem = error.localizedDescription }
                 }
             }

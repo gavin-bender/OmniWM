@@ -545,6 +545,9 @@ Optional. When present, OmniWM sends the position and an explicit width and heig
 | `chatGPT.enabled` | boolean | `false` | Save both appearance palettes and System mode in ChatGPT’s local configuration. ChatGPT loads them at launch. |
 | `appleTerminal.enabled` | boolean | `false` | Update the colors of Apple Terminal’s OmniWM Desktop profile. |
 | `iTerm2.enabled` | boolean | `false` | Write the adaptive OmniWM Desktop dynamic profile for iTerm2. |
+| `vsCode.enabled` | boolean | `false` | Apply the selected desktop palette to VS Code’s default user settings. |
+| `cursor.enabled` | boolean | `false` | Apply the selected desktop palette to Cursor’s default user settings. |
+| `antigravity.enabled` | boolean | `false` | Apply the selected desktop palette to Antigravity IDE’s default user settings. |
 | `systemColors.accent` | boolean | `false` | Choose the nearest macOS control accent for the active variant. |
 | `systemColors.highlight` | boolean | `false` | Match the macOS text selection color to the theme. |
 | `systemColors.icons` | boolean | `false` | Let OmniWM manage the macOS icon and widget style. Choosing **Managed by macOS** turns this off. |

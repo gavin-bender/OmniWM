@@ -100,7 +100,7 @@ final class DesktopThemeApps {
 
     private(set) var selection: DesktopThemeSelection?
     private(set) var status: [DesktopThemeApp: String] = [:]
-    private(set) var iTermConflict = false
+    private(set) var fileConflicts: Set<DesktopThemeApp> = []
     private(set) var terminalConflict = false
     private(set) var chatGPTConflict = false
     private(set) var canRelaunchChatGPT = false
@@ -111,7 +111,7 @@ final class DesktopThemeApps {
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var termColors = AppThemeTerminalColors.palette
     @ObservationIgnored private var theme: ShellTheme?
-    @ObservationIgnored private var iTermEnabled = AppThemeEnabledTargets([])
+    @ObservationIgnored private var fileGates: [DesktopThemeApp: AppThemeEnabledTargets] = [:]
     @ObservationIgnored private var waitingForLaunch: Set<DesktopThemeApp> = []
     private var savedChatGPTBundle: URL?
     @ObservationIgnored private var liveChatGPT: ChatGPTWindowSession?
@@ -160,6 +160,8 @@ final class DesktopThemeApps {
             tasks[app]?.cancel()
             status[app] = nil
             waitingForLaunch.remove(app)
+            fileConflicts.remove(app)
+            fileGates.removeValue(forKey: app)?.set([])
         }
         if !next.contains(.chatGPT) {
             liveChatGPT = nil
@@ -168,10 +170,6 @@ final class DesktopThemeApps {
             canApplyToOpenChatGPT = false
             canRelaunchChatGPT = false
             chatGPTConflict = false
-        }
-        if !next.contains(.iTerm2) {
-            iTermEnabled.set([])
-            iTermConflict = false
         }
         var changed = next.subtracting(enabled)
         enabled = next
@@ -191,10 +189,11 @@ final class DesktopThemeApps {
 
     func clear() {
         for task in tasks.values { task.cancel() }
-        iTermEnabled.set([])
+        for gate in fileGates.values { gate.set([]) }
+        fileGates = [:]
         waitingForLaunch = []
         status = [:]
-        iTermConflict = false
+        fileConflicts = []
         terminalConflict = false
         chatGPTConflict = false
         savedChatGPTBundle = nil
@@ -209,7 +208,7 @@ final class DesktopThemeApps {
     }
 
     private func observeLaunches() {
-        if enabled.isDisjoint(with: [.chatGPT, .appleTerminal, .iTerm2]) {
+        if enabled.isEmpty {
             stopObserving()
         } else if observers.isEmpty {
             let center = NSWorkspace.shared.notificationCenter
@@ -268,10 +267,8 @@ final class DesktopThemeApps {
             canApplyToOpenChatGPT = false
             canRelaunchChatGPT = false
         }
-        if app == .iTerm2 {
-            iTermEnabled.set([])
-            iTermEnabled = AppThemeEnabledTargets(["desktop-iterm2"])
-        }
+        fileConflicts.remove(app)
+        fileGates.removeValue(forKey: app)?.set([])
         let installed = app == .chatGPT ? chatGPT.bundleURL() : NSWorkspace.shared
             .urlForApplication(withBundleIdentifier: app.bundleID)
         guard let bundle = installed else {
@@ -280,14 +277,15 @@ final class DesktopThemeApps {
             return
         }
         status[app] = String(localized: "Applying \(selection.name)…")
-        let gate = iTermEnabled
+        let gate = AppThemeEnabledTargets([])
+        if app == .iTerm2 || app.editorSettingsPath != nil { fileGates[app] = gate }
         tasks[app] = Task { [weak self] in
             await previous?.value
             guard !Task.isCancelled, let self else { return }
             do {
                 switch app {
-                case .iTerm2:
-                    try await applyITerm(selection, engine: engine, gate: gate, approvals: approvals)
+                case .iTerm2, .vsCode, .cursor, .antigravity:
+                    try await applyFileTheme(app, selection: selection, engine: engine, gate: gate, approvals: approvals)
                 case .appleTerminal:
                     try await applyAppleTerminal(selection, engine: engine)
                 case .chatGPT:
@@ -301,13 +299,15 @@ final class DesktopThemeApps {
         }
     }
 
-    private func applyITerm(
-        _ selection: DesktopThemeSelection,
+    private func applyFileTheme(
+        _ app: DesktopThemeApp,
+        selection: DesktopThemeSelection,
         engine: AppThemeEngine,
         gate: AppThemeEnabledTargets,
         approvals: [String: String]
     ) async throws {
-        let target = try DesktopTerminalProfile.iTermTarget(scheme: selection.palette.scheme(dark: selection.dark))
+        guard let target = try fileTarget(app, selection: selection) else { return }
+        gate.set(targets: [target])
         var job = AppThemeJob(
             palette: selection.palette,
             dark: selection.dark,
@@ -318,8 +318,8 @@ final class DesktopThemeApps {
         job.enabled = gate
         let result = await Task.detached { [job] in engine.run(job).results[target.id] }.value
         try Task.checkCancellation()
-        iTermConflict = result?.outcome == .conflict
-        status[.iTerm2] = result?.message
+        if result?.outcome == .conflict { fileConflicts.insert(app) }
+        status[app] = result?.message
     }
 
     private func applyAppleTerminal(_ selection: DesktopThemeSelection, engine: AppThemeEngine) async throws {
@@ -516,9 +516,17 @@ final class DesktopThemeApps {
         return (engine?.policy.home ?? FileManager.default.homeDirectoryForCurrentUser).appendingPathComponent(".codex")
     }
 
-    func iTermReview() throws -> AppThemingReview? {
-        guard let engine, let selection, enabled.contains(.iTerm2) else { return nil }
-        let target = try DesktopTerminalProfile.iTermTarget(scheme: selection.palette.scheme(dark: selection.dark))
+    private func fileTarget(_ app: DesktopThemeApp, selection: DesktopThemeSelection) throws -> AppThemeTarget? {
+        let scheme = selection.palette.scheme(dark: selection.dark)
+        if let path = app.editorSettingsPath {
+            return try DesktopCodeEditorTheme.target(app: app, path: path, scheme: scheme)
+        }
+        return app == .iTerm2 ? try DesktopTerminalProfile.iTermTarget(scheme: scheme) : nil
+    }
+
+    func fileReview(_ app: DesktopThemeApp) throws -> AppThemingReview? {
+        guard let engine, let selection, enabled.contains(app),
+              let target = try fileTarget(app, selection: selection) else { return nil }
         let job = AppThemeJob(
             palette: selection.palette,
             dark: selection.dark,
@@ -537,12 +545,16 @@ final class DesktopThemeApps {
             beforeDigest: digest
         )
         return AppThemingReview(
-            title: String(localized: "Replace iTerm2 Profile"),
-            message: String(localized: "The existing profile will be backed up before replacement."),
+            title: app == .iTerm2
+                ? String(localized: "Replace iTerm2 Profile")
+                : String(localized: "Replace \(app.name) Colors"),
+            message: app == .iTerm2
+                ? String(localized: "The existing profile will be backed up before replacement.")
+                : String(localized: "Your \(app.name) settings will be backed up before the color entries are updated."),
             confirmTitle: String(localized: "Back Up and Replace"),
             changes: [change]
         ) { [weak self] in
-            self?.apply(.iTerm2, approvals: [render.url.path: digest])
+            self?.apply(app, approvals: [render.url.path: digest])
         }
     }
 }
