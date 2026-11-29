@@ -19,6 +19,15 @@ final class WorkspaceBarHostingView: NSHostingView<WorkspaceBarView> {
         return view.subviews.flatMap { slots(in: $0) }
     }
 
+    var widgetScreenFrames: [String: CGRect] {
+        guard let window else { return [:] }
+        var frames: [String: CGRect] = [:]
+        for slot in slots(in: self) where !slot.isHiddenOrHasHiddenAncestor && !slot.visibleWidgetRect.isEmpty {
+            frames[slot.widgetName] = window.convertToScreen(slot.convert(slot.visibleWidgetRect, to: nil))
+        }
+        return frames
+    }
+
     private func slot(at point: CGPoint) -> ShellWidgetClipView? {
         slots(in: self).first { $0.visibleWidgetRect.contains($0.convert(point, from: self)) }
     }

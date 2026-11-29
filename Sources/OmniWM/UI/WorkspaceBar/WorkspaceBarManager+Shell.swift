@@ -31,6 +31,9 @@ extension WorkspaceBarManager {
     func shellSnapshot(for bar: DesiredBarSurface) -> WorkspaceBarSnapshot {
         var snapshot = bar.snapshot.replacingShellWidgets(shellHost?.slots(for: bar.monitor.id) ?? [])
         snapshot.barShader = shellHost?.config.barShader
+        if snapshot.backgroundStyle == .transparent, let shellHost, shellHost.config.desktopThemeName != nil {
+            snapshot.barContrast = shellHost.resources.transparentBarPalette.barContrast
+        }
         return snapshot
     }
 
@@ -48,6 +51,7 @@ extension WorkspaceBarManager {
     }
 
     func shellConfigurationSaved(_ config: ShellConfig) {
+        controller?.desktopThemes.configurationChanged(config)
         if let shellHost {
             shellHost.applyConfig(config, problems: shellConfiguration.configProblems)
         } else {
@@ -223,10 +227,17 @@ extension WorkspaceBarManager {
             guard let controller = self?.controller else { return }
             switch destination {
             case .widget:
-                SettingsWindowController.shared.show(settings: controller.settings, controller: controller,
-                                                     section: .styles, itemID: name)
+                SettingsWindowController.shared.show(
+                    settings: controller.settings,
+                    controller: controller,
+                    section: .styles,
+                    itemID: name
+                )
             case .permissions:
-                controller.statusBarController?.openSettings(section: .network, anchor: NetworkPermissionsPage.anchor(.bar, name))
+                controller.statusBarController?.openSettings(
+                    section: .network,
+                    anchor: NetworkPermissionsPage.anchor(.bar, name)
+                )
             case .applications:
                 NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications", isDirectory: true))
             }
@@ -236,6 +247,7 @@ extension WorkspaceBarManager {
         }
         host.onConfigChange = { [weak self] config in
             self?.shellConfiguration.adopt(config)
+            self?.controller?.desktopThemes.configurationChanged(config)
             NotificationCenter.default.post(name: .shellConfigDidChange, object: nil)
             self?.applyShellProfile(config)
             self?.applyIslands(self?.lastIslands ?? [])

@@ -50,6 +50,7 @@ enum CommandPalettePresentation {
         case .commands: String(localized: "Search OmniWM commands...")
         case .applications: String(localized: "Search apps and saved entries...")
         case .files: String(localized: "Search files...")
+        case .themes: String(localized: "Search themes...")
         }
     }
 
@@ -71,6 +72,8 @@ enum CommandPalettePresentation {
             InlineHint(title: mode.localizedDisplayName, shortcut: "⌘5")
         case .files:
             InlineHint(title: mode.localizedDisplayName, shortcut: "⌘6")
+        case .themes:
+            InlineHint(title: mode.localizedDisplayName, shortcut: "⌘7")
         }
     }
 
@@ -80,7 +83,8 @@ enum CommandPalettePresentation {
         UInt16(kVK_ANSI_3): "3", UInt16(kVK_ANSI_Keypad3): "3",
         UInt16(kVK_ANSI_4): "4", UInt16(kVK_ANSI_Keypad4): "4",
         UInt16(kVK_ANSI_5): "5", UInt16(kVK_ANSI_Keypad5): "5",
-        UInt16(kVK_ANSI_6): "6", UInt16(kVK_ANSI_Keypad6): "6"
+        UInt16(kVK_ANSI_6): "6", UInt16(kVK_ANSI_Keypad6): "6",
+        UInt16(kVK_ANSI_7): "7", UInt16(kVK_ANSI_Keypad7): "7"
     ]
 
     static func topHitIndex(
@@ -121,6 +125,8 @@ enum CommandPalettePresentation {
                 return .applications
             case "6":
                 return .files
+            case "7":
+                return .themes
             default:
                 return nil
             }
@@ -167,6 +173,7 @@ extension CommandPaletteMode {
         case .commands: String(localized: "Commands")
         case .applications: String(localized: "Launcher")
         case .files: String(localized: "Files")
+        case .themes: String(localized: "Themes")
         }
     }
 }

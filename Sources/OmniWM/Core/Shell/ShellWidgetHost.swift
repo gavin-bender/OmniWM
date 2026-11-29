@@ -375,6 +375,7 @@ final class ShellWidgetHost {
     let latestData = ShellLatestWidgetData()
     var outbox: ShellWidgetOutbox?
     var wallpaperIsDark: [ShellBarKey: Bool] = [:]
+    var widgetWallpaperIsDark: [ShellBarKey: [String: Bool]] = [:]
     var bars: [ShellBarKey: ShellBarData] = [:]
     var barShaderViews: [ShellBarKey: ShellBarShaderView] = [:]
     var desiredIslands: [DesiredIslandSurface] = []

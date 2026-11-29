@@ -36,6 +36,8 @@ final class WorkspaceBarManager {
     var shellBadgeDemand = false
     var shellBadgeTargets: Set<String> = []
     var wallpaperRefresh: Task<Void, Never>?
+    var wallpaperLayoutRefresh: Task<Void, Never>?
+    var wallpaperSamples: WorkspaceBarWallpaperSamples?
     let motionPolicy: MotionPolicy
     private let surfaceCoordinator = SurfaceCoordinator.shared
     private var hiddenBarJoin: HiddenBarPanelPlacement.Join?
@@ -76,6 +78,7 @@ final class WorkspaceBarManager {
 
     isolated deinit {
         wallpaperRefresh?.cancel()
+        wallpaperLayoutRefresh?.cancel()
         if let commandPaletteColorsObserver {
             NotificationCenter.default.removeObserver(commandPaletteColorsObserver)
         }
@@ -307,7 +310,7 @@ final class WorkspaceBarManager {
         instance: WorkspaceBarInstance
     ) {
         let geometry = WorkspaceBarGeometry.resolve(monitor: monitor, resolved: resolved, isVisible: true)
-        instance.model.usesTopEdge = WorkspaceBarGeometry.effectivePosition(for: monitor, resolved: resolved).usesNotch
+        instance.model.position = WorkspaceBarGeometry.effectivePosition(for: monitor, resolved: resolved)
         if let split = instance.splitLayout(
             geometry: geometry,
             snapshot: snapshot,

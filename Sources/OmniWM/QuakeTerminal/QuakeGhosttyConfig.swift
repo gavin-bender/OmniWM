@@ -119,7 +119,9 @@ struct QuakeGhosttyConfigBuilder: Sendable {
     func build(
         opacity: Double,
         backgroundEffect: QuakeTerminalBackgroundEffect,
-        explicitCommand: Bool = false
+        explicitCommand: Bool = false,
+        palette: AppThemePalette? = nil,
+        dark: Bool = false
     ) -> ghostty_config_t? {
         guard let config = operations.makeConfig() else { return nil }
 
@@ -136,10 +138,13 @@ struct QuakeGhosttyConfigBuilder: Sendable {
             }
             operations.loadDefaultFiles(config)
             operations.loadRecursiveFiles(config)
+            let colors = try palette.map {
+                try AppThemeTemplate.render(AppThemeBuiltIn.ghosttyTemplate, palette: $0, dark: dark)
+            } ?? ""
             try withConfigFile(content: Self.overrideContent(
                 opacity: opacity,
                 backgroundEffect: backgroundEffect
-            ) + (explicitCommand ? "\ninitial-command =\n" : "")) { url in
+            ) + colors + (explicitCommand ? "\ninitial-command =\n" : "")) { url in
                 operations.loadFile(config, url.path)
             }
             operations.finalize(config)

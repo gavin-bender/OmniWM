@@ -1,6 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
+wallpaperArtist = "Madeline Peck"
+wallpaperLight = "wallpapers/monolith-light.jpg"
+wallpaperDark = "wallpapers/monolith-dark.jpg"
+
+[borderGradient]
+light = ["accent", "secondaryForeground"]
+dark = ["accent", "secondaryForeground"]
+
 [light]
 background = "#EEEEE5"
 surface = "#F2F2E8"

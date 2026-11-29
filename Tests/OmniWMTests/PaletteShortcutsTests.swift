@@ -27,7 +27,7 @@ final class PaletteShortcutsTests: XCTestCase {
         XCTAssertEqual(hits(ansiLetters, chord(kVK_ANSI_1, command)), [.mode(.windows)])
         XCTAssertEqual(hits(ansiLetters, chord(kVK_ANSI_2, command)), [.mode(.menu)])
         XCTAssertEqual(hits(ansiLetters, chord(kVK_ANSI_Keypad6, command)), [.mode(.files)])
-        XCTAssertEqual(hits(ansiLetters, chord(kVK_ANSI_7, command)), [])
+        XCTAssertEqual(hits(ansiLetters, chord(kVK_ANSI_7, command)), [.mode(.themes)])
         XCTAssertEqual(hits(ansiLetters, chord(kVK_ANSI_1, UInt32(optionKey))), [])
         XCTAssertEqual(hits(ansiLetters, chord(kVK_ANSI_1, command | UInt32(shiftKey))), [])
     }

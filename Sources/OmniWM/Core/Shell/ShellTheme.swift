@@ -55,6 +55,7 @@ struct ShellTheme: Equatable {
     var dark: [NSColor]
     var derivedLight = ShellTheme.derivedRoles
     var derivedDark = ShellTheme.derivedRoles
+    var borderGradient: BorderGradient?
 
     static var native: ShellTheme {
         let colors: [NSColor] = [
@@ -118,6 +119,9 @@ struct ShellTheme: Equatable {
                 self[keyPath: derived].remove(role)
             }
         }
+        if ShellConfig.isDesktopPalette(name) {
+            borderGradient = desktopBorderGradient(toml["borderGradient"], name: name, problems: &problems)
+        }
     }
 }
 
@@ -146,11 +150,21 @@ struct ShellThemeColor: Equatable {
 final class ShellPalette {
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)
     private var colors: [CGColor] = []
+    private let forTransparentBar: Bool
+    private let invertBarInk: Bool
+    private(set) var barContrast: ShellBarContrast?
     private(set) var shaderColors = ShellShaderInput.Colors(repeating: .zero)
     static let lightAppearance = NSAppearance(named: .aqua) ?? NSApplication.shared.effectiveAppearance
     static let darkAppearance = NSAppearance(named: .darkAqua) ?? NSApplication.shared.effectiveAppearance
 
-    init(theme: ShellTheme = .native, appearance: NSAppearance = NSApplication.shared.effectiveAppearance) {
+    init(
+        theme: ShellTheme = .native,
+        appearance: NSAppearance = NSApplication.shared.effectiveAppearance,
+        forTransparentBar: Bool = false,
+        invertBarInk: Bool = false
+    ) {
+        self.forTransparentBar = forTransparentBar
+        self.invertBarInk = invertBarInk
         refresh(theme: theme, appearance: appearance)
     }
 
@@ -162,6 +176,11 @@ final class ShellPalette {
             resolved = source.map(\.cgColor)
         }
         theme.deriveRoles(&resolved, dark: dark)
+        if forTransparentBar {
+            let contrast = ShellBarContrast(background: resolved[ShellRole.background.rawValue])
+            barContrast = contrast
+            (invertBarInk ? contrast.opposite : contrast).adjust(&resolved)
+        }
         colors = resolved
         for (index, color) in resolved.enumerated() where index < shaderColors.count {
             let converted = Self.sRGB.flatMap { color.converted(to: $0, intent: .defaultIntent, options: nil) } ?? color

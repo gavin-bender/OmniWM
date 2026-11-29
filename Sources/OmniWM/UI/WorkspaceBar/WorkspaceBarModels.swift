@@ -145,6 +145,7 @@ struct WorkspaceBarSnapshot: Equatable {
     let barFill: ShellThemeColor?
     let barBorder: ShellThemeColor?
     var barShader: ShellBarShader?
+    var barContrast: ShellBarContrast?
     let shellWidgets: [WorkspaceBarShellWidget]
 
     init(
@@ -160,6 +161,7 @@ struct WorkspaceBarSnapshot: Equatable {
         barFill: ShellThemeColor? = nil,
         barBorder: ShellThemeColor? = nil,
         barShader: ShellBarShader? = nil,
+        barContrast: ShellBarContrast? = nil,
         shellWidgets: [WorkspaceBarShellWidget] = []
     ) {
         self.projection = projection
@@ -174,6 +176,7 @@ struct WorkspaceBarSnapshot: Equatable {
         self.barFill = barFill
         self.barBorder = barBorder
         self.barShader = barShader
+        self.barContrast = barContrast
         self.shellWidgets = shellWidgets
     }
 
@@ -213,6 +216,7 @@ struct WorkspaceBarSnapshot: Equatable {
             barFill: barFill,
             barBorder: barBorder,
             barShader: barShader,
+            barContrast: barContrast,
             shellWidgets: shellWidgets
         )
     }
@@ -232,7 +236,7 @@ enum WorkspaceBarIslandSlice: String, CaseIterable, Sendable {
 final class WorkspaceBarModel {
     var snapshot: WorkspaceBarSnapshot
     var hiddenBarJoinEdge: PopupAttachment.Edge?
-    var usesTopEdge = false
+    var position: WorkspaceBarPosition?
     var darkWallpaper: [WorkspaceBarIslandSlice: Bool] = [:]
     var zones: WorkspaceBarZones?
 

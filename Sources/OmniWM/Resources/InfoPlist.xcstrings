@@ -7,127 +7,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "يعرض OmniWM تأكيدات macOS لتسجيل الخروج وإعادة التشغيل وإيقاف التشغيل من أدوات الواجهة."
+            "value" : "يفتح OmniWM جلسات طرفية ويطبّق ملفات تعريف الطرفية المحددة وألوان تمييز النص في macOS، ويعرض تأكيدات تسجيل الخروج وإعادة التشغيل وإيقاف التشغيل من أدوات الواجهة."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "OmniWM viser macOS’ bekræftelser for log ud, genstart og sluk fra shell-widgets."
+            "value" : "OmniWM åbner terminalsessioner, anvender de valgte terminalprofiler og tekstmarkeringsfarver i macOS og viser bekræftelser for log ud, genstart og luk ned fra shell-widgets."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "OmniWM zeigt die macOS-Bestätigungen zum Abmelden, Neustarten und Ausschalten aus Shell-Widgets an."
+            "value" : "OmniWM öffnet Terminalsitzungen, wendet ausgewählte Terminalprofile und Textauswahlfarben in macOS an und zeigt über Shell-Widgets Bestätigungen zum Abmelden, Neustarten und Ausschalten an."
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Το OmniWM εμφανίζει τις επιβεβαιώσεις του macOS για αποσύνδεση, επανεκκίνηση και τερματισμό από τα widget του shell."
+            "value" : "Το OmniWM ανοίγει συνεδρίες τερματικού, εφαρμόζει τα επιλεγμένα προφίλ τερματικού και χρώματα επισήμανσης κειμένου του macOS και εμφανίζει επιβεβαιώσεις αποσύνδεσης, επανεκκίνησης και τερματισμού από τα widget του κελύφους."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OmniWM opens command sessions in your chosen terminal and shows the macOS log out, restart and shut down confirmations from shell widgets."
+            "value" : "OmniWM opens terminal sessions, applies selected terminal profiles and macOS text highlight colors, and shows log out, restart and shut down confirmations from shell widgets."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "OmniWM muestra las confirmaciones de macOS para cerrar sesión, reiniciar y apagar desde los widgets del shell."
+            "value" : "OmniWM abre sesiones de terminal, aplica los perfiles de terminal y los colores de resaltado de texto de macOS seleccionados y muestra desde los widgets del shell las confirmaciones para cerrar sesión, reiniciar y apagar."
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "OmniWM näyttää macOS:n uloskirjautumisen, uudelleenkäynnistyksen ja sammutuksen vahvistukset shell-widgeteistä."
+            "value" : "OmniWM avaa pääteistuntoja, ottaa käyttöön valitut pääteprofiilit ja macOS:n tekstin korostusvärit sekä näyttää shell-widgeteistä käynnistettyjen uloskirjautumisen, uudelleenkäynnistyksen ja sammutuksen vahvistukset."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "OmniWM affiche les confirmations macOS de fermeture de session, de redémarrage et d’extinction depuis les widgets du shell."
+            "value" : "OmniWM ouvre des sessions de terminal, applique les profils de terminal et les couleurs de surbrillance du texte sélectionnés dans macOS et affiche, depuis les widgets du shell, les confirmations de fermeture de session, de redémarrage et d’extinction."
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "OmniWM מציג את אישורי macOS להתנתקות, להפעלה מחדש ולכיבוי מהווידג׳טים של ה-shell."
+            "value" : "‏OmniWM פותח הפעלות מסוף, מחיל את פרופילי המסוף ואת צבעי סימון הטקסט שנבחרו ב-macOS, ומציג מתוך וידג׳טים של המעטפת בקשות אישור להתנתקות, להפעלה מחדש ולכיבוי."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "OmniWM शेल विजेट से macOS के लॉग आउट, रीस्टार्ट और शट डाउन की पुष्टि दिखाता है।"
+            "value" : "OmniWM टर्मिनल सत्र खोलता है, चुनी गई टर्मिनल प्रोफ़ाइल और macOS में टेक्स्ट हाइलाइट करने के रंग लागू करता है और शेल विजेट से लॉग आउट, रीस्टार्ट और शट डाउन करने की पुष्टि दिखाता है।"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "OmniWM mostra le conferme di macOS per logout, riavvio e spegnimento dai widget della shell."
+            "value" : "OmniWM apre sessioni di terminale, applica i profili del terminale e i colori di evidenziazione del testo di macOS selezionati e mostra dai widget della shell le richieste di conferma per il logout, il riavvio e lo spegnimento."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "OmniWM は、シェルウィジェットから macOS のログアウト、再起動、システム終了の確認を表示します。"
+            "value" : "OmniWM はターミナルセッションを開き、選択したターミナルプロファイルと macOS のテキストの強調表示色を適用します。また、シェルウィジェットからログアウト、再起動、システム終了の確認を表示します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "OmniWM은 셸 위젯에서 macOS의 로그아웃, 재시동, 시스템 종료 확인 창을 표시합니다."
+            "value" : "OmniWM은 터미널 세션을 열고 선택한 터미널 프로파일과 macOS 텍스트 하이라이트 색상을 적용하며, 셸 위젯에서 로그아웃, 재시동 및 시스템 종료 확인 창을 표시합니다."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "OmniWM viser macOS-bekreftelsene for logg ut, start på nytt og slå av fra shell-widgeter."
+            "value" : "OmniWM åpner terminaløkter, bruker de valgte terminalprofilene og tekstmarkeringsfargene i macOS og viser bekreftelser for utlogging, omstart og avslåing fra skallwidgeter."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "OmniWM toont de macOS-bevestigingen voor afmelden, herstarten en uitzetten vanuit shell-widgets."
+            "value" : "OmniWM opent terminalsessies, past de geselecteerde terminalprofielen en tekstmarkeringskleuren van macOS toe en toont vanuit shellwidgets bevestigingen voor uitloggen, herstarten en uitschakelen."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "OmniWM wyświetla potwierdzenia macOS dotyczące wylogowania, ponownego uruchomienia i wyłączenia z widżetów powłoki."
+            "value" : "OmniWM otwiera sesje terminala, stosuje wybrane profile terminala i kolory zaznaczenia tekstu w macOS oraz wyświetla z widżetów powłoki prośby o potwierdzenie wylogowania, ponownego uruchomienia i wyłączenia komputera."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "OmniWM показывает подтверждения macOS для выхода, перезагрузки и выключения из виджетов оболочки."
+            "value" : "OmniWM открывает сеансы терминала, применяет выбранные профили терминала и цвета выделения текста в macOS, а также показывает запросы на подтверждение выхода из системы, перезагрузки и выключения из виджетов оболочки."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "OmniWM prikazuje macOS potvrde za odjavljivanje, ponovno pokretanje i isključivanje iz vidžeta okruženja."
+            "value" : "OmniWM otvara sesije terminala, primenjuje izabrane profile terminala i boje označenog teksta u sistemu macOS i prikazuje potvrde za odjavljivanje, ponovno pokretanje i isključivanje iz vidžeta okruženja."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "OmniWM visar macOS bekräftelser för logga ut, starta om och stäng av från shell-widgetar."
+            "value" : "OmniWM öppnar terminalsessioner, tillämpar valda terminalprofiler och markeringsfärger för text i macOS och visar bekräftelser för utloggning, omstart och avstängning från skalwidgetar."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "OmniWM показує підтвердження macOS для виходу, перезавантаження та вимкнення з віджетів оболонки."
+            "value" : "OmniWM відкриває сеанси термінала, застосовує вибрані профілі термінала й кольори виділення тексту в macOS та показує запити на підтвердження виходу із системи, перезапуску й вимкнення з віджетів оболонки."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "OmniWM 会从 Shell 小组件显示 macOS 的注销、重新启动和关机确认。"
+            "value" : "OmniWM 会打开终端会话，应用选定的终端描述文件和 macOS 文本高亮颜色，并从 Shell 小组件显示注销、重新启动和关机的确认提示。"
           }
         }
       }

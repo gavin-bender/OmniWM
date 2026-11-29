@@ -1,6 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
+wallpaperArtist = "fvrests"
+wallpaperLight = "wallpapers/rose-pine-light.jpg"
+wallpaperDark = "wallpapers/rose-pine-dark.jpg"
+
+[borderGradient]
+light = ["red", "yellow"]
+dark = ["red", "yellow"]
+
 [light]
 background = "#FFFAF3"
 surface = "#FAF4ED"

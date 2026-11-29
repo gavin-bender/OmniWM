@@ -8,6 +8,7 @@ enum CommandPaletteFilteredItems {
     case menu([MenuItemModel])
     case clipboard([ClipboardPaletteItem])
     case commands([CommandPaletteCommandItem])
+    case themes([DesktopThemeChoice])
     case launcher
 }
 
@@ -81,6 +82,7 @@ extension CommandPaletteController {
              .clipboard,
              .commands,
              .applications,
+             .themes,
              .files:
             return true
         case .menu:
@@ -122,6 +124,10 @@ extension CommandPaletteController {
                 return nil
             }
             return commandSelectionAction(id)
+        case .themes:
+            guard case let .theme(id)? = selectedItemID, let wmController,
+                  filteredThemes.contains(where: { $0.id == id }) else { return nil }
+            return .applyTheme(wmController, id)
         case .applications:
             return resolvedLauncherSelectionAction(for: trigger)
         case .files:
@@ -141,6 +147,9 @@ extension CommandPaletteController {
             return clipboardSelectionAction(id, trigger: trigger)
         case let .command(id)?:
             return commandSelectionAction(id)
+        case let .theme(id)?:
+            guard let wmController, themeChoices.contains(where: { $0.id == id }) else { return nil }
+            return .applyTheme(wmController, id)
         case let .launcherEntry(id)?:
             guard let entry = wmController?.settings.launcher.entries.first(where: { $0.id == id }) else {
                 return nil
@@ -297,6 +306,8 @@ extension CommandPaletteController {
             return filteredClipboardItems.map { CommandPaletteSelectionID.clipboard($0.id) }
         case .commands:
             return filteredCommandItems.filter(\.isLayoutCompatible).map { CommandPaletteSelectionID.command($0.id) }
+        case .themes:
+            return filteredThemes.map { .theme($0.id) }
         case .applications:
             if launcherFilter == .cli { return launcherExecutables.map { .executable($0.path) } }
             return launcherSavedEntries.map { .launcherEntry($0.id) } + displayedApplicationSections
@@ -326,7 +337,14 @@ extension CommandPaletteController {
         } else if let selectedItemID, !selectionList.contains(selectedItemID) {
             self.selectedItemID = selectionList.first
         } else if selectedItemID == nil {
-            selectedItemID = selectionList.first
+            if !isUnifiedSearch, selectedMode == .themes, searchText.isEmpty,
+               let active = filteredThemes.first(where: \.isSelected)
+            {
+                selectedItemID = .theme(active.id)
+                selectionScrollRequest &+= 1
+            } else {
+                selectedItemID = selectionList.first
+            }
         }
     }
 }

@@ -30,7 +30,7 @@ struct WorkspaceBarView: View {
             slice: slice,
             hiddenBarJoinEdge: slice == .secondary ? nil : model.hiddenBarJoinEdge,
             zones: model.zones,
-            usesTopEdge: model.usesTopEdge,
+            position: model.position,
             darkWallpaper: model.darkWallpaper[slice],
             animationsEnabled: motionPolicy.animationsEnabled,
             animationSpeed: motionPolicy.animationSpeed,
@@ -76,7 +76,7 @@ private struct WorkspaceBarContentView: View {
     var slice: WorkspaceBarIslandSlice = .all
     var hiddenBarJoinEdge: PopupAttachment.Edge?
     var zones: WorkspaceBarZones?
-    var usesTopEdge = false
+    var position: WorkspaceBarPosition?
     var darkWallpaper: Bool?
     let animationsEnabled: Bool
     var animationSpeed = 1.0
@@ -135,8 +135,8 @@ private struct WorkspaceBarContentView: View {
                     resizeDuration: animationsEnabled && resizes ? 0.24 / animationSpeed : nil,
                     vertical: vertical
                 )
-                    .layoutValue(key: WorkspaceBarZoneLayout.Lane.self, value: lane)
-                    .layoutValue(key: WorkspaceBarZoneLayout.Priority.self, value: widget.priority)
+                .layoutValue(key: WorkspaceBarZoneLayout.Lane.self, value: lane)
+                .layoutValue(key: WorkspaceBarZoneLayout.Priority.self, value: widget.priority)
             }
         }
     }
@@ -146,7 +146,17 @@ private struct WorkspaceBarContentView: View {
         let style = snapshot.backgroundStyle
         let outline = style.outline(contrast: colorSchemeContrast, colorScheme: colorScheme)
         if style == .transparent {
-            if usesTopEdge, snapshot.backgroundOpacity > 0 {
+            if let contrast = snapshot.barContrast {
+                let edge = position ?? .overlappingMenuBar
+                let stops = contrast.gradientStops(opacity: snapshot.backgroundOpacity)
+                LinearGradient(
+                    stops: stops.map { .init(color: Color(cgColor: $0.color), location: $0.location) },
+                    startPoint: edge.gradientStart, endPoint: edge.gradientEnd
+                )
+                .clipShape(barShape)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            } else if position?.usesNotch == true, snapshot.backgroundOpacity > 0 {
                 WorkspaceBarFadingBackdrop(
                     dark: darkWallpaper ?? (colorScheme == .dark), strength: snapshot.backgroundOpacity
                 )

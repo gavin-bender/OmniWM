@@ -79,9 +79,42 @@ The bar lane, widget and drawer keys are described in [Bars, popouts, and drawer
 
 ## Palettes and wallpaper colors
 
-Default includes the generic palettes Catppuccin, Dracula, Everforest, Gruvbox, Kanagawa, Monolith, Nord, Rosé Pine and Tokyo Night. A style’s own palettes are offered while that style is selected or previewed.
+Default includes Catppuccin, Dracula, Everforest, Flexoki, Gavino, Gruvbox, Kanagawa, Monolith, Nord, Ristretto, Rosé Pine, Solarized and Tokyo Night. A style’s own palettes are offered while that style is selected or previewed.
 
 A theme in `themes/<name>.toml` sets palette roles under `[light]` and `[dark]` (for example `accent = "#FF9500"`) and may set the bar's look under its own `[workspaceBar]`.
+
+### Adaptive desktop themes
+
+Press **Control–Option–T** to open **Switch Desktop Theme**. Type a name to filter, use the arrow keys to browse, and press Return to apply. Escape dismisses the picker. Change the shortcut in Hotkeys, or open the same list with `omniwmctl command open-command-palette themes`.
+
+Each bundled palette has daytime and nighttime wallpapers. Gavino pairs blue-gray colors with a mountain photograph under the stars and a daylight view of the same peaks. A desktop theme applies to the current style, the search panel, the built-in Quake terminal, and the wallpaper on connected displays. The selected theme follows **System Settings → Appearance → Light, Dark, or Auto**, including after wake. Choose **Wallpaper Colors** in the picker to release wallpaper control and sample the desktop again.
+
+Open **Styles & Widgets → Palette → Wallpapers…** to see both images. Choose an image under Light or Dark, or choose one for both. Reset in either slot restores that theme’s image. Palette changes made through the ordinary Palette control or `omniwmctl shell theme` still work independently of desktop-theme activation.
+
+A custom theme can provide a wallpaper and a focused-window border gradient for each appearance. Put the wallpaper paths at the top of the palette TOML. Paths resolve relative to that file. A missing wallpaper key leaves the wallpaper alone for that appearance.
+
+```toml
+wallpaperLight = "wallpapers/fjord-day.jpg"
+wallpaperDark = "wallpapers/fjord-night.jpg"
+wallpaperArtist = "Artist name"
+
+[borderGradient]
+light = ["accent", "teal"]
+dark = ["#81A1C1", "#8FBCBB"]
+
+[light]
+accent = "#4C6E98"
+teal = "#588483"
+
+[dark]
+accent = "#88C0D0"
+```
+
+Set `wallpaperArtist` to credit the same artist beneath both previews. If the credits differ, set `wallpaperArtistLight` or `wallpaperArtistDark` for the corresponding image. Omit the credit if the artist is unknown. Choosing a replacement image in **Wallpapers…** hides the original credit for that appearance. Reset restores the image and its credit together.
+
+Each `[borderGradient]` entry takes two colors in start-to-end order. A color can be a palette role such as `accent` or a hex value (`#RRGGBB` or `#RRGGBBAA`). Roles use the colors for the current macOS appearance. An omitted or invalid pair falls back to that appearance’s `accent` and `tertiaryAccent`.
+
+With window borders enabled, the active desktop theme supplies the gradient. Your border settings control its direction, width, and glow. A glow without a custom color follows the gradient. During a keyboard mode, its indicator colors take priority. Choosing **Follow macOS** or **Wallpaper Colors** restores your saved border style.
 
 ### Wallpaper palette
 

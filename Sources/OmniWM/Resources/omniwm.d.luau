@@ -188,7 +188,7 @@ export type CommandPaletteAction = { id: string, title: string, symbol: string, 
 export type CommandPaletteRow = {
     id: string,
     kind: "window" | "command" | "heading" | "menu" | "clipboard" | "application" | "file" | "saved" | "showAll"
-        | "executable" | "gridRow",
+        | "executable" | "gridRow" | "theme",
     title: string,
     subtitle: string,
     icon: { app: string?, pid: number?, symbol: string?, bitmap: string? },
@@ -201,6 +201,7 @@ export type CommandPaletteRow = {
     pinned: boolean,
     actions: { CommandPaletteAction },
     cells: { CommandPaletteRow },
+    swatches: { string }?,
 }
 
 export type CommandPalettePreview = {
@@ -225,6 +226,7 @@ export type CommandPaletteLauncher = {
 }
 
 export type CommandPalette = {
+    desktopTheme: string?,
     open: boolean,
     expanded: boolean,
     width: number,

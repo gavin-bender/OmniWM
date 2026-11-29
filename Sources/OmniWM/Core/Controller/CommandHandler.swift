@@ -24,8 +24,15 @@ final class CommandHandler {
     func handleHotkeyInvocation(_ invocation: HotkeyInvocation) -> ExternalCommandResult {
         guard let controller else { return .notFound }
         guard controller.isEnabled else { return .ignoredDisabled }
-        if invocation.command == .presentation(.overview), invocation.trigger?.isRepeat == true {
-            return .executed
+        if invocation.trigger?.isRepeat == true {
+            switch invocation.command {
+            case .presentation(.overview),
+                 .openCommandPalette,
+                 .openCommandPaletteMode:
+                return .executed
+            default:
+                break
+            }
         }
         switch controller.handleOverviewHotkey(invocation) {
         case .handled:

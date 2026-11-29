@@ -19,6 +19,7 @@ final class WMController {
     var pendingCrashReport: FatalCapture.PendingCrashReport?
     var diagnosticsIssues: [DiagnosticsIssue] = []
 
+    @ObservationIgnored let desktopThemes = DesktopThemeCoordinator()
     let settings: SettingsStore
     @ObservationIgnored
     private var appliedBorderLayoutConfig: BorderLayoutConfig
@@ -190,6 +191,7 @@ final class WMController {
     }()
 
     @ObservationIgnored let appTheming = AppThemingHost()
+    @ObservationIgnored let desktopThemeSystemColors = DesktopThemeSystemColors()
     @ObservationIgnored
     lazy var commandPaletteController: CommandPaletteController = .init(motionPolicy: motionPolicy)
     @ObservationIgnored var windowSwitcherControllerStorage: WindowSwitcherController?
@@ -278,6 +280,8 @@ final class WMController {
     var effectiveAppearanceObserver: NSKeyValueObservation?
     @ObservationIgnored
     var borderUsesDarkAppearance = false
+    private(set) var desktopBorderThemeName: String?
+    private(set) var desktopBorderGradient: BorderGradient?
     @ObservationIgnored var cachedMonitorLayout: MonitorLayoutCacheEntry?
     @ObservationIgnored var cachedInnerGap: InnerGapCacheEntry?
     @ObservationIgnored var cachedBorderConfig: BorderConfigCacheEntry?
@@ -390,6 +394,15 @@ extension WMController {
         refreshHotkeyPresentation()
     }
 
+    func updateDesktopThemeBorder(name: String?, gradient: BorderGradient?) {
+        desktopBorderThemeName = gradient == nil ? nil : name
+        guard desktopBorderGradient != gradient else { return }
+        desktopBorderGradient = gradient
+        cachedBorderConfig = nil
+        surfaceReconciler.noteBorderChanged()
+        updateOverviewSettings()
+    }
+
     func borderSettingsChanged() {
         let current = BorderLayoutConfig(
             enabled: settings.borders.enabled,
@@ -411,6 +424,7 @@ extension WMController {
         } else {
             surfaceReconciler.noteBorderChanged()
         }
+        updateOverviewSettings()
     }
 
     func setFocusFollowsMouse(_ enabled: Bool) {

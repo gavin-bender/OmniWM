@@ -3,11 +3,143 @@
 
 import AppKit
 import ApplicationServices
+import Carbon
 @testable import OmniWM
 import XCTest
 
 @MainActor
 final class CommandPaletteShellModesTests: XCTestCase {
+    func testThemePickerFiltersWithoutApplyingAndCommitsOnce() throws {
+        var applied: [String] = []
+        let fixtures = [
+            DesktopThemeChoice(id: "nord", title: "Nord", wallpaper: nil, swatches: ["#81A1C1"], isSelected: false),
+            DesktopThemeChoice(
+                id: "rose-pine", title: "Rosé Pine", wallpaper: nil, swatches: ["#C4A7E7"], isSelected: true
+            )
+        ]
+        let fixture = CommandPaletteFocusFixture { environment in
+            environment.desktopThemeChoices = { _ in fixtures }
+            environment.applyDesktopTheme = { _, name in applied.append(name) }
+        }
+        defer { fixture.cleanup() }
+        _ = try fixture.show(mode: .themes)
+        XCTAssertTrue(fixture.palette.isExpanded)
+        XCTAssertEqual(fixture.palette.selectedItemID, .theme("rose-pine"))
+        let rows = snapshot(fixture).rows
+        XCTAssertEqual(rows.map(\.kind), [.theme, .theme])
+        XCTAssertEqual(rows.last?.badges.first?.symbol, "checkmark")
+        XCTAssertEqual(rows.first?.swatches, ["#81A1C1"])
+        fixture.palette.moveSelection(by: 1)
+        fixture.palette.searchText = "rose pine"
+        XCTAssertEqual(snapshot(fixture).rows.map(\.title), ["Rosé Pine"])
+        fixture.palette.dismiss(reason: .cancel)
+        XCTAssertTrue(applied.isEmpty)
+
+        _ = try fixture.show(mode: .themes)
+        fixture.palette.searchText = "nord"
+        fixture.palette.selectCurrent()
+        XCTAssertEqual(applied, ["nord"])
+        XCTAssertFalse(fixture.palette.isVisible)
+    }
+
+    func testThemeHotkeyOpensAllChoicesOverAnExistingQueryAndClickApplies() throws {
+        var applied: [String] = []
+        let fixture = CommandPaletteFocusFixture { environment in
+            environment.desktopThemeChoices = { _ in
+                [.init(id: "nord", title: "Nord", wallpaper: nil, swatches: [], isSelected: false)]
+            }
+            environment.applyDesktopTheme = { _, id in applied.append(id) }
+        }
+        defer { fixture.cleanup() }
+        _ = try fixture.show(mode: .commands)
+        fixture.palette.searchText = "move window"
+        fixture.palette.toggle(wmController: fixture.controller, mode: .themes)
+        XCTAssertEqual(fixture.palette.searchText, "")
+        let row = try XCTUnwrap(snapshot(fixture).rows.first)
+        fixture.palette.performShellCommand("activate " + row.id)
+        XCTAssertEqual(applied, ["nord"])
+        XCTAssertFalse(fixture.palette.isVisible)
+    }
+
+    func testHeldPaletteShortcutOnlyTogglesOnFreshPress() throws {
+        let fixture = CommandPaletteFocusFixture { environment in
+            environment.desktopThemeChoices = { _ in [] }
+        }
+        defer { fixture.cleanup() }
+        fixture.controller.commandPaletteController = fixture.palette
+        _ = try fixture.show(mode: .commands)
+        fixture.palette.dismiss(reason: .cancel)
+
+        let shortcuts: [(HotkeyCommand, Int)] = [
+            (.openCommandPaletteMode(.themes), kVK_ANSI_T),
+            (.openCommandPalette, kVK_Space)
+        ]
+        for (command, keyCode) in shortcuts {
+            func press(isRepeat: Bool) {
+                let trigger = PhysicalHotkeyTrigger(
+                    keyCode: UInt32(keyCode), modifiers: UInt32(controlKey | optionKey), isRepeat: isRepeat
+                )
+                let invocation = HotkeyInvocation(command: command, trigger: trigger)
+                XCTAssertEqual(fixture.controller.commandHandler.handleHotkeyInvocation(invocation), .executed)
+            }
+
+            press(isRepeat: false)
+            XCTAssertTrue(fixture.palette.isVisible)
+            fixture.palette.searchText = "nord"
+            press(isRepeat: true)
+            XCTAssertTrue(fixture.palette.isVisible)
+            XCTAssertEqual(fixture.palette.searchText, "nord")
+            press(isRepeat: false)
+            XCTAssertFalse(fixture.palette.isVisible)
+            press(isRepeat: true)
+            XCTAssertFalse(fixture.palette.isVisible)
+        }
+    }
+
+    func testAppearanceChangeRefreshesVisibleThemeRowsInDedicatedAndUnifiedSearch() throws {
+        let day = try XCTUnwrap(ShellDefaults.bundledFile("themes/wallpapers/nord-light.jpg"))
+        let night = try XCTUnwrap(ShellDefaults.bundledFile("themes/wallpapers/nord-dark.jpg"))
+        for mode in [CommandPaletteMode.themes, nil] {
+            var dark = false
+            let fixture = CommandPaletteFocusFixture { environment in
+                environment.desktopThemeChoices = { _ in
+                    ["Nord", "Nordic"].map { title in
+                        DesktopThemeChoice(
+                            id: title.lowercased(), title: title, wallpaper: dark ? night : day,
+                            wallpaperArtist: dark ? "Night Artist" : nil,
+                            swatches: [dark ? "#88C0D0" : "#4C6E98"], isSelected: false
+                        )
+                    }
+                }
+            }
+            defer { fixture.cleanup() }
+            fixture.controller.commandPaletteController = fixture.palette
+            fixture.controller.workspaceBarManager.controller = fixture.controller
+            fixture.controller.settings.commandPalette.unifiedSearch = true
+            fixture.controller.settings.commandPalette.searchedModes = [.themes]
+            _ = try fixture.show(mode: mode)
+            fixture.palette.searchText = "nord"
+            fixture.palette.moveSelection(by: 1)
+            let selection = fixture.palette.selectedItemID
+            XCTAssertEqual(selection, .theme("nordic"))
+            XCTAssertEqual(snapshot(fixture).rows.first { $0.kind == .theme }?.swatches, ["#4C6E98"])
+            XCTAssertTrue(snapshot(fixture).rows.filter { $0.kind == .theme }.allSatisfy { $0.subtitle.isEmpty })
+
+            dark = true
+            fixture.controller.workspaceBarManager.refreshShellAppearance()
+
+            let themes = snapshot(fixture).rows.filter { $0.kind == .theme }
+            XCTAssertFalse(themes.isEmpty)
+            XCTAssertTrue(themes.allSatisfy { $0.swatches == ["#88C0D0"] })
+            let artist = "Night Artist"
+            let credit = String(localized: "Wallpaper by \(artist)")
+            XCTAssertTrue(themes.allSatisfy { $0.subtitle == credit })
+            XCTAssertEqual(Set(fixture.palette.shellFileIconRequests.map(\.item.fileURL)), [night])
+            XCTAssertEqual(fixture.palette.searchText, "nord")
+            XCTAssertEqual(fixture.palette.selectedItemID, selection)
+        }
+    }
+
     func testMenuLoadingRowsPreserveParentPathsShortcutsAndFiltering() async throws {
         _ = NSApplication.shared
         let app = NSRunningApplication.current

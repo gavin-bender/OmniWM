@@ -536,9 +536,11 @@ final class ShellShaderTests: XCTestCase {
         )
         let program = try await compiled("waveform.metal", source)
         let pipeline = try XCTUnwrap(program.pipeline, program.failure ?? "")
+        var colors = ShellShaderInput.Colors(repeating: .zero)
+        colors[ShellRole.accent.rawValue] = SIMD4(0, 1, 0, 1)
         let render = { (bars: ShellSpectrumBands.Bars) in
             let uniforms = ShellShaderInput(
-                values: .zero, rate: 30, colors: .init(repeating: .zero), audio: true
+                values: .zero, rate: 30, colors: colors, audio: true
             ).uniforms(
                 size: CGSize(width: 36, height: 20),
                 scale: 1,
@@ -562,6 +564,8 @@ final class ShellShaderTests: XCTestCase {
         XCTAssertEqual(alpha(active, 14, 3), 0)
         XCTAssertEqual(alpha(active, 5, 9), 0)
         XCTAssertEqual(alpha(silent, 2, 9), 255)
+        let activeBar = (3 * 36 + 2) * 4
+        XCTAssertEqual(Array(active[activeBar ..< activeBar + 4]), [0, 255, 0, 255])
         let coverage = { (image: [UInt8]) in
             stride(from: 3, to: image.count, by: 4).filter { image[$0] >= 128 }.count
         }

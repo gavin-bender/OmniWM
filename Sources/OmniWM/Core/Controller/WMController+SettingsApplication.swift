@@ -33,9 +33,8 @@ extension WMController {
         updateMonitorGapSettings()
         updateAppRules()
 
-        borderSettingsChanged()
         setOverviewEnabled(settings.overview.enabled)
-        updateOverviewSettings()
+        borderSettingsChanged()
 
         setFocusFollowsMouse(settings.focus.followsMouse)
         setMoveMouseToFocusedWindow(settings.focus.moveMouseToFocusedWindow)
@@ -115,6 +114,7 @@ extension WMController {
             Task { @MainActor [weak self] in
                 self?.refreshBorderAppearance()
                 self?.workspaceBarManager.refreshShellAppearance()
+                self?.desktopThemes.appearanceChanged()
             }
         }
     }
@@ -124,6 +124,7 @@ extension WMController {
         guard borderUsesDarkAppearance != isDark else { return }
         borderUsesDarkAppearance = isDark
         surfaceReconciler.noteBorderChanged()
+        updateOverviewSettings()
     }
 
     func setGapSize(_ size: Double, publishChange: Bool = true) {

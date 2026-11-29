@@ -797,15 +797,13 @@ final class ShellProfileTests: XCTestCase {
 
         let bundled = try String(contentsOf: XCTUnwrap(ShellDefaults.bundledFile("shell.toml")), encoding: .utf8)
         try write(bundled, to: "default/shell.toml")
-        let bundledThemes = try FileManager.default.contentsOfDirectory(
-            atPath: XCTUnwrap(ShellDefaults.bundled).appendingPathComponent("themes").path
-        )
+        let bundledThemes = try ShellStyleFixture.themeFiles(in: XCTUnwrap(ShellDefaults.bundled))
         XCTAssertEqual(
-            Set(bundledThemes),
+            Set(bundledThemes.map(\.lastPathComponent)),
             Set(try ShellStyleFixture.themeFiles(in: ShellStyleFixture.defaults).map(\.lastPathComponent))
         )
         XCTAssertFalse(bundledThemes.isEmpty)
-        for theme in bundledThemes.map({ String($0.dropLast(5)) }) {
+        for theme in bundledThemes.map({ $0.deletingPathExtension().lastPathComponent }) {
             try write("profiles.default.theme = \"\(theme)\"\n", to: "shell.toml")
             problems = []
             XCTAssertEqual(ShellConfig.load(shellDirectory: root, problems: &problems)?.themeName, theme)
@@ -818,8 +816,8 @@ final class ShellProfileTests: XCTestCase {
             ($0.source.deletingPathExtension().lastPathComponent, $0.source)
         })
         let names = [
-            "catppuccin", "celestial", "dracula", "everforest", "gruvbox", "kanagawa", "nocturne", "nord", "rose-pine",
-            "tokyo-night", "vitreus", "wayline"
+            "catppuccin", "celestial", "dracula", "everforest", "flexoki", "gruvbox", "kanagawa", "nocturne", "nord",
+            "ristretto", "rose-pine", "solarized", "tokyo-night", "vitreus", "wayline"
         ]
         for name in names {
             let toml = try TOMLDecoder().decode(

@@ -20,7 +20,7 @@ extension ShellWidgetHost {
         if let previous = instance.surface { releaseShellFocus(from: previous, restore: true) }
         let surface = ShellWidgetSurface(scale: scale, resources: resources, directories: folders(of: state))
         surface.assetFolders = state.assetPackages
-        surface.palette = palette(for: key)
+        surface.palette = palette(for: key, widget: name)
         connectResourceDrop(surface, key: ShellTreeKey(bar: key, view: .bar), widget: name)
         connectResourceDrag(surface, key: ShellTreeKey(bar: key, view: .bar), widget: name)
         surface.drawsRootMaterial = key.placement == .island
@@ -123,24 +123,29 @@ extension ShellWidgetHost {
         refreshSlots()
     }
 
-    func palette(for key: ShellBarKey) -> ShellPalette {
+    func palette(for key: ShellBarKey, widget: String? = nil) -> ShellPalette {
         guard key.placement == .bar else { return resources.palette }
         if bars[key]?.style.solidBlack == true { return resources.darkPalette }
-        guard bars[key]?.style.transparent == true, let dark = wallpaperIsDark[key] else { return resources.palette }
+        guard bars[key]?.style.transparent == true else { return resources.palette }
+        if config.desktopThemeName != nil {
+            return resources.transparentBarPalette(forDarkWallpaper: widget.flatMap { widgetWallpaperIsDark[key]?[$0] })
+        }
+        guard let dark = wallpaperIsDark[key] else { return resources.palette }
         return dark ? resources.darkPalette : resources.lightPalette
     }
 
-    func setWallpaperContrast(_ values: [ShellBarKey: Bool]) {
-        guard wallpaperIsDark != values else { return }
+    func setWallpaperContrast(_ values: [ShellBarKey: Bool], widgets: [ShellBarKey: [String: Bool]] = [:]) {
+        guard wallpaperIsDark != values || widgetWallpaperIsDark != widgets else { return }
         wallpaperIsDark = values
+        widgetWallpaperIsDark = widgets
         syncBarPalettes()
     }
 
-    private func syncBarPalettes() {
+    func syncBarPalettes() {
         for state in widgets.values {
             for (key, instance) in state.instances {
                 guard let surface = instance.surface else { continue }
-                let palette = palette(for: key)
+                let palette = palette(for: key, widget: state.name)
                 guard surface.palette !== palette else { continue }
                 surface.palette = palette
                 instance.redraw(text: state.text)

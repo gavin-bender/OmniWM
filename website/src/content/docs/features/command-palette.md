@@ -1,15 +1,15 @@
 ---
 title: Command Palette
-description: Search windows, app menus, clipboard history, OmniWM commands, applications, and files from one keyboard-driven palette.
+description: Search windows, app menus, clipboard history, OmniWM commands, applications, files, and desktop themes from one keyboard-driven palette.
 sidebar:
   order: 2
 ---
 
-Open the palette with `Control + Option + Space` (configurable with the other [keyboard shortcuts](/guides/keyboard-shortcuts/)) and search windows, app menus, clipboard history, OmniWM commands, applications, or files from one shared surface.
+Open the palette with `Control + Option + Space` (configurable with the other [keyboard shortcuts](/guides/keyboard-shortcuts/)) and search windows, app menus, clipboard history, OmniWM commands, applications, files, or desktop themes from one shared surface.
 
 ## Modes
 
-The palette has six modes:
+Each mode has a keyboard shortcut.
 
 - **Windows** — `Cmd + 1`
 - **Menu** — `Cmd + 2`
@@ -17,8 +17,13 @@ The palette has six modes:
 - **Commands** — `Cmd + 4`
 - **Launcher** — `Cmd + 5`
 - **Files** — `Cmd + 6`
+- **Themes** — `Cmd + 7`
 
 `Tab` / `Shift + Tab` cycle forward or backward through the available modes.
+
+## Themes
+
+Press `Control + Option + T` to open the theme list directly. Each row shows the palette colors and a wallpaper preview when one is available. If the theme credits an artist, their name appears beneath the preview. The active theme has a checkmark. Type to filter the list, use the arrow keys to highlight a theme, then press `Return` or click its row to apply it. `Escape` closes the picker. You can change the shortcut under **Settings > Keyboard Shortcuts > Switch Desktop Theme**.
 
 ## Unified search
 

@@ -9,6 +9,8 @@ final class ShellResources {
     let palette = ShellPalette()
     let lightPalette = ShellPalette(appearance: ShellPalette.lightAppearance)
     let darkPalette = ShellPalette(appearance: ShellPalette.darkAppearance)
+    let transparentBarPalette = ShellPalette(forTransparentBar: true)
+    private let invertedBarPalette = ShellPalette(forTransparentBar: true, invertBarInk: true)
     let shaders = ShellShaderLibrary()
     let images = ShellImageLibrary()
     let motion: MotionPolicy
@@ -30,6 +32,13 @@ final class ShellResources {
         palette.refresh(theme: theme, appearance: NSApplication.shared.effectiveAppearance)
         lightPalette.refresh(theme: theme, appearance: ShellPalette.lightAppearance)
         darkPalette.refresh(theme: theme, appearance: ShellPalette.darkAppearance)
+        transparentBarPalette.refresh(theme: theme, appearance: NSApplication.shared.effectiveAppearance)
+        invertedBarPalette.refresh(theme: theme, appearance: NSApplication.shared.effectiveAppearance)
+    }
+
+    func transparentBarPalette(forDarkWallpaper dark: Bool?) -> ShellPalette {
+        guard let dark, let contrast = transparentBarPalette.barContrast else { return transparentBarPalette }
+        return dark == (contrast == .dark) ? transparentBarPalette : invertedBarPalette
     }
 
     init(

@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
+[borderGradient]
+light = ["pink", "tertiaryAccent"]
+dark = ["pink", "tertiaryAccent"]
+
 [light]
 background = "#FFF8F8"
 surface = "#FAEAED"

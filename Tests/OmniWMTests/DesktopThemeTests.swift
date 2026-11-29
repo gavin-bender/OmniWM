@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
+
+import AppKit
+import ImageIO
+@testable import OmniWM
+import TOML
+import XCTest
+
+@MainActor
+final class DesktopThemeTests: XCTestCase {
+    func testBundledAndOptionalStyleThemesDefineDistinctLightAndDarkBorderGradients() throws {
+        let sources = try ShellStyleFixture.themes()
+        XCTAssertTrue(sources.contains { $0.profile == ShellDefaults.profile })
+        XCTAssertTrue(sources.contains { $0.profile != ShellDefaults.profile })
+        for (profile, file) in sources {
+            let name = file.deletingPathExtension().lastPathComponent
+            let context = "\(profile)/themes/\(file.lastPathComponent)"
+            let table = try TOMLDecoder().decode([String: TOMLNode].self, from: Data(contentsOf: file))
+            guard case let .table(stops)? = table["borderGradient"] else {
+                XCTFail("Missing border gradient for \(context)")
+                continue
+            }
+            XCTAssertNotNil(stops["light"], context)
+            XCTAssertNotNil(stops["dark"], context)
+            var problems: [String] = []
+            let theme = ShellTheme(toml: table, name: name, problems: &problems)
+            XCTAssertEqual(problems, [], context)
+            let gradient = try XCTUnwrap(theme.borderGradient, context)
+            let day = BorderConfig.resolvedGradient(gradient, isDark: false)
+            let night = BorderConfig.resolvedGradient(gradient, isDark: true)
+            XCTAssertNotEqual(day.start, day.end, context)
+            XCTAssertNotEqual(night.start, night.end, context)
+            XCTAssertNotEqual(day, night, context)
+        }
+    }
+
+    func testEveryBundledDesktopThemeShipsTwoDecodableWallpapers() throws {
+        let shell = try XCTUnwrap(ShellDefaults.bundled)
+        let urls = try FileManager.default.contentsOfDirectory(
+            at: shell.appendingPathComponent("themes"), includingPropertiesForKeys: nil
+        ).filter { $0.pathExtension == "toml" }
+        let names = Set(urls.map { $0.deletingPathExtension().lastPathComponent })
+        XCTAssertEqual(names, [
+            "catppuccin", "dracula", "everforest", "flexoki", "gavino", "gruvbox", "kanagawa",
+            "monolith", "nord", "ristretto", "rose-pine", "solarized", "tokyo-night"
+        ])
+        for file in urls {
+            let name = file.deletingPathExtension().lastPathComponent
+            let config = ShellConfig().previewPalette(named: name)
+            let day = try XCTUnwrap(config.themeWallpapers.light)
+            let night = try XCTUnwrap(config.themeWallpapers.dark)
+            XCTAssertNotEqual(day, night)
+            for (url, isDark) in [(day, false), (night, true)] {
+                let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil), url.path)
+                let bitmap = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+                if name != "gavino" {
+                    XCTAssertGreaterThanOrEqual(bitmap.width, 3600, url.path)
+                    XCTAssertGreaterThanOrEqual(bitmap.height, 2364, url.path)
+                }
+                if name == "gavino" || name == "ristretto" {
+                    XCTAssertNil(config.themeWallpapers.artist(isDark: isDark))
+                } else {
+                    XCTAssertNotNil(config.themeWallpapers.artist(isDark: isDark), url.path)
+                }
+                XCTAssertGreaterThan(bitmap.width, bitmap.height)
+            }
+        }
+    }
+
+    func testOmarchyThemesResolveBothAppearancesFromOnePickerEntry() throws {
+        let shell = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: shell, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: shell) }
+        for (name, light, dark) in [
+            ("flexoki", "#fffcf0", "#100f0f"),
+            ("ristretto", "#fdf6ee", "#2c2525"),
+            ("solarized", "#fdf6e3", "#002b36")
+        ] {
+            let entries = ShellProfiles.themes(of: ShellConfig.resolve(shellDirectory: shell))
+            XCTAssertEqual(entries.filter { $0 == name }, [name])
+            XCTAssertTrue(try ShellProfiles.selectTheme(name, desktop: true, in: shell))
+            let selected = try XCTUnwrap(DesktopThemeCoordinator.Selection(ShellConfig.resolve(shellDirectory: shell)))
+            XCTAssertEqual(selected.name, name)
+            let palette = AppThemePalette(theme: selected.theme)
+            for (isDark, background) in [(false, light), (true, dark)] {
+                XCTAssertEqual(palette.scheme(dark: isDark).roles[.background]?.hex.lowercased(), background)
+                let image = try XCTUnwrap(selected.wallpapers.url(isDark: isDark))
+                XCTAssertEqual(image.deletingPathExtension().lastPathComponent, name + (isDark ? "-dark" : "-light"))
+            }
+        }
+    }
+
+    func testSelectionPersistsAndLegacyPaletteReleasesOwnership() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        XCTAssertTrue(try ShellProfiles.selectTheme("nord", in: directory))
+        XCTAssertNil(DesktopThemeCoordinator.Selection(ShellConfig.resolve(shellDirectory: directory)))
+        XCTAssertTrue(try ShellProfiles.selectTheme("nord", desktop: true, in: directory))
+        XCTAssertEqual(DesktopThemeCoordinator.Selection(ShellConfig.resolve(shellDirectory: directory))?.name, "nord")
+        XCTAssertFalse(try ShellProfiles.selectTheme("nord", desktop: true, in: directory))
+        let night = directory.appendingPathComponent("my night.jpg")
+        _ = try ShellProfiles.setTopLevel([
+            (ShellProfiles.key("themeWallpapers", of: "default") + ["nord", "dark"], ShellTOMLText.quoted(night.path))
+        ], in: directory)
+        let config = ShellConfig.resolve(shellDirectory: directory)
+        XCTAssertEqual(config.themeWallpapers.dark, night)
+        XCTAssertEqual(config.themeWallpapers.light?.lastPathComponent, "nord-light.jpg")
+        XCTAssertEqual(
+            config.previewPalette(named: "gruvbox").themeWallpapers.dark?.lastPathComponent,
+            "gruvbox-dark.jpg"
+        )
+        XCTAssertTrue(try ShellProfiles.selectTheme("wallpaper", in: directory))
+        XCTAssertNil(DesktopThemeCoordinator.Selection(ShellConfig.resolve(shellDirectory: directory)))
+        XCTAssertNil(ShellConfig.resolve(shellDirectory: directory).themeWallpapers.light)
+    }
+
+    func testStyleCanSupplyArtworkButOnlyUserSettingsActivateDesktop() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let style = directory.appendingPathComponent("default")
+        let themes = style.appendingPathComponent("themes")
+        try FileManager.default.createDirectory(at: themes, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try "theme = \"custom\"\ndesktopTheme = \"custom\"".write(
+            to: style.appendingPathComponent("shell.toml"), atomically: true, encoding: .utf8
+        )
+        let palette = themes.appendingPathComponent("custom.toml")
+        try "[dark]\naccent = \"#123456\"".write(to: palette, atomically: true, encoding: .utf8)
+        var config = ShellConfig.resolve(shellDirectory: directory)
+        XCTAssertEqual(config.themeName, "custom")
+        XCTAssertNil(config.desktopThemeName)
+        XCTAssertNil(config.themeWallpapers.dark)
+        try "wallpaperLight = \"day.jpg\"\nwallpaperDark = \"../outside.jpg\"".write(
+            to: palette, atomically: true, encoding: .utf8
+        )
+        var problems: [String] = []
+        config = try XCTUnwrap(ShellConfig.load(shellDirectory: directory, problems: &problems))
+        XCTAssertEqual(config.themeWallpapers.light?.lastPathComponent, "day.jpg")
+        XCTAssertNil(config.themeWallpapers.dark)
+        XCTAssertTrue(problems.contains { $0.contains("wallpaperDark") })
+    }
+
+    func testWallpaperCreditsFollowImagesThroughOverridesAndReset() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let themes = directory.appendingPathComponent("default/themes")
+        try FileManager.default.createDirectory(at: themes, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let palette = themes.appendingPathComponent("fjord.toml")
+        try """
+        wallpaperLight = "fjord-day.jpg"
+        wallpaperDark = "fjord-night.jpg"
+        wallpaperArtist = "  Shared Studio  "
+        wallpaperArtistDark = "Night Artist"
+        """.write(to: palette, atomically: true, encoding: .utf8)
+        _ = try ShellProfiles.selectTheme("fjord", desktop: true, in: directory)
+        func wallpapers() throws -> DesktopThemeWallpapers {
+            var problems: [String] = []
+            let config = try XCTUnwrap(ShellConfig.load(shellDirectory: directory, problems: &problems))
+            XCTAssertEqual(problems, [])
+            return config.previewPalette(named: "fjord").themeWallpapers
+        }
+        var pair = try wallpapers()
+        XCTAssertEqual(pair.artist(isDark: false), "Shared Studio")
+        XCTAssertEqual(pair.artist(isDark: true), "Night Artist")
+        let keys = ShellProfiles.key("themeWallpapers", of: "default") + ["fjord"]
+        let replacement = ShellTOMLText.quoted(directory.appendingPathComponent("my-wallpaper.jpg").path)
+        _ = try ShellProfiles.setTopLevel([(keys + ["dark"], replacement)], in: directory)
+        pair = try wallpapers()
+        XCTAssertEqual(pair.artist(isDark: false), "Shared Studio")
+        XCTAssertNil(pair.artist(isDark: true))
+        _ = try ShellProfiles.setTopLevel([(keys + ["light"], replacement)], in: directory)
+        XCTAssertNil(try wallpapers().artist(isDark: false))
+        _ = try ShellProfiles.setTopLevel([(keys + ["dark"], nil)], in: directory)
+        XCTAssertEqual(try wallpapers().artist(isDark: true), "Night Artist")
+    }
+
+    func testMissingWallpaperAndInvalidMetadataLeaveCreditBlank() {
+        var problems: [String] = []
+        let pair = DesktopThemeWallpapers(
+            theme: [
+                "wallpaperLight": .string("day.jpg"),
+                "wallpaperArtistLight": .string(" \n "),
+                "wallpaperArtistDark": .string("Night Artist")
+            ],
+            source: URL(fileURLWithPath: "/themes/fjord.toml"), overrides: nil, problems: &problems
+        )
+        XCTAssertNil(pair.artist(isDark: false))
+        XCTAssertNil(pair.artist(isDark: true))
+        XCTAssertEqual(problems.count, 1)
+        XCTAssertTrue(problems.first?.contains("wallpaperArtistLight") == true)
+    }
+
+    func testTwoDisplaysAutoWakeReconnectRetryAndRelease() {
+        let day = URL(fileURLWithPath: "/day.jpg")
+        let night = URL(fileURLWithPath: "/night.jpg")
+        var state = DesktopThemeCoordinator.DisplayWallpapers()
+        var current: [UInt32: URL] = [:]
+        var writes: [UInt32] = []
+        var fail: UInt32?
+        func apply(_ url: URL?, _ displays: [UInt32], wake: Bool = false) {
+            writes = []
+            state.apply(url, to: displays, id: { $0 }, checkCurrent: wake, current: { current[$0] }) { screen, image in
+                writes.append(screen)
+                if screen == fail { throw CocoaError(.fileWriteUnknown) }
+                current[screen] = image
+            }
+        }
+        apply(day, [1, 2])
+        XCTAssertEqual(writes, [1, 2])
+        apply(day, [1, 2])
+        XCTAssertEqual(writes, [])
+        fail = 1
+        apply(night, [1, 2])
+        XCTAssertEqual(current, [1: day, 2: night])
+        fail = nil
+        apply(night, [1, 2], wake: true)
+        XCTAssertEqual(writes, [1])
+        apply(night, [1])
+        apply(night, [1, 2], wake: true)
+        XCTAssertEqual(writes, [2])
+        current[1] = day
+        apply(night, [1, 2], wake: true)
+        XCTAssertEqual(writes, [1])
+        apply(nil, [1, 2])
+        XCTAssertEqual(writes, [])
+        apply(day, [1, 2])
+        XCTAssertEqual(current, [1: day, 2: day])
+    }
+
+    func testRapidPickerSavesPublishOnlyTheLatestPersistedSelection() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let writes = DesktopThemeCoordinator.SelectionWrites()
+        var requestsDuringSave: [String] = []
+        var saveNames: [String] = []
+        var published: [String] = []
+        var failures = 0
+        var failFirstSave = false
+        func publishIfIdle() {
+            guard writes.isIdle else { return }
+            let config = ShellConfig.resolve(shellDirectory: directory)
+            published.append(DesktopThemeCoordinator.Selection(config)?.name ?? "released")
+        }
+        @discardableResult
+        func choose(_ name: String) -> Task<Void, Never> {
+            writes.submit(name, save: { name in
+                saveNames.append(name)
+                let queued = requestsDuringSave
+                requestsDuringSave = []
+                for next in queued { choose(next) }
+                if failFirstSave {
+                    failFirstSave = false
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                _ = try ShellProfiles.selectTheme(name, desktop: true, in: directory)
+                publishIfIdle() // Shell's onSave fires before the asynchronous edit returns.
+            }, settled: { settledName, error in
+                if error != nil { failures += 1 }
+                XCTAssertEqual(settledName, saveNames.last)
+                publishIfIdle()
+            })
+        }
+
+        requestsDuringSave = ["dracula", "wallpaper"]
+        await choose("nord").value
+        XCTAssertEqual(saveNames, ["nord", "wallpaper"])
+        XCTAssertEqual(published, ["released"])
+
+        requestsDuringSave = ["gruvbox"]
+        failFirstSave = true
+        await choose("gruvbox").value
+        XCTAssertEqual(Array(saveNames.suffix(2)), ["gruvbox", "gruvbox"])
+        XCTAssertEqual(published, ["released", "gruvbox"])
+        XCTAssertEqual(failures, 0)
+
+        requestsDuringSave = ["missing-palette"]
+        await choose("dracula").value
+        XCTAssertEqual(published, ["released", "gruvbox", "dracula"])
+        XCTAssertEqual(failures, 1)
+
+        _ = try ShellProfiles.selectTheme("nord", in: directory)
+        publishIfIdle()
+        XCTAssertEqual(published.last, "released")
+    }
+}

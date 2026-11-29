@@ -1,6 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
+wallpaperArtist = "axo1otl"
+wallpaperLight = "wallpapers/kanagawa-light.jpg"
+wallpaperDark = "wallpapers/kanagawa-dark.jpg"
+
+[borderGradient]
+light = ["blue", "purple"]
+dark = ["blue", "purple"]
+
 [light]
 background = "#F2ECBC"
 surface = "#E5DDB0"

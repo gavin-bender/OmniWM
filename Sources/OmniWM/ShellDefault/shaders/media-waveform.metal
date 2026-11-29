@@ -28,5 +28,6 @@ float4 shade(float2 uv, constant OmniShader& shader) {
     float2 edge = abs(point) - float2(max(1.0, cell * 0.28), height * 0.5) + 1.0;
     float distance = length(max(edge, 0.0)) + min(max(edge.x, edge.y), 0.0) - 1.0;
     float alpha = clamp(0.5 - distance * shader.scale, 0.0, 1.0);
-    return float4(0.62, 0.67, 0.98, alpha);
+    float4 color = shader.colors[omni_accent];
+    return float4(color.rgb, color.a * alpha);
 }

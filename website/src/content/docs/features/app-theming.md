@@ -9,7 +9,25 @@ App theming writes OmniWM's palette into other apps' theme files and asks those 
 
 When the palette changes, or macOS switches between light and dark, OmniWM renders every app you turned on straight away. A file is only written when its contents change, each write replaces the file in one step, and one app failing never stops the others. Each app's row shows the files it writes, how it reloads, and the result of the last update.
 
-OmniWM reloads apps itself, with no AppleScript and no helper commands: it signals Ghostty, kitty and Neovim with `kill()`, and talks to herdr over herdr's own socket. The only commands it ever runs are herdr's own `herdr machine list --json` and `herdr --machine <label> server reload-config`, and only for saved herdr machines when **Also reload saved herdr machines** is on. Each app reloads once per update, after every file is written.
+OmniWM signals Ghostty, kitty and Neovim with `kill()` and talks to herdr over its socket. When **Also reload saved herdr machines** is on, it runs `herdr machine list --json` and `herdr --machine <label> server reload-config` for saved machines. It requests each reload after writing the theme files.
+
+## Desktop theme integrations
+
+Select a desktop theme with **Control–Option–T**. Its day and night variants follow macOS Appearance. OmniWM applies both palettes directly to its built-in Quake terminal. The existing Ghostty, kitty, herdr, Neovim, and custom-template settings also follow the selected palette.
+
+In **App Theming**, turn on the desktop integrations you want:
+
+- **ChatGPT** saves both palettes together and selects **System**, so macOS can switch between the saved light and dark variants. For example, Nord uses ChatGPT’s native Nord preset at night and OmniWM’s Nord palette during the day. If you edit managed colors or appearance mode in ChatGPT, **Use OmniWM Colors** lets OmniWM replace them.
+- **iTerm2** supplies an **OmniWM Desktop** dynamic profile. Select it in iTerm2 to follow palette changes.
+- **Apple Terminal** updates a profile named **OmniWM Desktop** and tabs using it. Duplicate the profile you want to use in Terminal Settings, give it that name, then apply the theme. macOS may request Automation access.
+- **macOS Colors** offers separate controls for the system accent, text selection highlight, and icon style. In **Appearance → App & Motion → Icon style**, choose **Tinted** to use your desktop theme’s accent, **Untinted** for light icons in Light mode and dark icons in Dark mode, or **Managed by macOS** to choose the style in System Settings. The icon style also applies to widgets and folders on supported macOS versions.
+
+### ChatGPT theme changes
+
+With **ChatGPT** enabled in **App Theming**, picking a theme with **Control–Option–T** saves its light and dark palettes in the background. You can keep typing in the same chat. ChatGPT loads the saved pair on its next launch and follows macOS Appearance.
+
+For an immediate change in an already open window, choose **App Theming → ChatGPT → Apply to Open ChatGPT**. This button briefly opens ChatGPT’s Appearance settings, imports the current variant, and returns to your chat. ChatGPT may sync the imported accent to your account.
+
 
 ## Ghostty
 

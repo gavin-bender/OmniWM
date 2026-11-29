@@ -99,8 +99,33 @@ final class QuakeGhosttyRuntimeTests: XCTestCase {
         }
     }
 
+    func testDesktopPaletteOverridesOnlyColorsAndReleasesUserConfiguration() throws {
+        let application = NSApplication.shared
+        let originalAppearance = application.appearance
+        defer { application.appearance = originalAppearance }
+        var theme = ShellTheme.native
+        theme.light[ShellRole.background.rawValue] = .white
+        theme.dark[ShellRole.background.rawValue] = .black
+        let palette = AppThemePalette(theme: theme)
+
+        for (mode, override, expectedRed): (NSAppearance.Name, AppThemePalette?, UInt8) in [
+            (.aqua, palette, 255), (.darkAqua, palette, 0), (.darkAqua, nil, 171)
+        ] {
+            application.appearance = NSAppearance(named: mode)
+            try checkConfiguration("background = #abcdef\nfont-size = 19\n", palette: override) { config in
+                var background = ghostty_config_color_s()
+                XCTAssertTrue(ghostty_config_get(config, &background, "background", 10))
+                XCTAssertEqual(background.r, expectedRed)
+                var size: Float = 0
+                XCTAssertTrue(ghostty_config_get(config, &size, "font-size", 9))
+                XCTAssertEqual(size, 19)
+            }
+        }
+    }
+
     private func checkConfiguration(
         _ content: String,
+        palette: AppThemePalette? = nil,
         check: @escaping @Sendable (ghostty_config_t) -> Void
     ) throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -118,6 +143,7 @@ final class QuakeGhosttyRuntimeTests: XCTestCase {
             checked.withLock { $0 = true }
         }
         let controller = makeController(configBuilder: QuakeGhosttyConfigBuilder(operations: operations))
+        controller.ghosttyRuntime.setDesktopPalette(palette, for: controller)
         defer { controller.cleanup() }
         XCTAssertTrue(controller.ghosttyRuntime.startIfNeeded(for: controller))
         XCTAssertTrue(checked.withLock { $0 })

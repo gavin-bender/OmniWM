@@ -101,6 +101,10 @@ extension SettingsExport {
         var kitty = App()
         var herdr = Herdr()
         var neovim = App()
+        var chatGPT = App()
+        var appleTerminal = App()
+        var iTerm2 = App()
+        var systemColors = DesktopThemeSystemColorSettings()
         var custom: [Custom] = []
 
         init() {}
@@ -113,6 +117,11 @@ extension SettingsExport {
             kitty = try container.decodeIfPresent(App.self, forKey: .kitty) ?? App()
             herdr = try container.decodeIfPresent(Herdr.self, forKey: .herdr) ?? Herdr()
             neovim = try container.decodeIfPresent(App.self, forKey: .neovim) ?? App()
+            chatGPT = try container.decodeIfPresent(App.self, forKey: .chatGPT) ?? App()
+            appleTerminal = try container.decodeIfPresent(App.self, forKey: .appleTerminal) ?? App()
+            iTerm2 = try container.decodeIfPresent(App.self, forKey: .iTerm2) ?? App()
+            systemColors = try container.decodeIfPresent(DesktopThemeSystemColorSettings.self, forKey: .systemColors)
+                ?? DesktopThemeSystemColorSettings()
             custom = try container.decodeIfPresent([Custom].self, forKey: .custom) ?? []
         }
 

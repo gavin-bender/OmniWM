@@ -11,6 +11,7 @@ final class QuakeGhosttyRuntime {
     private var retainedAppCallbackContext: Unmanaged<GhosttyAppCallbackContext>?
     private var appearanceObserver: NSKeyValueObservation?
     private var appliedColorScheme: ghostty_color_scheme_e?
+    private var desktopPalette: AppThemePalette?
     private let settings: SettingsStore
     private let ghosttyConfigBuilder: QuakeGhosttyConfigBuilder
 
@@ -104,8 +105,16 @@ final class QuakeGhosttyRuntime {
         ghosttyConfigBuilder.build(
             opacity: settings.quakeTerminal.opacity,
             backgroundEffect: settings.quakeTerminal.backgroundEffect,
-            explicitCommand: explicitCommand
+            explicitCommand: explicitCommand,
+            palette: desktopPalette,
+            dark: Self.ghosttyColorScheme(for: NSApplication.shared.effectiveAppearance) == GHOSTTY_COLOR_SCHEME_DARK
         )
+    }
+
+    func setDesktopPalette(_ palette: AppThemePalette?, for controller: QuakeTerminalController) {
+        guard palette != desktopPalette else { return }
+        desktopPalette = palette
+        reloadConfiguration(for: controller)
     }
 
     func reloadConfiguration(for controller: QuakeTerminalController) {
@@ -162,7 +171,13 @@ final class QuakeGhosttyRuntime {
         ) { [weak controller] _, _ in
             Task { @MainActor [weak controller] in
                 guard let controller else { return }
-                controller.ghosttyRuntime.applyCurrentGhosttyColorScheme()
+                let runtime = controller.ghosttyRuntime
+                let scheme = Self.ghosttyColorScheme(for: NSApplication.shared.effectiveAppearance)
+                if runtime.desktopPalette != nil, runtime.appliedColorScheme != scheme {
+                    runtime.reloadConfiguration(for: controller)
+                } else {
+                    runtime.applyCurrentGhosttyColorScheme()
+                }
             }
         }
     }
@@ -211,7 +226,12 @@ final class QuakeGhosttyRuntime {
             ghostty_app_update_config(ghosttyApp, config)
         }
         let context = GhosttySurfaceCallbackContext(controller: controller)
-        let view = GhosttySurfaceView(ghosttyApp: ghosttyApp, callbackContext: context, launch: launch, stagedInput: stagedInput)
+        let view = GhosttySurfaceView(
+            ghosttyApp: ghosttyApp,
+            callbackContext: context,
+            launch: launch,
+            stagedInput: stagedInput
+        )
         guard view.ghosttySurface != nil else {
             if let launchConfig {
                 if let previousConfig { ghostty_app_update_config(ghosttyApp, previousConfig) }

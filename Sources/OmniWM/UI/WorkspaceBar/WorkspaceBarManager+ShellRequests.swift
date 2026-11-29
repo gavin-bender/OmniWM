@@ -228,6 +228,7 @@ extension WorkspaceBarManager {
 
     func refreshShellAppearance() {
         shellHost?.appearanceDidChange()
+        controller?.commandPaletteController.refreshThemePreviews()
         refreshCommandPaletteAppearance()
     }
 

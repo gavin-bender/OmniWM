@@ -193,7 +193,7 @@ Options for the Dwindle (BSP) layout.
 
 ## borders
 
-Border drawn around the focused window.
+OmniWM draws this border around the focused window. When you select a desktop theme, its light and dark gradients supply the border colors. The `enabled`, `width`, `gradient.direction`, and glow settings still apply. Choosing **Follow macOS** or **Wallpaper Colors** in the theme picker restores the colors configured here. See [desktop theme gradients](/omnishell/configuration/profiles-palettes/#adaptive-desktop-themes).
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -290,7 +290,7 @@ The per-monitor workspace bar. Per-monitor exceptions live in [`monitorBarOverri
 | `height` | float | `24.0` | Bar thickness in points: height for horizontal bars, width for left/right bars. Side bars scroll when content exceeds the usable display height. |
 | `backgroundOpacity` | float | `0.1` | Bar background opacity (`0.0`–`1.0`). |
 | `inactiveIconOpacity` *(optional)* | float | unset | Opacity of unfocused app icons; finite values clamp to `0.0`–`1.0`. Omit to use the built-in appearance. |
-| `transparentBackground` *(optional)* | boolean | `false` | Hides the bar material, tint, and border while keeping its contents interactive, unless `solidBlackBackground` is enabled. |
+| `transparentBackground` *(optional)* | boolean | `false` | Shows the wallpaper through the bar. For named desktop themes, text and icons adapt to the wallpaper behind each widget. `backgroundOpacity` controls the shared edge gradient. `solidBlackBackground` takes precedence. |
 | `solidBlackBackground` *(optional)* | boolean | `false` | Uses a solid black bar background. Takes precedence over `transparentBackground`. |
 | `showItemBackgrounds` *(optional)* | boolean | `true` | Shows backgrounds behind workspace groups, floating windows, scratchpads, and stats. |
 | `showAccentHighlights` *(optional)* | boolean | `true` | Shows the focused-workspace outline and focused-icon glow. |
@@ -542,6 +542,13 @@ Optional. When present, OmniWM sends the position and an explicit width and heig
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `terminalColors` | string | `"palette"` | How terminal colors 1 to 6 and 9 to 14 are made: `palette` follows an accent-only palette such as the wallpaper's (a theme with its own hues keeps them), `standard` keeps standard hues tinted toward the accent. See [terminal colors](/features/app-theming/#terminal-colors). |
+| `chatGPT.enabled` | boolean | `false` | Save both appearance palettes and System mode in ChatGPT’s local configuration. ChatGPT loads them at launch. |
+| `appleTerminal.enabled` | boolean | `false` | Update the colors of Apple Terminal’s OmniWM Desktop profile. |
+| `iTerm2.enabled` | boolean | `false` | Write the adaptive OmniWM Desktop dynamic profile for iTerm2. |
+| `systemColors.accent` | boolean | `false` | Choose the nearest macOS control accent for the active variant. |
+| `systemColors.highlight` | boolean | `false` | Match the macOS text selection color to the theme. |
+| `systemColors.icons` | boolean | `false` | Let OmniWM manage the macOS icon and widget style. Choosing **Managed by macOS** turns this off. |
+| `systemColors.iconStyle` | string | `"tinted"` | **Appearance → App & Motion → Icon style**. `tinted` uses the selected desktop theme’s accent. `untinted` uses light icons in Light mode and dark icons in Dark mode. |
 | `ghostty.enabled` | boolean | `false` | Writes `omniwm-light` and `omniwm-dark` to `ghostty/themes/` in your config folder and reloads Ghostty when the palette changes. |
 | `kitty.enabled` | boolean | `false` | Writes kitty's `light-theme.auto.conf` and `dark-theme.auto.conf` and reloads kitty with `SIGUSR1`. |
 | `herdr.enabled` | boolean | `false` | Keeps `[theme.custom]` in herdr's `config.toml` in step with the palette. Turn it on in Settings, which shows the change and makes a backup first; OmniWM won't change an existing herdr config it hasn't been allowed to. |

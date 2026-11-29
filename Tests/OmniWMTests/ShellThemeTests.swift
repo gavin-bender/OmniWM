@@ -230,6 +230,71 @@ final class ShellThemeTests: XCTestCase {
         XCTAssertEqual(ShellRGBA(derived.cgColor).red, ShellRGBA(painted).red)
     }
 
+    func testThemeBorderGradientResolvesRoleAndHexStopsInTheirAppearances() throws {
+        let toml = try TOMLDecoder().decode([String: TOMLNode].self, from: Data("""
+        [borderGradient]
+        light = ["blue", "#FF000080"]
+        dark = ["accent", "tertiaryAccent"]
+        [light]
+        blue = "#0000FF"
+        [dark]
+        accent = "#FF0000"
+        tertiaryAccent = "#00FF00"
+        """.utf8))
+        var problems: [String] = []
+        let theme = ShellTheme(toml: toml, name: "coast", problems: &problems)
+        let gradient = try XCTUnwrap(theme.borderGradient)
+        XCTAssertTrue(problems.isEmpty)
+        XCTAssertTrue(gradient.enabled)
+        XCTAssertEqual(gradient.start.blue, 1, accuracy: 0.0001)
+        XCTAssertEqual(gradient.end.red, 1, accuracy: 0.0001)
+        XCTAssertEqual(gradient.end.alpha, 128.0 / 255, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(gradient.dark?.start).red, 1, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(gradient.dark?.end).green, 1, accuracy: 0.0001)
+    }
+
+    func testThemeBorderGradientDefaultsPerAppearanceAndReportsInvalidStops() throws {
+        let colors: [String: TOMLNode] = [
+            "light": .table(["accent": .string("#112233"), "tertiaryAccent": .string("#445566")]),
+            "dark": .table(["accent": .string("#778899"), "tertiaryAccent": .string("#AABBCC")])
+        ]
+        var problems: [String] = []
+        let theme = ShellTheme(toml: colors, name: "coast", problems: &problems)
+        let fallback = try XCTUnwrap(theme.borderGradient)
+        XCTAssertTrue(problems.isEmpty)
+        XCTAssertEqual(fallback.start.red, 0x11 / 255.0, accuracy: 0.0001)
+        XCTAssertEqual(fallback.end.red, 0x44 / 255.0, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(fallback.dark?.start).red, 0x77 / 255.0, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(fallback.dark?.end).red, 0xAA / 255.0, accuracy: 0.0001)
+        XCTAssertNil(ShellTheme.native.borderGradient)
+        let wallpaper = ShellTheme(toml: colors, name: ShellWallpaperPalette.themeName, problems: &problems)
+        XCTAssertNil(wallpaper.borderGradient)
+
+        let invalidStops: [TOMLNode] = [
+            .array([.string("blue")]), .array([.string("missing"), .string("red")]), .boolean(true)
+        ]
+        for invalid in invalidStops {
+            var document = colors
+            document["borderGradient"] = .table([
+                "light": invalid, "dark": .array([.string("#000000"), .string("#FFFFFF")])
+            ])
+            problems = []
+            let parsed = ShellTheme(toml: document, name: "coast", problems: &problems)
+            let gradient = try XCTUnwrap(parsed.borderGradient)
+            XCTAssertEqual(gradient.start, fallback.start)
+            XCTAssertEqual(gradient.end, fallback.end)
+            XCTAssertEqual(try XCTUnwrap(gradient.dark?.end).blue, 1, accuracy: 0.0001)
+            XCTAssertEqual(problems.count, 1)
+            XCTAssertTrue(try XCTUnwrap(problems.first).contains("[borderGradient] light"))
+        }
+
+        var document = colors
+        document["borderGradient"] = .integer(123)
+        problems = []
+        XCTAssertEqual(ShellTheme(toml: document, name: "coast", problems: &problems).borderGradient, fallback)
+        XCTAssertTrue(problems.contains { $0.contains("[borderGradient] must be a table") })
+    }
+
     func testRepositoryThemesLoadUnlessAUserThemeSharesTheirName() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }

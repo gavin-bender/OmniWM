@@ -31,7 +31,11 @@ final class ServiceLifecycleManager {
     ]
     private lazy var touchDisplayNavigationGestures = [
         nativeNavigationGesture(.touchSpacesEnabled(), "touch-space-enabled-restore", enabledValues: [-1, 1]),
-        nativeNavigationGesture(.system(OmniWMNativeGestureTouchSpaces), "touch-space-swipe-restore", enabledValues: [3, 4]),
+        nativeNavigationGesture(
+            .system(OmniWMNativeGestureTouchSpaces),
+            "touch-space-swipe-restore",
+            enabledValues: [3, 4]
+        ),
         nativeNavigationGesture(.system(OmniWMNativeGestureTouchMissionControl), "touch-mission-control-restore"),
         nativeNavigationGesture(.system(OmniWMNativeGestureTouchAppExpose), "touch-app-expose-restore")
     ]
@@ -56,6 +60,7 @@ final class ServiceLifecycleManager {
         guard let controller, !isStoppingForUser, !quitRequested else { return }
         reconcileNativeNavigationGestures()
         controller.startAppTheming()
+        controller.desktopThemes.start(controller: controller)
         let initialPermissionGranted = AccessibilityPermissionMonitor.shared.isGranted
         controller.updateAccessibilityPermissionGranted(initialPermissionGranted)
         setupSeparateSpacesObserver()

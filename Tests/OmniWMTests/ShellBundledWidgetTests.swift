@@ -360,10 +360,18 @@ final class ShellBundledWidgetTests: XCTestCase {
         ] {
             let modules = source.modules.map { module in
                 module.path.hasSuffix("/productivity/notion.luau")
-                    ? ShellWidgetSource.Module(path: module.path, source: "return {snapshot=function() return \(rows) end}")
+                    ? ShellWidgetSource.Module(
+                        path: module.path,
+                        source: "return {snapshot=function() return \(rows) end}"
+                    )
                     : module
             }
-            let widget = try ShellRenderedWidget(name: "productivity", source: source.main, modules: modules, chunk: source.chunk)
+            let widget = try ShellRenderedWidget(
+                name: "productivity",
+                source: source.main,
+                modules: modules,
+                chunk: source.chunk
+            )
             widget.render(ShellBarData())
             XCTAssertEqual(widget.strings().contains(count), !complete)
             XCTAssertEqual(widget.strings().contains("checkmark"), complete)
@@ -429,7 +437,12 @@ final class ShellBundledWidgetTests: XCTestCase {
             end }
         end
         """
-        let widget = try ShellRenderedWidget(name: "productivity", source: source, modules: bundled.modules, chunk: bundled.chunk)
+        let widget = try ShellRenderedWidget(
+            name: "productivity",
+            source: source,
+            modules: bundled.modules,
+            chunk: bundled.chunk
+        )
         func expire() throws -> [String] {
             let action = try XCTUnwrap(widget.renderPopout().first { $0.content.action != 0 })
             return widget.invoke(action.content.action, view: OMNI_VIEW_POPOUT)
@@ -473,7 +486,12 @@ final class ShellBundledWidgetTests: XCTestCase {
             end } }
         end
         """
-        let widget = try ShellRenderedWidget(name: "productivity", source: source, modules: bundled.modules, chunk: bundled.chunk)
+        let widget = try ShellRenderedWidget(
+            name: "productivity",
+            source: source,
+            modules: bundled.modules,
+            chunk: bundled.chunk
+        )
         widget.render(ShellBarData())
         @discardableResult func click(_ label: String) throws -> [String] {
             let button = try XCTUnwrap(widget.renderPopout().first { widget.text.string($0.content.help) == label })
@@ -561,7 +579,8 @@ final class ShellBundledWidgetTests: XCTestCase {
             return widget.invoke(node.content.action, view: OMNI_VIEW_POPOUT).last.flatMap(ShellAction.init)
         }
         let started = try click("Start")
-        guard case .pomodoroReminder(.schedule(.focus, _)) = started else { return XCTFail("Expected default-on alert") }
+        guard case .pomodoroReminder(.schedule(.focus, _)) = started
+        else { return XCTFail("Expected default-on alert") }
         XCTAssertEqual(try click("Ping my iPhone"), .pomodoroReminder(.cancel))
         XCTAssertEqual(try click("Ping my iPhone"), started)
         XCTAssertEqual(try click("Pause"), .pomodoroReminder(.cancel))
@@ -1090,8 +1109,14 @@ final class ShellBundledWidgetTests: XCTestCase {
                 try renderStyle(style, widget: widget, data: data, inspect: { view, nodes, text in
                     guard view == OMNI_VIEW_POPOUT else { return }
                     let label = style + "/" + widget
-                    let curves = try XCTUnwrap(nodes.firstIndex { text.string($0.text) == "battery-power-curves.metal" }, label)
-                    let controls = try XCTUnwrap(nodes.firstIndex { text.string($0.action) == "battery mode high" }, label)
+                    let curves = try XCTUnwrap(
+                        nodes.firstIndex { text.string($0.text) == "battery-power-curves.metal" },
+                        label
+                    )
+                    let controls = try XCTUnwrap(
+                        nodes.firstIndex { text.string($0.action) == "battery mode high" },
+                        label
+                    )
                     XCTAssertLessThan(curves, controls, label)
                 })
             }
@@ -1114,7 +1139,10 @@ final class ShellBundledWidgetTests: XCTestCase {
             }
             if let wifi { data.append(("wifi", value { wifi.write(into: &$0) })) }
             if wired {
-                data.append(("connection", value { ShellConnection(kind: "ethernet", interface: "en0").write(into: &$0) }))
+                data.append((
+                    "connection",
+                    value { ShellConnection(kind: "ethernet", interface: "en0").write(into: &$0) }
+                ))
             }
             try renderStyle("default", widget: "battery-wifi", data: data, inspect: { view, nodes, text in
                 guard view == OMNI_VIEW_BAR else { return }
@@ -1141,7 +1169,9 @@ final class ShellBundledWidgetTests: XCTestCase {
                     let empty = nodes.isEmpty || nodes.count == 1 && nodes[0].width == 0 && nodes[0].height == 0
                     if empty {
                         XCTAssertTrue([
-                            "battery-wifi", "battery-details", "bluetooth", "calendar", "input-source", "weather", "wifi", "world-clock"
+                            "battery-wifi", "battery-details", "bluetooth", "calendar", "input-source", "weather",
+                            "wifi",
+                            "world-clock"
                         ].contains(widget), widget)
                         for node in nodes {
                             XCTAssertEqual(node.text, 0, widget)

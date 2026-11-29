@@ -231,6 +231,8 @@ extension CommandPaletteMode {
             self = .commands
         case .applications:
             self = .applications
+        case .themes:
+            self = .themes
         case .files:
             self = .files
         }

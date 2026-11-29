@@ -3,45 +3,136 @@
 
 import AppKit
 
+@MainActor
+final class WorkspaceBarWallpaperSamples {
+    struct Layout: Equatable {
+        let screen: CGRect
+        let frame: CGRect
+        let position: WorkspaceBarPosition
+        let contrast: ShellBarContrast?
+        let opacity: Double
+        let widgets: [String: CGRect]
+    }
+
+    struct Sample {
+        let image: CGImage
+        let layout: Layout
+        let panelDark: Bool?
+        let widgetDark: [String: Bool]
+    }
+
+    let wallpapers = OverviewWallpaperCache()
+    var images: [CGDirectDisplayID: CGImage?] = [:]
+    var panels: [ShellBarKey: Sample] = [:]
+
+    func image(for display: CGDirectDisplayID) -> CGImage? {
+        if let cached = images[display] { return cached }
+        let image = wallpapers.fileImage(for: display, maxPixelSize: 512)
+        images[display] = .some(image)
+        return image
+    }
+
+    func sample(_ layout: Layout, image: CGImage, key: ShellBarKey) -> Sample {
+        if let cached = panels[key], cached.image === image, cached.layout == layout { return cached }
+        let local = layout.widgets.compactMapValues {
+            WorkspaceBarManager.wallpaperIsDark(
+                image, behind: $0, on: layout.screen, barFrame: layout.frame, position: layout.position,
+                contrast: layout.contrast, opacity: layout.opacity
+            )
+        }
+        let panel = layout.contrast == nil
+            ? WorkspaceBarManager.wallpaperIsDark(image, behind: layout.frame, on: layout.screen) : nil
+        let sample = Sample(image: image, layout: layout, panelDark: panel, widgetDark: local)
+        panels[key] = sample
+        return sample
+    }
+}
+
 extension WorkspaceBarManager {
     func updateWallpaperMonitoring() {
-        guard shellHost != nil, barsByMonitor.values.contains(where: { $0.model.snapshot.backgroundStyle == .transparent }) else {
+        guard let shellHost,
+              barsByMonitor.values.contains(where: { $0.model.snapshot.backgroundStyle == .transparent })
+        else {
             wallpaperRefresh?.cancel()
             wallpaperRefresh = nil
+            wallpaperLayoutRefresh?.cancel()
+            wallpaperLayoutRefresh = nil
+            wallpaperSamples = nil
             shellHost?.setWallpaperContrast([:])
             return
         }
-        guard wallpaperRefresh == nil else { return }
-        let wallpapers = OverviewWallpaperCache()
-        wallpaperRefresh = Task { [weak self] in
-            while !Task.isCancelled {
-                self?.refreshWallpaperContrast(using: wallpapers)
-                try? await Task.sleep(for: .seconds(15))
+        if wallpaperRefresh == nil {
+            wallpaperSamples = WorkspaceBarWallpaperSamples()
+            wallpaperRefresh = Task { [weak self] in
+                while !Task.isCancelled {
+                    self?.wallpaperSamples?.images.removeAll()
+                    self?.refreshWallpaperContrast()
+                    try? await Task.sleep(for: .seconds(15))
+                }
             }
+        }
+        if shellHost.config.desktopThemeName != nil { scheduleWallpaperLayoutRefresh() }
+    }
+
+    func wallpaperDidChange() {
+        wallpaperSamples?.images.removeAll()
+        scheduleWallpaperLayoutRefresh()
+    }
+
+    private func scheduleWallpaperLayoutRefresh() {
+        guard wallpaperSamples != nil, wallpaperLayoutRefresh == nil else { return }
+        // Wait for SwiftUI to place and animate resized slots before sampling their visible bounds.
+        wallpaperLayoutRefresh = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let self else { return }
+            wallpaperLayoutRefresh = nil
+            refreshWallpaperContrast()
         }
     }
 
-    private func refreshWallpaperContrast(using wallpapers: OverviewWallpaperCache) {
+    private func refreshWallpaperContrast() {
+        guard let wallpaperSamples else { return }
         var values: [ShellBarKey: Bool] = [:]
+        var widgets: [ShellBarKey: [String: Bool]] = [:]
+        var visible = Set<ShellBarKey>()
         for instance in barsByMonitor.values where instance.model.snapshot.backgroundStyle == .transparent {
             let panels = [instance.primary, instance.secondary].compactMap { $0 }.filter { $0.panel.isVisible }
             let monitor = instance.monitor
             var darkWallpaper: [WorkspaceBarIslandSlice: Bool] = [:]
             defer { instance.model.darkWallpaper = darkWallpaper }
-            guard !panels.isEmpty, let image = wallpapers.fileImage(for: monitor.displayId, maxPixelSize: 512) else { continue }
+            guard !panels.isEmpty, let image = wallpaperSamples.image(for: monitor.displayId) else { continue }
             for panel in panels {
                 guard let frame = panel.lastAppliedFrame else { continue }
                 let key = ShellBarKey(monitor: monitor.id, island: panel.slice)
-                let dark = Self.wallpaperIsDark(image, behind: frame, on: monitor.frame)
-                values[key] = dark
-                darkWallpaper[panel.slice] = dark
+                visible.insert(key)
+                let contrast = instance.model.snapshot.barContrast
+                let frames = contrast == nil ? [:] : (panel.hostingView as? WorkspaceBarHostingView)?
+                    .widgetScreenFrames ?? [:]
+                let layout = WorkspaceBarWallpaperSamples.Layout(
+                    screen: monitor.frame, frame: frame, position: instance.model.position ?? .overlappingMenuBar,
+                    contrast: contrast, opacity: instance.model.snapshot.backgroundOpacity, widgets: frames
+                )
+                let sample = wallpaperSamples.sample(layout, image: image, key: key)
+                values[key] = sample.panelDark
+                darkWallpaper[panel.slice] = sample.panelDark
+                widgets[key] = sample.widgetDark
             }
         }
-        shellHost?.setWallpaperContrast(values)
+        wallpaperSamples.panels = wallpaperSamples.panels.filter { visible.contains($0.key) }
+        shellHost?.setWallpaperContrast(values, widgets: widgets)
     }
 
-    static func wallpaperIsDark(_ image: CGImage, behind frame: CGRect, on screen: CGRect) -> Bool? {
-        let region = screen.intersection(frame)
+    static func wallpaperIsDark(
+        _ image: CGImage, behind frame: CGRect, on screen: CGRect, barFrame: CGRect? = nil,
+        position: WorkspaceBarPosition = .overlappingMenuBar, contrast: ShellBarContrast? = nil, opacity: Double = 0
+    ) -> Bool? {
+        // Sample the central band where the glyphs sit, excluding the empty padding of each slot.
+        var sampled = frame
+        if contrast != nil {
+            sampled = position.isVertical ? frame.insetBy(dx: frame.width * 0.15, dy: 0)
+                : frame.insetBy(dx: 0, dy: frame.height * 0.15)
+        }
+        let region = screen.intersection(sampled)
         guard !region.isEmpty else { return nil }
         // Center-crop the wallpaper file to the display’s aspect ratio.
         let width = CGFloat(image.width)
@@ -53,16 +144,54 @@ extension WorkspaceBarManager {
             width: region.width * scale,
             height: region.height * scale
         ).integral
-        guard let strip = image.cropping(to: crop),
-              let space = CGColorSpace(name: CGColorSpace.linearGray),
-              let context = CGContext(data: nil, width: 32, height: 8, bitsPerComponent: 8, bytesPerRow: 32,
-                                      space: space, bitmapInfo: CGImageAlphaInfo.none.rawValue),
+        let w = position.isVertical ? 8 : 32
+        let h = position.isVertical ? 32 : 8
+        guard let strip = image.cropping(to: crop), let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                  data: nil,
+                  width: w,
+                  height: h,
+                  bitsPerComponent: 8,
+                  bytesPerRow: w * 4,
+                  space: space,
+                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+              ),
               let pixels = context.data?.assumingMemoryBound(to: UInt8.self)
         else { return nil }
         context.interpolationQuality = .high
-        context.draw(strip, in: CGRect(x: 0, y: 0, width: 32, height: 8))
-        let luminance = UnsafeBufferPointer(start: pixels, count: 256).reduce(0) { $0 + Int($1) }
-        // White and black have equal contrast at a relative luminance of approximately 0.179.
-        return Double(luminance) / (256 * 255) < 0.179
+        context.draw(strip, in: CGRect(x: 0, y: 0, width: w, height: h))
+        if let contrast, let barFrame, opacity > 0 {
+            let stops = contrast.gradientStops(opacity: opacity)
+            if let gradient = CGGradient(
+                colorsSpace: space,
+                colors: stops.map(\.color) as CFArray,
+                locations: stops.map(\.location)
+            ) {
+                let start = position.gradientStart
+                let end = position.gradientEnd
+                func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                    CGPoint(
+                        x: (barFrame.minX + x * barFrame.width - region.minX) * CGFloat(w) / region.width,
+                        y: (barFrame.maxY - y * barFrame.height - region.minY) * CGFloat(h) / region.height
+                    )
+                }
+                context.drawLinearGradient(
+                    gradient,
+                    start: point(start.x, start.y),
+                    end: point(end.x, end.y),
+                    options: []
+                )
+            }
+        }
+        let luminances = stride(from: 0, to: w * h * 4, by: 4).map { i in
+            ShellRGBA(
+                red: Double(pixels[i]) / 255,
+                green: Double(pixels[i + 1]) / 255,
+                blue: Double(pixels[i + 2]) / 255
+            ).luminance
+        }
+        if contrast == nil { return luminances.reduce(0, +) / Double(luminances.count) < 0.179 }
+        // Median local luminance avoids choosing dark ink for foliage punctuated by small sky gaps.
+        return luminances.sorted()[luminances.count / 2] < ShellBarContrast.inkCrossover
     }
 }

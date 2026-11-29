@@ -6,6 +6,7 @@ import SwiftUI
 struct BorderSettingsTab: View {
     @Bindable var settings: SettingsStore
     @Bindable var controller: WMController
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Form {
@@ -32,40 +33,15 @@ struct BorderSettingsTab: View {
                         controller.borderSettingsChanged()
                     }
 
-                    ColorPicker("Border Color", selection: colorBinding, supportsOpacity: true)
-                        .id("Border Color")
-                    BorderColorOverrideRow(
-                        title: String(localized: "Dark Mode Border Color"),
-                        color: darkColorBinding,
-                        initialColor: settings.borders.color,
-                        inheritance: String(localized: "Inherits Border Color")
-                    )
-
-                    Toggle("Gradient Border", isOn: gradientEnabledBinding)
-                        .id("Gradient Border")
-                    if settings.borders.gradient?.enabled == true {
-                        Picker("Gradient Direction", selection: gradientDirectionBinding) {
-                            ForEach(BorderGradientDirection.allCases, id: \.self) { direction in
-                                Text(direction.label).tag(direction)
-                            }
+                    if let gradient = controller.desktopBorderGradient, let name = controller.desktopBorderThemeName {
+                        themeGradientPreview(gradient, name: name)
+                        gradientDirectionPicker
+                    } else {
+                        manualBorderColors
+                        if settings.borders.gradient?.enabled == true {
+                            gradientDirectionPicker
+                            manualGradientStops
                         }
-                        .id("Gradient Direction")
-                        ColorPicker("Gradient Start", selection: gradientStartBinding, supportsOpacity: true)
-                            .id("Gradient Start")
-                        ColorPicker("Gradient End", selection: gradientEndBinding, supportsOpacity: true)
-                            .id("Gradient End")
-                        BorderColorOverrideRow(
-                            title: String(localized: "Dark Mode Gradient Start"),
-                            color: gradientDarkColorBinding(\.start),
-                            initialColor: settings.borders.gradient?.start ?? BorderGradient.default.start,
-                            inheritance: String(localized: "Inherits Gradient Start")
-                        )
-                        BorderColorOverrideRow(
-                            title: String(localized: "Dark Mode Gradient End"),
-                            color: gradientDarkColorBinding(\.end),
-                            initialColor: settings.borders.gradient?.end ?? BorderGradient.default.end,
-                            inheritance: String(localized: "Inherits Gradient End")
-                        )
                     }
 
                     Toggle("Glow", isOn: glowEnabledBinding)
@@ -128,6 +104,67 @@ struct BorderSettingsTab: View {
             .id("About")
         }
         .formStyle(.grouped)
+    }
+
+    private func themeGradientPreview(_ gradient: BorderGradient, name: String) -> some View {
+        let resolved = BorderConfig.resolvedGradient(gradient, isDark: colorScheme == .dark)
+        let forward = gradientDirectionBinding.wrappedValue == .topLeftToBottomRight
+        return LabeledContent("Gradient Border") {
+            HStack {
+                Text(verbatim: ShellStyleText.paletteTitle(name))
+                Capsule()
+                    .fill(LinearGradient(
+                        colors: [swiftUIColor(resolved.start), swiftUIColor(resolved.end)],
+                        startPoint: forward ? .topLeading : .topTrailing,
+                        endPoint: forward ? .bottomTrailing : .bottomLeading
+                    ))
+                    .frame(width: 60, height: 12)
+                    .accessibilityHidden(true)
+            }
+        }
+        .id("Gradient Border")
+    }
+
+    @ViewBuilder private var manualBorderColors: some View {
+        ColorPicker("Border Color", selection: colorBinding, supportsOpacity: true)
+            .id("Border Color")
+        BorderColorOverrideRow(
+            title: String(localized: "Dark Mode Border Color"),
+            color: darkColorBinding,
+            initialColor: settings.borders.color,
+            inheritance: String(localized: "Inherits Border Color")
+        )
+
+        Toggle("Gradient Border", isOn: gradientEnabledBinding)
+            .id("Gradient Border")
+    }
+
+    private var gradientDirectionPicker: some View {
+        Picker("Gradient Direction", selection: gradientDirectionBinding) {
+            ForEach(BorderGradientDirection.allCases, id: \.self) { direction in
+                Text(direction.label).tag(direction)
+            }
+        }
+        .id("Gradient Direction")
+    }
+
+    @ViewBuilder private var manualGradientStops: some View {
+        ColorPicker("Gradient Start", selection: gradientStartBinding, supportsOpacity: true)
+            .id("Gradient Start")
+        ColorPicker("Gradient End", selection: gradientEndBinding, supportsOpacity: true)
+            .id("Gradient End")
+        BorderColorOverrideRow(
+            title: String(localized: "Dark Mode Gradient Start"),
+            color: gradientDarkColorBinding(\.start),
+            initialColor: settings.borders.gradient?.start ?? BorderGradient.default.start,
+            inheritance: String(localized: "Inherits Gradient Start")
+        )
+        BorderColorOverrideRow(
+            title: String(localized: "Dark Mode Gradient End"),
+            color: gradientDarkColorBinding(\.end),
+            initialColor: settings.borders.gradient?.end ?? BorderGradient.default.end,
+            inheritance: String(localized: "Inherits Gradient End")
+        )
     }
 
     private func swiftUIColor(_ color: SettingsColor) -> Color {
@@ -277,7 +314,7 @@ struct BorderSettingsTab: View {
         if isDark, settings.borders.glow?.color != nil {
             return String(localized: "Inherits Glow Color")
         }
-        if settings.borders.gradient?.enabled == true {
+        if controller.desktopBorderGradient != nil || settings.borders.gradient?.enabled == true {
             return isDark ? String(localized: "Inherits Dark Border Gradient") :
                 String(localized: "Inherits Border Gradient")
         }

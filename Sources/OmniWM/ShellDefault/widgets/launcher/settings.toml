@@ -4,7 +4,7 @@
 [options.mode]
 type = "choice"
 title = "Open"
-choices = ["commands", "windows", "menu", "clipboard", "applications", "files"]
+choices = ["commands", "windows", "menu", "clipboard", "applications", "files", "themes"]
 
 [options.symbol]
 type = "string"

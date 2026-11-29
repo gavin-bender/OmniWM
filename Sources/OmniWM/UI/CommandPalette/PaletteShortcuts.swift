@@ -53,7 +53,8 @@ struct PaletteShortcuts {
         (.clipboard, [kVK_ANSI_3, kVK_ANSI_Keypad3]),
         (.commands, [kVK_ANSI_4, kVK_ANSI_Keypad4]),
         (.applications, [kVK_ANSI_5, kVK_ANSI_Keypad5]),
-        (.files, [kVK_ANSI_6, kVK_ANSI_Keypad6])
+        (.files, [kVK_ANSI_6, kVK_ANSI_Keypad6]),
+        (.themes, [kVK_ANSI_7, kVK_ANSI_Keypad7])
     ]
     private static let command = UInt32(cmdKey)
     private static let markModifiers = UInt32(controlKey | optionKey | shiftKey)

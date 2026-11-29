@@ -39,6 +39,7 @@ extension ShellWidgetHost {
             updateWallpaperPalette()
         }
         updateConfiguredWidgets(next, from: previous)
+        if next.desktopThemeName != previous.desktopThemeName { syncBarPalettes() }
         updateConfiguredLayout(next, from: previous)
         publishToggleNames()
     }
@@ -89,7 +90,7 @@ extension ShellWidgetHost {
         } else if next.priority != previous.priority {
             refreshSlots()
             onLayoutChange()
-        } else if next.barShader != previous.barShader {
+        } else if next.barShader != previous.barShader || next.desktopThemeName != previous.desktopThemeName {
             onLayoutChange()
         }
     }

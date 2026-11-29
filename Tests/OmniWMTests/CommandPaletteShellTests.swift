@@ -11,6 +11,45 @@ import XCTest
 final class CommandPaletteShellTests: XCTestCase {
     private static let fieldFrame = CGRect(x: 0, y: 0, width: 200, height: CommandPalettePanel.searchFieldHeight)
 
+    func testBundledThemeRowPlacesFullCreditUnderThumbnail() throws {
+        let widget = try ShellRenderedWidget(ShellWidgetHost.commandPaletteWidget)
+        let credit = "Wallpaper by Test Artist"
+        var data = ShellCommandPaletteData()
+        data.open = true
+        data.expanded = true
+        data.mode = "themes"
+        data.width = 480
+        data.height = 300
+        data.rows = [
+            .init(
+                id: "theme-row",
+                kind: .theme,
+                title: "Theme",
+                subtitle: credit,
+                icon: .init(bitmap: "wallpaper-preview"),
+                badges: [],
+                marks: [],
+                selected: true,
+                enabled: true
+            )
+        ]
+        widget.set("commandPalette") { data.write(into: &$0) }
+        widget.layoutPopout()
+        let layout = widget.surface.layout
+        let picture = try XCTUnwrap(layout.core.elements { _ in true }.first {
+            layout.core.kind(of: $0) == .image || layout.core.kind(of: $0) == .bitmap
+        })
+        let caption = try XCTUnwrap(layout.core.elements { $0.text != 0 && widget.text.string($0.text) == credit }
+            .first)
+        let row = try XCTUnwrap(layout.handle(forKey: "theme-row"))
+        let pictureFrame = CGRect(layout.core.absoluteFrame(of: picture))
+        let captionFrame = CGRect(layout.core.absoluteFrame(of: caption))
+        XCTAssertGreaterThan(pictureFrame.width, 0)
+        XCTAssertGreaterThanOrEqual(captionFrame.minY, pictureFrame.maxY)
+        XCTAssertGreaterThan(captionFrame.width, pictureFrame.width)
+        XCTAssertTrue(CGRect(layout.core.absoluteFrame(of: row)).contains(captionFrame))
+    }
+
     func testPinnedQueryFieldExistsBeforeAnyTreeAndKeepsEditingAcrossRebuildsResetsAndAbsence() throws {
         _ = NSApplication.shared
         var changes: [String] = []

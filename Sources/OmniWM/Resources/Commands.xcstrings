@@ -17054,6 +17054,17 @@
         }
       }
     },
+    "command.palette.mode.themes" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Switch Desktop Theme"
+          }
+        }
+      }
+    },
     "command.palette.mode.windows" : {
       "extractionState" : "extracted_with_value",
       "localizations" : {

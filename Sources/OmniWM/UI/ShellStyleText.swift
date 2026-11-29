@@ -12,6 +12,7 @@ enum ShellStyleText {
         switch name {
         case "native": String(localized: "Follow macOS")
         case ShellWallpaperPalette.themeName: String(localized: "Wallpaper Colors")
+        case "rose-pine": "Rosé Pine"
         case "tonalSpot": String(localized: "Tonal Spot")
         case "fruitSalad": String(localized: "Fruit Salad")
         default: name.replacingOccurrences(of: "-", with: " ").localizedCapitalized

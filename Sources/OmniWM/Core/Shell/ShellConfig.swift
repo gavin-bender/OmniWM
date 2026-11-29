@@ -37,6 +37,9 @@ struct ShellConfig: Equatable {
     var themeName = "native"
     var styleThemeName = "native"
     var theme = ShellTheme.native
+    var desktopThemeName: String?
+    var themeWallpapers = DesktopThemeWallpapers()
+    var wallpaperOverrides: [String: DesktopThemeWallpapers] = [:]
     var wallpaperScheme = ShellWallpaperScheme.tonalSpot
     var leading: [String] = []
     var center: [String] = []
@@ -101,10 +104,22 @@ extension ShellConfig {
     static let profilesKey = "profiles"
     private static let topKeys: Set = ["profile", "weather", profilesKey]
     private static let profileKeys: Set = [
-        "theme", "scheme", "leading", "center", "trailing", "priority", "widgets", "weather", "hiddenBarWidget",
+        "theme", "desktopTheme", "themeWallpapers", "scheme", "leading", "center", "trailing", "priority", "widgets",
+        "weather",
+        "hiddenBarWidget",
         "systemStatsWidget", "drawer", "workspaceBar", "hiddenBar", "monitorBarOverrides", "island", "barShader"
     ]
-    private static let themeKeys: Set = ["light", "dark", "workspaceBar"]
+    private static let themeKeys: Set = [
+        "light",
+        "dark",
+        "workspaceBar",
+        "wallpaperLight",
+        "wallpaperDark",
+        "wallpaperArtist",
+        "wallpaperArtistLight",
+        "wallpaperArtistDark",
+        "borderGradient"
+    ]
 
     static func load(shellDirectory: URL, problems: inout [String]) -> ShellConfig? {
         load(shellDirectory, skippingBrokenLayers: false, problems: &problems)
@@ -168,6 +183,11 @@ extension ShellConfig {
         if case let .string(name)? = table["theme"] {
             config.themeName = name
         }
+        // Desktop integration is a user choice. A downloaded style can supply artwork.
+        if case let .string(name)? = own["desktopTheme"], name == config.themeName, isDesktopPalette(name) {
+            config.desktopThemeName = name
+        }
+        config.wallpaperOverrides = DesktopThemeWallpapers.overrides(own["themeWallpapers"], problems: &problems)
         if let scheme = table["scheme"] {
             if case let .string(name) = scheme, let value = ShellWallpaperScheme(rawValue: name) {
                 config.wallpaperScheme = value
@@ -320,6 +340,20 @@ extension ShellConfig {
         }
     }
 
+    static func isDesktopPalette(_ name: String) -> Bool {
+        isName(name) && name != "native" && name != ShellWallpaperPalette.themeName
+    }
+
+    func previewPalette(named name: String) -> Self {
+        var preview = self
+        preview.themeName = name
+        preview.theme = .native
+        preview.themeWallpapers = DesktopThemeWallpapers()
+        var problems: [String] = []
+        _ = Self.loadTheme(into: &preview, &problems)
+        return preview
+    }
+
     private static func loadTheme(into config: inout ShellConfig, _ problems: inout [String]) -> [String: TOMLNode]? {
         guard config.themeName != "native" else { return nil }
         let path = "themes/\(config.themeName).toml"
@@ -338,6 +372,12 @@ extension ShellConfig {
         }
         unknownKeys(in: theme, known: themeKeys, of: "Theme \(config.themeName)", &problems)
         config.theme = ShellTheme(toml: theme, name: config.themeName, problems: &problems)
+        if isDesktopPalette(config.themeName) {
+            config.themeWallpapers = DesktopThemeWallpapers(
+                theme: theme, source: themeURL, overrides: config.wallpaperOverrides[config.themeName],
+                problems: &problems
+            )
+        }
         return theme
     }
 

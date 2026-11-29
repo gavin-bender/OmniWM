@@ -150,6 +150,7 @@ public enum IPCCommandPaletteMode: String, Codable, CaseIterable, Equatable, Sen
     case commands
     case applications
     case files
+    case themes
 }
 
 public enum IPCHiddenReason: String, Codable, Equatable, Sendable {

@@ -1,6 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
+wallpaperArtist = "Arsslen Idadi"
+wallpaperLight = "wallpapers/catppuccin-light.jpg"
+wallpaperDark = "wallpapers/catppuccin-dark.jpg"
+
+[borderGradient]
+light = ["purple", "teal"]
+dark = ["purple", "teal"]
+
 [light]
 background = "#EFF1F5"
 surface = "#E6E9EF"

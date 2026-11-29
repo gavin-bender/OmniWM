@@ -70,14 +70,17 @@ enum ShellProfiles {
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
-    static func selectTheme(_ name: String, profile: String? = nil, in shellDirectory: URL) throws -> Bool {
+    static func selectTheme(
+        _ name: String, profile: String? = nil, desktop: Bool = false, in shellDirectory: URL
+    ) throws -> Bool {
         let config = try config(profile: profile, in: shellDirectory)
         guard themes(of: config).contains(name) else { throw CocoaError(.fileNoSuchFile) }
-        guard name != config.themeName else { return false }
-        return try setTopLevel(
-            [(key("theme", of: config.profile), name == config.styleThemeName ? nil : ShellTOMLText.quoted(name))],
-            in: shellDirectory
-        )
+        let desktopName = desktop && ShellConfig.isDesktopPalette(name) ? name : nil
+        guard name != config.themeName || (desktop && desktopName != config.desktopThemeName) else { return false }
+        return try setTopLevel([
+            (key("theme", of: config.profile), name == config.styleThemeName ? nil : ShellTOMLText.quoted(name)),
+            (key("desktopTheme", of: config.profile), desktopName.map(ShellTOMLText.quoted))
+        ], in: shellDirectory)
     }
 
     static func selectScheme(

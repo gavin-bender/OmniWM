@@ -100,7 +100,7 @@ final class ShellBarShaderTests: XCTestCase {
                 projection: WorkspaceBarProjection(items: [], scratchpads: []),
                 backgroundOpacity: opacity, transparentBackground: true, barHeight: 40
             ))
-            model.usesTopEdge = top
+            model.position = top ? .overlappingMenuBar : .bottom
             model.zones = WorkspaceBarZones(notch: nil, mode: .splitAroundNotch)
             let host = NSHostingView(rootView: WorkspaceBarView(
                 model: model, motionPolicy: MotionPolicy(animationsEnabled: false)
