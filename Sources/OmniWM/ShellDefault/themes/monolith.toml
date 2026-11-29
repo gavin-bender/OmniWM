@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
-wallpaperArtist = "Madeline Peck"
-wallpaperLight = "wallpapers/monolith-light.jpg"
-wallpaperDark = "wallpapers/monolith-dark.jpg"
+wallpaperArtist = "Eric Kilby"
+wallpaperLight = "wallpapers/monolith-monument-valley-light.jpg"
+wallpaperDark = "wallpapers/monolith-monument-valley-dark.jpg"
 
 [borderGradient]
 light = ["accent", "secondaryForeground"]

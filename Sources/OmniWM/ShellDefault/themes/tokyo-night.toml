@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
-wallpaperArtist = "Arsslen Idadi"
-wallpaperLight = "wallpapers/tokyo-night-light.jpg"
-wallpaperDark = "wallpapers/tokyo-night-dark.jpg"
+wallpaperArtist = "Basile Morin"
+wallpaperLight = "wallpapers/tokyo-night-shinjuku-light.jpg"
+wallpaperDark = "wallpapers/tokyo-night-shinjuku-dark.jpg"
 
 [borderGradient]
 light = ["accent", "teal"]

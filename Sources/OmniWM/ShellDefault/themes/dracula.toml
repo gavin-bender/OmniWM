@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
-wallpaperArtist = "Krystian Zajdel"
-wallpaperLight = "wallpapers/dracula-light.jpg"
-wallpaperDark = "wallpapers/dracula-dark.jpg"
+wallpaperArtist = "Zairon"
+wallpaperLight = "wallpapers/dracula-sainte-chapelle-light.jpg"
+wallpaperDark = "wallpapers/dracula-sainte-chapelle-dark.jpg"
 
 [borderGradient]
 light = ["pink", "purple"]

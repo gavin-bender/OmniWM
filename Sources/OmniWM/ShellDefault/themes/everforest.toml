@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
-wallpaperArtist = "Madeline Peck"
-wallpaperLight = "wallpapers/everforest-light.jpg"
-wallpaperDark = "wallpapers/everforest-dark.jpg"
+wallpaperArtistLight = "Profpcde"
+wallpaperArtistDark = "Denis Zastanceanu"
+wallpaperLight = "wallpapers/everforest-woodland-trails-light.jpg"
+wallpaperDark = "wallpapers/everforest-woodland-trails-dark.jpg"
 
 [borderGradient]
 light = ["green", "yellow"]

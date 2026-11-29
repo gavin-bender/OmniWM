@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
-wallpaperArtist = "Arsslen Idadi"
-wallpaperLight = "wallpapers/gruvbox-light.jpg"
-wallpaperDark = "wallpapers/gruvbox-dark.jpg"
+wallpaperArtist = "Giles Laurent"
+wallpaperLight = "wallpapers/gruvbox-dune-45-light.jpg"
+wallpaperDark = "wallpapers/gruvbox-dune-45-dark.jpg"
 
 [borderGradient]
 light = ["orange", "yellow"]
