@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#f7f6f0">
+  <title>Wallpaper Scout</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./catalog.js"></script>
+  <script defer src="./state.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-stack" viewBox="0 0 24 24"><path d="m3 9 9-5 9 5-9 5-9-5Zm0 4 9 5 9-5m-18 4 9 5 9-5"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.9 5.8a5.4 5.4 0 0 0-7.7 0L12 7l-1.2-1.2a5.45 5.45 0 0 0-7.7 7.7L12 22l8.9-8.5a5.45 5.45 0 0 0 0-7.7Z" transform="translate(0 -1)"/></symbol>
+    <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V3m-4 4 4-4 4 4M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4m0-14.2-1.4 1.4M6.3 17.7l-1.4 1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 14.1A9.2 9.2 0 0 1 9.9 3a9.2 9.2 0 1 0 11.1 11.1Z"/></symbol>
+    <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><path d="M12 3.6v16.8a8.4 8.4 0 0 0 0-16.8Z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-cross" viewBox="0 0 24 24"><path d="m6 6 12 12m0-12L6 18"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M4 10h9a6.5 6.5 0 0 1 0 13" transform="translate(0 -3)"/><path d="m8 3-4 4 4 4"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></symbol>
+  </svg>
+
+  <header class="masthead">
+    <div class="mast-inner">
+      <div class="brand" aria-label="Wallpaper Scout">
+        <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+          <rect width="40" height="40" rx="11" fill="#264337"/>
+          <circle cx="27.5" cy="12.7" r="3.1" fill="#f4efcc"/>
+          <g fill="none" stroke="#f7f6ed" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m6.8 25.2 9.3-12.5 7.5 10.4 3.4-4.4 6.2 8.2"/>
+            <path d="m7.5 30.3 9-11.7 8.2 11.1m-5.8-2.9 3 3.9"/>
+          </g>
+        </svg>
+        <span>Wallpaper Scout</span>
+      </div>
+      <nav class="view-nav" aria-label="Wallpaper views">
+        <button type="button" id="discover-tab" class="nav-button" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-stack"/></svg>Discover</button>
+        <button type="button" id="saved-tab" class="nav-button" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg>Saved <span id="saved-count" class="nav-count">0</span></button>
+      </nav>
+      <button type="button" id="export" class="export-button" title="Export your wallpaper picks"><svg class="icon" aria-hidden="true"><use href="#i-export"/></svg><span>Export picks</span></button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <aside class="theme-rail" aria-labelledby="theme-list-title">
+      <div class="rail-title"><h2 id="theme-list-title">Themes</h2><span id="theme-count" class="rail-count"></span></div>
+      <nav id="theme-list" class="theme-list" aria-label="Choose a theme"></nav>
+    </aside>
+
+    <section class="deck-space" aria-labelledby="theme-name">
+      <header class="deck-header">
+        <div class="heading-group"><h1 id="theme-name">Wallpapers</h1><div id="theme-swatches" class="theme-swatches" aria-label="Theme palette"></div></div>
+        <div id="preview-toggle" class="preview-toggle" role="group" aria-label="Wallpaper appearance">
+          <button type="button" data-preview="system" aria-pressed="true" title="Use your system appearance"><svg class="icon" aria-hidden="true"><use href="#i-auto"/></svg>Auto</button>
+          <button type="button" data-preview="light" aria-pressed="false" title="Preview the day wallpaper"><svg class="icon" aria-hidden="true"><use href="#i-sun"/></svg>Day</button>
+          <button type="button" data-preview="dark" aria-pressed="false" title="Preview the night wallpaper"><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg>Night</button>
+        </div>
+      </header>
+
+      <div id="discover-view">
+        <div id="deck-content">
+          <figure class="paper-frame">
+            <div class="image-clip">
+              <div id="card" class="wallpaper-card" role="group" aria-label="Swipe wallpaper pair left to pass or right to like">
+                <img id="wallpaper-image" draggable="false" alt="">
+                <span id="theme-badge" hidden></span>
+                <span id="swipe-feedback" class="swipe-feedback" aria-hidden="true"></span>
+              </div>
+              <span id="position" class="position"></span>
+            </div>
+            <figcaption class="paper-caption">
+              <div class="paper-meta"><h2 id="paper-name"></h2><p id="paper-artist"></p></div>
+              <div class="downloads" role="group" aria-label="Download full-size wallpaper">
+                <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
+                <a id="download-light" download title="Download the full-size day wallpaper">Day</a>
+                <span aria-hidden="true">/</span>
+                <a id="download-dark" download title="Download the full-size night wallpaper">Night</a>
+              </div>
+            </figcaption>
+          </figure>
+        </div>
+
+        <div id="empty-deck" class="empty-state" hidden>
+          <span class="empty-symbol"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span>
+          <h2>Deck complete.</h2>
+          <p>You’ve reviewed every pair for this theme.</p>
+          <div class="empty-actions">
+            <button type="button" id="show-saved" class="solid-button">See saved pairs</button>
+            <button type="button" id="revisit" class="outline-button">Revisit passes</button>
+          </div>
+        </div>
+
+        <div class="action-bar" id="action-bar">
+          <button type="button" id="undo" class="undo-button" title="Undo the last decision for this theme"><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg>Undo</button>
+          <div class="rate-actions">
+            <button type="button" id="pass" class="rate-button pass-button" title="Pass on this pair (left arrow)"><svg class="icon" aria-hidden="true"><use href="#i-cross"/></svg>Pass</button>
+            <button type="button" id="like" class="rate-button like-button" title="Save this pair (right arrow)"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg>Like</button>
+          </div>
+          <span class="key-hint"><span>Swipe or use</span><kbd>←</kbd><kbd>→</kbd></span>
+          <span class="gesture-hint">Swipe left to pass, right to like.</span>
+        </div>
+      </div>
+
+      <div id="saved-view" hidden>
+        <div class="saved-heading"><h2>Saved pairs</h2></div>
+        <div id="saved-list" class="saved-list"></div>
+        <div id="saved-empty" class="empty-state" hidden>
+          <span class="empty-symbol"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg></span>
+          <h2>No saved pairs yet.</h2>
+          <p>Like a wallpaper in Discover to keep its day and night versions here.</p>
+        </div>
+      </div>
+      <p id="storage-note" class="storage-note" role="status" hidden></p>
+      <div id="status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+    </section>
+  </main>
+  <footer class="page-footer"><a href="./credits/index.html">Artwork credits</a></footer>
+  <noscript><p class="no-script">Turn on JavaScript in your browser to swipe and save wallpapers.</p></noscript>
+</body>
+</html>
