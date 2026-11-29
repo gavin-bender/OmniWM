@@ -532,6 +532,65 @@ final class ShellBundledWidgetTests: XCTestCase {
         try startNext("Start break")
     }
 
+    func testProductivityExpiredBreakBecomesReadyWhenTheOriginalCallbackIsDelayed() throws {
+        let bundled = try ShellRenderedWidget.bundledSource("productivity")
+        let source = bundled.main + """
+
+        local controls = popout
+        function popout(ctx)
+            return ui.column{ controls(ctx), ui.box{ help = "Pass deadline", onClick = function(next)
+                timer.read(next).deadline = os.time() - 1
+            end } }
+        end
+        """
+        let widget = try ShellRenderedWidget(
+            name: "productivity", source: source, modules: bundled.modules, chunk: bundled.chunk
+        )
+        let bar = ShellBarData()
+        widget.render(bar)
+        @discardableResult func click(_ label: String) throws -> [String] {
+            let button = try XCTUnwrap(widget.renderPopout().first { widget.text.string($0.content.help) == label })
+            return widget.invoke(button.content.action, view: OMNI_VIEW_POPOUT)
+        }
+        func completeDeadlineCheck() {
+            var request = omni_service_request()
+            while omni_vm_next_service(widget.vm, &request) {
+                guard request.kind == OMNI_SERVICE_TIMER, !request.cancelled, request.seconds < 1 else { continue }
+                let payload: [UInt8] = [0]
+                var handled = false
+                var error = [CChar](repeating: 0, count: 512)
+                XCTAssertEqual(payload.withUnsafeBufferPointer {
+                    omni_vm_complete_service(
+                        widget.vm, request.owner, request.id, request.revision,
+                        $0.baseAddress, $0.count, 100_000_000, &handled, &error, error.count
+                    )
+                }, OMNI_OK)
+                XCTAssertTrue(handled)
+                return
+            }
+            XCTFail("The widget did not schedule a deadline check")
+        }
+
+        try click("Start")
+        try click("Pass deadline")
+        widget.render(bar)
+        completeDeadlineCheck()
+        try click("Start")
+        try click("Pass deadline")
+        widget.render(bar)
+        _ = widget.renderPopout()
+        completeDeadlineCheck()
+
+        widget.render(bar)
+        XCTAssertTrue(widget.strings().contains("Start focus session"))
+        _ = widget.renderPopout()
+        let labels = widget.strings(OMNI_VIEW_POPOUT)
+        XCTAssertTrue(labels.contains("Focus · Round 2 of 4"))
+        XCTAssertTrue(labels.contains("Completed Pomodoros · 1"))
+        XCTAssertFalse(labels.contains("Pause"))
+        XCTAssertEqual(try click("Start").first, "ringtone stop")
+    }
+
     func testProductivitySelectRoundDuringFocusAndBeforeBreak() throws {
         let bundled = try ShellRenderedWidget.bundledSource("productivity")
         let source = bundled.main + """

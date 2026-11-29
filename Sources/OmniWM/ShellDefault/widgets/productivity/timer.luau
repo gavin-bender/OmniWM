@@ -3,7 +3,7 @@
 local timer = {}
 local record = { mode = "Pomodoro", phase = "Focus", round = 1, completedPomodoros = 0 }
 local ringtone = "Radar"
-local completion, restored
+local completion, checkingDeadline, restored
 local function save()
     omniwm.store.set("timer", record)
 end
@@ -32,15 +32,17 @@ local function finish()
     save()
     if record.ready and ringtone ~= "Silent" then omniwm.run("ringtone " .. ringtone) end
 end
-local function arm()
+local function arm(deferFinish)
     if completion then completion:cancel(); completion = nil end
+    checkingDeadline = false
     if not record.deadline then return end
     local remaining = record.deadline - os.time()
-    if remaining <= 0 then finish(); return end
-    completion = omniwm.after(remaining, function()
+    if remaining <= 0 and not deferFinish then finish(); return end
+    completion = omniwm.after(math.max(0.01, remaining), function()
         completion = nil
         arm()
     end)
+    checkingDeadline = deferFinish and completion ~= nil
 end
 function timer.restore(ctx)
     if restored then return end
@@ -62,7 +64,14 @@ end
 function timer.read(ctx)
     ringtone = ctx.select("settings", "ringtone") or "Radar"
     local seconds = record.remaining
-    if record.deadline then seconds = math.max(0, record.deadline - (ctx.data.seconds or os.time())) end
+    if record.deadline then
+        seconds = math.max(0, record.deadline - (ctx.data.seconds or os.time()))
+        if seconds == 0 and not checkingDeadline and record.deadline <= os.time() then
+            -- The wall deadline can pass during sleep while the scheduled delay is still pending.
+            -- Finish in a service callback so the alarm can run outside rendering.
+            arm(true)
+        end
+    end
     if not seconds then
         if record.mode == "Timer" then seconds = math.clamp(tonumber(ctx.select("settings", "minutes")) or 10, 1, 180) * 60
         elseif record.phase == "Focus" then seconds = 1500
