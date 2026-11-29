@@ -390,6 +390,33 @@ final class ShellBundledWidgetTests: XCTestCase {
         XCTAssertFalse(widget.strings().contains("pause.fill"))
     }
 
+    func testProductivityCancelsRunningAndPausedPomodoros() throws {
+        let widget = try ShellRenderedWidget("productivity")
+        let bar = ShellBarData()
+        widget.render(bar)
+        func click(_ label: String) throws -> [String] {
+            let button = try XCTUnwrap(widget.renderPopout().first { widget.text.string($0.content.help) == label })
+            return widget.invoke(button.content.action, view: OMNI_VIEW_POPOUT)
+        }
+
+        for paused in [false, true] {
+            _ = widget.renderPopout()
+            XCTAssertFalse(widget.strings(OMNI_VIEW_POPOUT).contains("Cancel"))
+            _ = try click("Start")
+            if paused { _ = try click("Pause") }
+            XCTAssertEqual(try click("Cancel"), ["pomodoro-reminder cancel"])
+            _ = widget.renderPopout()
+            let labels = widget.strings(OMNI_VIEW_POPOUT)
+            XCTAssertTrue(labels.contains("25:00"))
+            XCTAssertTrue(labels.contains("Start"))
+            XCTAssertTrue(labels.contains("Completed Pomodoros · 0"))
+            XCTAssertFalse(labels.contains("Cancel"))
+            widget.render(bar)
+            XCTAssertFalse(widget.strings().contains("pause.fill"))
+            XCTAssertFalse(widget.strings().contains("Round 1 of 4"))
+        }
+    }
+
     func testProductivityAlarmAndOneClickNextPhase() throws {
         let bundled = try ShellRenderedWidget.bundledSource("productivity")
         let source = bundled.main + """

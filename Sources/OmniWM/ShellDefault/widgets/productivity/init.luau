@@ -146,6 +146,7 @@ end
 local function timerControls(ctx)
     local record, seconds = timer.read(ctx)
     local pomo = record.mode == "Pomodoro"
+    local canCancel = pomo and (record.deadline or record.remaining)
     local label = if record.deadline then omniwm.l10n("Pause") elseif record.remaining then omniwm.l10n("Resume") else omniwm.l10n("Start")
     local phaseName = if record.phase == "Focus" then omniwm.l10n("Focus") elseif record.phase == "Break" then omniwm.l10n("Break") else omniwm.l10n("Long break")
     local phase = if pomo then omniwm.l10n("%@ · Round %lld of 4", phaseName, record.round)
@@ -154,8 +155,9 @@ local function timerControls(ctx)
         ui.row{ gap = 4, button("pomodoro", omniwm.l10n("Pomodoro"), function() timer.mode("Pomodoro") end, 140, pomo),
             button("standard", omniwm.l10n("Timer"), function() timer.mode("Timer") end, 140, not pomo) },
         if pomo then roundSelector(phase) else animated(phase, look.text{ text = phase, size = 11, role = "secondary" }),
-        ui.row{ w = 284, look.text{ text = clock(if record.done then 0 else seconds), size = 36, style = "mono", weight = "medium" },
-            ui.box{ grow = 1 }, button("action", label, timer.toggle, 72, true) },
+        ui.row{ w = 284, gap = 4, look.text{ text = clock(if record.done then 0 else seconds), size = 36, style = "mono", weight = "medium" },
+            ui.box{ grow = 1 }, button("action", label, timer.toggle, 72, true),
+            if canCancel then button("cancel", omniwm.l10n("Cancel"), timer.cancel, 72) else nil },
         if pomo then look.text{ text = omniwm.l10n("Completed Pomodoros · %lld", record.completedPomodoros),
             size = 12, role = "secondary" } else nil,
         if pomo then ui.row{ w = 284, h = 26, gap = 7, radius = 6, hover = look.hover,

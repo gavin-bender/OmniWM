@@ -102,6 +102,13 @@ function timer.toggle(ctx)
     save()
     syncPhone()
 end
+function timer.cancel()
+    if record.mode ~= "Pomodoro" or not (record.deadline or record.remaining) then return end
+    record.deadline, record.remaining = nil, nil
+    arm()
+    save()
+    syncPhone()
+end
 function timer.startNext(ctx)
     if record.ready then timer.toggle(ctx) end
 end
