@@ -152,13 +152,14 @@ final class WorkspaceBarManagerTests: XCTestCase {
         let panel = try XCTUnwrap(manager.barsByMonitor[monitor.id]?.primary.panel)
 
         XCTAssertGreaterThan(panel.level.rawValue, NSWindow.Level.statusBar.rawValue)
+        let nativeMenu = CGRect(x: 0, y: monitor.frame.maxY - 24, width: monitor.frame.width, height: 24)
         func sample(_ belowTop: CGFloat, nativeVisible: Bool = false) {
             manager.updateNativeMenuBarVisibility(
                 pointer: CGPoint(x: monitor.frame.midX, y: monitor.frame.maxY - belowTop),
-                monitors: [monitor], nativeVisible: nativeVisible
+                monitors: [monitor], nativeMenuFrames: nativeVisible ? [nativeMenu] : []
             )
         }
-        sample(10, nativeVisible: true)
+        sample(10)
         XCTAssertTrue(panel.isVisible)
         sample(0)
         XCTAssertFalse(panel.isVisible)
@@ -173,7 +174,39 @@ final class WorkspaceBarManagerTests: XCTestCase {
         XCTAssertTrue(panel.isVisible)
         try await manager.shellConfiguration.set(false, key: "yieldToNativeMenuBar")
         manager.apply([bar])
-        manager.nativeMenuBarVisibilityChanged(on: monitor.id)
+        sample(0, nativeVisible: true)
+        XCTAssertTrue(panel.isVisible)
+    }
+
+    func testNativeMenuWindowHidesItsDisplayBarWithThePointerOnAnotherDisplay() async throws {
+        let manager = makeManager()
+        defer { manager.cleanup() }
+        try await manager.shellConfiguration.set(true, key: "yieldToNativeMenuBar")
+        try await manager.shellConfiguration.set(WorkspaceBarPosition.overlappingMenuBar, key: "position")
+        let bar = barSurface(itemCount: 1)
+        manager.apply([bar])
+        let panel = try XCTUnwrap(manager.barsByMonitor[monitor.id]?.primary.panel)
+        let other = Monitor(
+            id: .init(displayId: 92_201), displayId: 92_201,
+            frame: monitor.frame.offsetBy(dx: monitor.frame.width, dy: 0),
+            visibleFrame: monitor.visibleFrame.offsetBy(dx: monitor.frame.width, dy: 0),
+            hasNotch: false, name: "Other"
+        )
+        let nativeMenu = CGRect(x: 0, y: monitor.frame.maxY - 24, width: monitor.frame.width, height: 24)
+        func sample(_ frames: [CGRect]) {
+            manager.updateNativeMenuBarVisibility(
+                pointer: CGPoint(x: other.frame.midX, y: other.frame.midY),
+                monitors: [monitor, other], nativeMenuFrames: frames
+            )
+        }
+
+        sample([nativeMenu.offsetBy(dx: 0, dy: nativeMenu.height)])
+        XCTAssertTrue(panel.isVisible)
+        sample([nativeMenu])
+        XCTAssertFalse(panel.isVisible)
+        manager.apply([bar])
+        XCTAssertFalse(panel.isVisible)
+        sample([])
         XCTAssertTrue(panel.isVisible)
     }
 

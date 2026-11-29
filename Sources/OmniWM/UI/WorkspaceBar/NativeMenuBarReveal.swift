@@ -35,37 +35,59 @@ extension WorkspaceBarManager {
         })
         if monitorsYieldingToMenuBar.isEmpty {
             nativeMenuBarReveal.stop()
-            revealedMenuMonitor = nil
+            mouseMenuRevealMonitor = nil
+            revealedMenuMonitors = []
             return
         }
         nativeMenuBarReveal.start { [weak self] in
-            guard let self, let controller else { return }
+            guard let self, let controller, let frames = Self.visibleNativeMenuBarFrames() else { return }
             updateNativeMenuBarVisibility(
                 pointer: controller.currentMouseLocation(),
                 monitors: controller.workspaceManager.monitors,
-                nativeVisible: NSMenu.menuBarVisible()
+                nativeMenuFrames: frames
             )
         }
     }
 
-    func updateNativeMenuBarVisibility(pointer: CGPoint, monitors: [Monitor], nativeVisible: Bool) {
-        guard let monitor = pointer.monitorApproximation(in: monitors),
-              monitorsYieldingToMenuBar.contains(monitor.id) else {
-            nativeMenuBarVisibilityChanged(on: nil)
-            return
+    private static func visibleNativeMenuBarFrames() -> [CGRect]? {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
+            as? [[String: Any]] else { return nil }
+        let menuLevel = Int(CGWindowLevelForKey(.mainMenuWindow))
+        // WindowServer moves its menu window on-screen during a reveal, including touchscreen reveals.
+        return windows.compactMap { window in
+            guard window[kCGWindowLayer as String] as? Int == menuLevel,
+                  window[kCGWindowOwnerName as String] as? String == "Window Server",
+                  let alpha = window[kCGWindowAlpha as String] as? Double, alpha > 0,
+                  let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds), !frame.isEmpty
+            else { return nil }
+            return ScreenCoordinateSpace.toAppKit(rect: frame)
         }
-        let distanceFromTop = monitor.frame.maxY - pointer.y
-        let atRevealEdge = (0 ... 1).contains(distanceFromTop)
-        let insideMenuStrip = (0 ... WorkspaceBarGeometry.menuBarHeight(for: monitor)).contains(distanceFromTop)
-        // A click inside the bar can transiently report native visibility. Only the screen edge starts a handoff.
-        let keepHidden = revealedMenuMonitor == monitor.id && (insideMenuStrip || nativeVisible)
-        nativeMenuBarVisibilityChanged(on: atRevealEdge || keepHidden ? monitor.id : nil)
     }
 
-    func nativeMenuBarVisibilityChanged(on monitor: Monitor.ID?) {
-        guard revealedMenuMonitor != monitor else { return }
-        revealedMenuMonitor = monitor
-        for bar in lastBars where monitorsYieldingToMenuBar.contains(bar.monitor.id) {
+    func updateNativeMenuBarVisibility(pointer: CGPoint, monitors: [Monitor], nativeMenuFrames: [CGRect]) {
+        let yieldingMonitors = monitors.filter { monitorsYieldingToMenuBar.contains($0.id) }
+        var revealed = Set(yieldingMonitors.compactMap { monitor -> Monitor.ID? in
+            let topEdge = CGRect(x: monitor.frame.minX, y: monitor.frame.maxY - 1, width: monitor.frame.width, height: 1)
+            return nativeMenuFrames.contains { !$0.intersection(topEdge).isEmpty } ? monitor.id : nil
+        })
+
+        // Yield at the mouse reveal edge while macOS is still animating its menu into view.
+        var edgeMonitor: Monitor.ID?
+        if let monitor = pointer.monitorApproximation(in: monitors), monitorsYieldingToMenuBar.contains(monitor.id) {
+            let distanceFromTop = monitor.frame.maxY - pointer.y
+            let atRevealEdge = (0 ... 1).contains(distanceFromTop)
+            let insideMenuStrip = (0 ... WorkspaceBarGeometry.menuBarHeight(for: monitor)).contains(distanceFromTop)
+            if atRevealEdge || (mouseMenuRevealMonitor == monitor.id && insideMenuStrip) {
+                edgeMonitor = monitor.id
+                revealed.insert(monitor.id)
+            }
+        }
+        mouseMenuRevealMonitor = edgeMonitor
+        guard revealedMenuMonitors != revealed else { return }
+        let changed = revealedMenuMonitors.symmetricDifference(revealed)
+        revealedMenuMonitors = revealed
+        for bar in lastBars where changed.contains(bar.monitor.id) {
             applyVisibility(bar.visible, on: bar.monitor.id)
         }
     }

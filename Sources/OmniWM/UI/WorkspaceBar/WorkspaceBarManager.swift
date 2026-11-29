@@ -74,7 +74,8 @@ final class WorkspaceBarManager {
     var monitorsYieldingToMenuBar: Set<Monitor.ID> = []
     var overlayDisplays: Set<Monitor.ID> = []
     let overlayMonitor = NativeMenuBarReveal()
-    var revealedMenuMonitor: Monitor.ID?
+    var mouseMenuRevealMonitor: Monitor.ID?
+    var revealedMenuMonitors: Set<Monitor.ID> = []
 
     isolated deinit {
         wallpaperRefresh?.cancel()
@@ -279,7 +280,8 @@ final class WorkspaceBarManager {
         overlayDisplays = []
         nativeMenuBarReveal.stop()
         monitorsYieldingToMenuBar = []
-        revealedMenuMonitor = nil
+        mouseMenuRevealMonitor = nil
+        revealedMenuMonitors = []
         autoHideDelays.cancelAll()
         autoHideTargets = []
         handleAutoHideMouseMoved(at: .zero)
