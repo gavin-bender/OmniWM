@@ -28,16 +28,18 @@ extension KeyboardFocusTarget: Equatable {
 
 enum ManagedFocusOrigin: Equatable {
     case keyboardOrProgrammatic
+    case workspaceSlide
     case pointerSelection
+    case viewportSwipe
     case pointerHover
     case focusFollowsMouse
 
     var allowsMouseToFocusedWarp: Bool {
-        self == .keyboardOrProgrammatic
+        self == .keyboardOrProgrammatic || self == .workspaceSlide
     }
 
     var preservesViewportOnActivation: Bool {
-        self == .pointerHover || self == .focusFollowsMouse
+        self == .viewportSwipe || self == .pointerHover || self == .focusFollowsMouse
     }
 
     func merged(with origin: ManagedFocusOrigin) -> ManagedFocusOrigin {
@@ -46,8 +48,10 @@ enum ManagedFocusOrigin: Equatable {
 
     private var mergeRank: Int {
         switch self {
-        case .keyboardOrProgrammatic: 3
-        case .pointerSelection: 2
+        case .keyboardOrProgrammatic: 5
+        case .workspaceSlide: 4
+        case .pointerSelection: 3
+        case .viewportSwipe: 2
         case .pointerHover: 1
         case .focusFollowsMouse: 0
         }

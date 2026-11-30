@@ -38,6 +38,7 @@ extension WorkspaceSwipePresentation {
         }
 
         var liveSlide: LiveWorkspaceSlide?
+        var borderTargets: (outgoing: WindowToken?, incoming: WindowToken)?
         var earlyFocus: (source: WindowToken, target: WindowToken, intent: IntentID?)?
         var landingTask: Task<Void, Never>?
         var settlement: AXFrameSettlement?

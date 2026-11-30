@@ -127,6 +127,7 @@ final class BorderSurfaceApplier {
             targetToken: desired.token,
             presentation: desired.presentation,
             isMoving: desired.isMoving,
+            opacity: desired.opacity,
             cornerRadii: cornerSample?.radii ?? defaultCornerRadii,
             cornerContour: cornerSample?.contour,
             forceOrdering: forceOrdering,
@@ -175,6 +176,7 @@ final class BorderSurfaceApplier {
             && applied.config == desired.config
             && applied.presentation == desired.presentation
             && applied.isMoving == desired.isMoving
+            && applied.opacity == desired.opacity
             && appliedCornerSample == cornerSample
             && (moving ? desired.frame == applied.frame
                 : desired.frame.approximatelyEqual(to: applied.frame, tolerance: FrameTolerance.frameWrite))

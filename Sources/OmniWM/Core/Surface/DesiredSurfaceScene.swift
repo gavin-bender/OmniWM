@@ -22,6 +22,7 @@ struct DesiredBorderSurface: Equatable {
     var config: BorderConfig
     var presentation: BorderPresentation?
     var isMoving = false
+    var opacity: CGFloat = 1
 
     var windowId: Int {
         token.windowId

@@ -30,9 +30,26 @@ struct WorldView {
     }
 
     var borderFocusToken: WindowToken? {
-        controller.workspaceManager.borderFocusToken.map {
-            controller.layoutRefreshController.workspaceSwipe.presentedFocus(for: $0)
-        }
+        controller.workspaceManager.borderFocusToken
+    }
+
+    var workspaceBorderTransition: (outgoing: WindowToken?, incoming: WindowToken, progress: Double, viewport: CGRect)? {
+        controller.layoutRefreshController.workspaceSwipe.borderTransition()
+    }
+
+    var pendingAnimatedFocusToken: WindowToken? {
+        let manager = controller.workspaceManager
+        guard manager.pendingFocusedToken != nil,
+              manager.nativeFocusOwner != .ownedSurface,
+              manager.systemModalFocusToken == nil,
+              let request = controller.intentLedger.activeManagedRequest,
+              request.origin == .viewportSwipe || request.origin == .workspaceSlide,
+              manager.pendingManagedFocusMatches(
+                  token: request.token, workspaceId: request.workspaceId, requestId: request.requestId
+              ),
+              manager.workspace(for: request.token) == request.workspaceId
+        else { return nil }
+        return request.token
     }
 
     func workspaceSlideFrame(for entry: WindowState) -> CGRect? {

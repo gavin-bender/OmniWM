@@ -84,6 +84,8 @@ final class WorkspaceSwipePreview {
     private var panel: WorkspaceSwipePreviewPanel?
     private var sourceLayer: CALayer?
     private var destinationLayer: CALayer?
+    private var sourceBorderLayer: CALayer?
+    private var destinationBorderLayer: CALayer?
     private var contents: [WindowHandle: [Content]] = [:]
     private(set) var isWarming = false
 
@@ -238,10 +240,10 @@ final class WorkspaceSwipePreview {
         CATransaction.setDisableActions(true)
         let scale = Self.scale(for: monitor)
         root.addSublayer(makeWallpaperLayer(wallpaperImage, monitor: monitor, frame: frame))
-        let sourceLayer = makeWorkspaceLayer(
+        let (sourceLayer, sourceBorderLayer) = makeWorkspaceLayer(
             source, monitor: monitor, frame: frame, scale: scale, image: wallpaperImage
         )
-        let destinationLayer = makeWorkspaceLayer(
+        let (destinationLayer, destinationBorderLayer) = makeWorkspaceLayer(
             destination, monitor: monitor, frame: frame, scale: scale, image: wallpaperImage
         )
         destinationLayer.isHidden = true
@@ -250,6 +252,8 @@ final class WorkspaceSwipePreview {
         root.addSublayer(destinationLayer)
         self.sourceLayer = sourceLayer
         self.destinationLayer = destinationLayer
+        self.sourceBorderLayer = sourceBorderLayer
+        self.destinationBorderLayer = destinationBorderLayer
         self.panel = panel
         CATransaction.commit()
 
@@ -287,10 +291,10 @@ final class WorkspaceSwipePreview {
         CATransaction.setDisableActions(true)
         CATransaction.setCompletionBlock { withExtendedLifetime(previous) {} }
         let scale = Self.scale(for: monitor)
-        let sourceLayer = makeWorkspaceLayer(
+        let (sourceLayer, sourceBorderLayer) = makeWorkspaceLayer(
             source, monitor: monitor, frame: frame, scale: scale, image: wallpaperImage
         )
-        let destinationLayer = makeWorkspaceLayer(
+        let (destinationLayer, destinationBorderLayer) = makeWorkspaceLayer(
             destination, monitor: monitor, frame: frame, scale: scale, image: wallpaperImage
         )
         destinationLayer.isHidden = true
@@ -300,11 +304,13 @@ final class WorkspaceSwipePreview {
         root.addSublayer(destinationLayer)
         self.sourceLayer = sourceLayer
         self.destinationLayer = destinationLayer
+        self.sourceBorderLayer = sourceBorderLayer
+        self.destinationBorderLayer = destinationBorderLayer
         CATransaction.commit()
         return true
     }
 
-    func update(sourceOffset: CGVector, destinationOffset: CGVector) {
+    func update(sourceOffset: CGVector, destinationOffset: CGVector, borderProgress: Double? = nil) {
         guard panel != nil else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -314,6 +320,10 @@ final class WorkspaceSwipePreview {
             y: destinationOffset.dy
         ))
         destinationLayer?.isHidden = false
+        if let borderProgress {
+            sourceBorderLayer?.opacity = Float(WorkspaceSwipeMotion.borderOpacity(at: borderProgress, incoming: false))
+            destinationBorderLayer?.opacity = Float(WorkspaceSwipeMotion.borderOpacity(at: borderProgress, incoming: true))
+        }
         CATransaction.commit()
     }
 
@@ -333,6 +343,8 @@ final class WorkspaceSwipePreview {
         panel = nil
         sourceLayer = nil
         destinationLayer = nil
+        sourceBorderLayer = nil
+        destinationBorderLayer = nil
         contents.removeAll()
         capture.clear()
         CATransaction.commit()
@@ -348,8 +360,9 @@ final class WorkspaceSwipePreview {
 extension WorkspaceSwipePreview {
     private func makeWorkspaceLayer(
         _ items: [Item], monitor: Monitor, frame: CGRect, scale: CGFloat, image: CGImage
-    ) -> CALayer {
+    ) -> (layer: CALayer, border: CALayer?) {
         let layer = CALayer()
+        var borderLayer: CALayer?
         layer.frame = CGRect(origin: .zero, size: frame.size)
         layer.masksToBounds = true
         layer.addSublayer(makeWallpaperLayer(image, monitor: monitor, frame: frame))
@@ -363,7 +376,9 @@ extension WorkspaceSwipePreview {
             contents[item.handle, default: []].append(content)
             layer.addSublayer(content.layer)
             if let border = item.border {
-                content.layer.addSublayer(border.layer(around: content.layer.bounds, scale: scale))
+                let ring = border.layer(around: content.layer.bounds, scale: scale)
+                content.layer.addSublayer(ring)
+                borderLayer = ring
             }
             if let info = item.tabRail, let style = info.styleOverride {
                 let rect = TabRailPlacement.frame(for: info.visibleTileFrame, tabCount: info.tabCount, style: style, displayFrame: info.displayFrame)
@@ -380,7 +395,7 @@ extension WorkspaceSwipePreview {
                 }
             }
         }
-        return layer
+        return (layer, borderLayer)
     }
 
     private func makeSourceSnapshotLayer(in sourceLayer: CALayer) -> CALayer {

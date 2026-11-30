@@ -183,7 +183,7 @@ extension WMController {
                 liveRequest,
                 sourceToken: sourceToken
             )
-        } else if !applied, liveRequest.origin == .focusFollowsMouse {
+        } else if !applied, liveRequest.origin == .focusFollowsMouse || liveRequest.origin == .viewportSwipe {
             cancelManagedFocusRequest(liveRequest)
         }
         return applied

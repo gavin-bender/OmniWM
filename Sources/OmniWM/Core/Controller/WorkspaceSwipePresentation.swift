@@ -387,6 +387,14 @@ extension WorkspaceSwipePresentation {
         }
         noteNewestGesture(on: monitor.id)
         flight.serial = latestSerial
+        if flight.captureFree, let manager = controller?.workspaceManager,
+           let incoming = manager.resolveWorkspaceFocusToken(in: flight.destination.id),
+           flight.destination.items.contains(where: { $0.token == incoming }) {
+            let outgoing = manager.borderFocusToken.flatMap {
+                manager.workspace(for: $0) == flight.preparation.source.id ? $0 : nil
+            }
+            flight.borderTargets = (outgoing, incoming)
+        }
         flights[monitor.id] = flight
         if tracksGesture { gestureFlight = flight }
         trace(predecessor == nil ? "began" : "chained", for: flight)
@@ -541,6 +549,7 @@ extension WorkspaceSwipePresentation {
             focusOwed = false
             controller.workspaceNavigationHandler.commitWorkspaceTransitionFocusHandoff(
                 targetWorkspaceId: flight.destination.id, monitor: monitor, startScrollAnimation: false,
+                focusOrigin: .workspaceSlide,
                 previouslyFronted: flight.earlyFocus?.target,
                 placementSubmitted: placementSubmitted, placementInvalidated: placementInvalidated
             )
@@ -583,14 +592,30 @@ extension WorkspaceSwipePresentation {
         }
     }
 
-    func presentedFocus(for focused: WindowToken) -> WindowToken {
-        for flight in flights.values where flight.serial == latestSerial && !flight.committing {
-            if let early = flight.earlyFocus, early.source == focused,
-               controller?.intentLedger.newestFocusIntentId() == early.intent {
-                return early.target
-            }
+    func borderTransition() -> (outgoing: WindowToken?, incoming: WindowToken, progress: Double, viewport: CGRect)? {
+        guard let manager = controller?.workspaceManager,
+              manager.systemModalFocusToken == nil,
+              let monitorId = latestGestureMonitorId,
+              let flight = flights[monitorId], flight.serial == latestSerial,
+              flight.captureFree, flight.liveSlide != nil || flight.committing,
+              let targets = flight.borderTargets,
+              manager.pendingFocusedToken == nil || manager.pendingFocusedToken == targets.incoming
+        else { return nil }
+
+        switch manager.nativeFocusOwner {
+        case let .managed(focused):
+            guard focused == targets.incoming || focused == targets.outgoing else { return nil }
+        case let .external(identity):
+            // App activation can arrive before the focused-window notification.
+            guard identity.windowId == nil, let pid = identity.pid,
+                  pid == targets.incoming.pid || pid == targets.outgoing?.pid
+            else { return nil }
+        case .none:
+            break
+        case .ownedSurface:
+            return nil
         }
-        return focused
+        return (targets.outgoing, targets.incoming, flight.progress, flight.preparation.frame)
     }
 
     private func restoreFocusIfSlideAborted(_ flight: Flight) {

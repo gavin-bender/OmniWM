@@ -112,7 +112,7 @@ extension MouseEventHandler {
         guard let controller else { return }
         guard !controller.hasFrontmostOwnedWindow else { return }
         guard controller.workspaceManager.selectedManagedToken != window.token else { return }
-        controller.focusWindow(window.token, origin: .pointerHover)
+        controller.focusWindow(window.token, origin: .viewportSwipe)
     }
 
     func rememberViewportFocusAnchor(

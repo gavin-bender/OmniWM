@@ -79,8 +79,41 @@ enum SurfaceDerivation {
     ) -> DesiredBorderSurface? {
         let config = world.borderConfig
         guard config.enabled else { return nil }
-        guard let token = world.borderFocusToken,
-              let entry = world.entry(for: token),
+        let focused = world.borderFocusToken
+        if let transition = world.workspaceBorderTransition {
+            let progress = transition.progress
+            if progress >= 0.5 {
+                guard var border = deriveBorder(for: transition.incoming, world: world, config: config, framePolicy: framePolicy)
+                else { return nil }
+                let visible = border.frame.intersection(transition.viewport)
+                let visibleFraction = visible.isNull ? 0 : visible.width * visible.height / (border.frame.width * border.frame.height)
+                border.opacity = WorkspaceSwipeMotion.borderOpacity(at: progress, incoming: true)
+                    * WorkspaceSwipeMotion.smoothOpacity(visibleFraction / 0.25)
+                return border
+            }
+            guard let outgoing = transition.outgoing,
+                  var border = deriveBorder(for: outgoing, world: world, config: config, framePolicy: framePolicy)
+            else { return nil }
+            border.opacity = WorkspaceSwipeMotion.borderOpacity(at: progress, incoming: false)
+            return border
+        }
+        // Keep the current border until the incoming window has drawable geometry.
+        if let incoming = world.pendingAnimatedFocusToken, incoming != focused,
+           let border = deriveBorder(for: incoming, world: world, config: config, framePolicy: framePolicy) {
+            return border
+        }
+        guard let focused else { return nil }
+        return deriveBorder(for: focused, world: world, config: config, framePolicy: framePolicy)
+    }
+
+    @MainActor
+    private static func deriveBorder(
+        for token: WindowToken,
+        world: WorldView,
+        config: BorderConfig,
+        framePolicy: BorderFramePolicy
+    ) -> DesiredBorderSurface? {
+        guard let entry = world.entry(for: token),
               entry.target.hostedMetadata?.role.isSheet != true
         else {
             return nil

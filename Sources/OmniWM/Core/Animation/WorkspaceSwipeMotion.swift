@@ -16,6 +16,16 @@ final class WorkspaceSwipeMotion {
         velocityEpsilon: 0.01
     )
 
+    static func borderOpacity(at progress: Double, incoming: Bool) -> CGFloat {
+        let distanceFromMidpoint = incoming ? progress - 0.5 : 0.5 - progress
+        return smoothOpacity(distanceFromMidpoint / 0.25)
+    }
+
+    static func smoothOpacity(_ fraction: Double) -> CGFloat {
+        let t = CGFloat(min(1, max(0, fraction)))
+        return t * t * (3 - 2 * t)
+    }
+
     private let tracker = SwipeTracker(historyLimit: 0.150)
     private var originUnits: Double
     private var baselineProgress = 0.0

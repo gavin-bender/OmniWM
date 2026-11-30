@@ -123,6 +123,7 @@ final class BorderWindow {
         targetToken: WindowToken,
         presentation: BorderPresentation? = nil,
         isMoving: Bool = false,
+        opacity: CGFloat = 1,
         cornerRadii: WindowCornerRadii? = nil,
         cornerContour: WindowCornerContour? = nil,
         forceOrdering: Bool = false,
@@ -150,8 +151,11 @@ final class BorderWindow {
 
         let createdWindow = wid == 0
         if createdWindow {
-            createWindow(scale: scale)
+            createWindow(scale: scale, opacity: opacity)
             guard wid != 0 else { return false }
+        }
+        if let layerPanel, layerPanel.alphaValue != opacity {
+            layerPanel.alphaValue = opacity
         }
 
         updateLayerGeometry(localGeometry, scale: scale, cornerRadii: resolvedCornerRadii, cornerContour: cornerContour)
@@ -174,12 +178,13 @@ final class BorderWindow {
         return true
     }
 
-    private func createWindow(scale: CGFloat) {
+    private func createWindow(scale: CGFloat, opacity: CGFloat) {
         guard let panel = operations.createLayerPanel(visibleSurfaceFrame) else { return }
         guard let windowId = UInt32(exactly: panel.windowNumber), windowId != 0 else {
             panel.close()
             return
         }
+        panel.alphaValue = opacity
         panel.orderFront(nil)
         CATransaction.flush()
         layerPanel = panel

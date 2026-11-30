@@ -1537,7 +1537,7 @@ final class TrackpadWorkspaceGestureTests: XCTestCase {
             finalOffsets[style] = finalState.viewOffset
             finalIndexes[style] = finalState.activeColumnIndex
             XCTAssertEqual(focusedWindowIds, [UInt32(7_101 + finalState.activeColumnIndex)])
-            XCTAssertEqual(fixture.controller.intentLedger.activeManagedRequest?.origin, .pointerHover)
+            XCTAssertEqual(fixture.controller.intentLedger.activeManagedRequest?.origin, .viewportSwipe)
         }
 
         let snapOffset = try XCTUnwrap(finalOffsets[.snap])
@@ -1553,6 +1553,49 @@ final class TrackpadWorkspaceGestureTests: XCTestCase {
                 + CGFloat.rounding(operations: 16, at: expectedOffset)
         )
         XCTAssertNotEqual(snapOffset, momentumOffset)
+    }
+
+    func testColumnSwipeBorderFollowsDestinationBeforeFocusConfirmation() throws {
+        let fixture = try makeFixture(scrollGestureEnabled: true)
+        let controller = fixture.controller
+        let manager = controller.workspaceManager
+        defer { controller.layoutRefreshController.resetState() }
+        controller.settings.borders.enabled = true
+        controller.settings.gestures.trackpadScrollStyle = .snap
+        try addColumnGestureWindows(to: fixture)
+
+        let source = WindowToken(pid: 7_001, windowId: 7_101)
+        let sourceFrame = CGRect(x: 10, y: 10, width: 700, height: 880)
+        XCTAssertTrue(manager.setManagedFocus(source, in: fixture.ws1))
+        controller.axManager.confirmFrameWrite(for: source.windowId, frame: sourceFrame)
+        let world = WorldView(controller: controller, liveBoundsProvider: { _ in
+            XCTFail("Animation border must not query live bounds")
+            return nil
+        })
+
+        let time = beginCommittedColumnGesture(fixture)
+        let original = try XCTUnwrap(SurfaceDerivation.deriveAnimationBorder(world: world, previous: nil))
+        XCTAssertEqual(original.token, source)
+        sendFrame(fixture, phase: .ended, fingers: 0, x: 0, y: 0, at: time + 0.01)
+        XCTAssertTrue(manager.animationDriver.hasMotion(in: fixture.ws1))
+        let request = try XCTUnwrap(controller.intentLedger.activeManagedRequest)
+        XCTAssertNotEqual(request.token, source)
+        XCTAssertEqual(SurfaceDerivation.deriveAnimationBorder(world: world, previous: original)?.token, source)
+
+        let incomingFrame = sourceFrame.offsetBy(dx: 735, dy: 0)
+        controller.axManager.confirmFrameWrite(for: request.token.windowId, frame: incomingFrame)
+        let incoming = try XCTUnwrap(SurfaceDerivation.deriveAnimationBorder(world: world, previous: original))
+        XCTAssertEqual(incoming.token, request.token)
+        XCTAssertEqual(incoming.frame, incomingFrame)
+        XCTAssertTrue(incoming.isMoving)
+        XCTAssertEqual(manager.nativeManagedFocusToken, source)
+
+        let nextFrame = incomingFrame.offsetBy(dx: -35, dy: 0)
+        controller.axManager.confirmFrameWrite(for: request.token.windowId, frame: nextFrame)
+        XCTAssertEqual(SurfaceDerivation.deriveAnimationBorder(world: world, previous: incoming)?.frame, nextFrame)
+
+        controller.cancelManagedFocusRequest(request)
+        XCTAssertEqual(SurfaceDerivation.deriveAnimationBorder(world: world, previous: incoming)?.token, source)
     }
 
     func testSnapGestureUsesMonitorCenteringOverridesWithOverscroll() throws {

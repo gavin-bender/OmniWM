@@ -509,6 +509,25 @@ final class BorderSurfaceTests: XCTestCase {
     }
 
     @MainActor
+    func testBorderOpacityUpdatesTheExistingPanelWithoutRedrawing() throws {
+        let recorder = BorderOperationsRecorder()
+        let applier = makeApplier(recorder)
+        defer { applier.cleanup() }
+        var border = desired(configRed)
+        border.opacity = 0.25
+        XCTAssertTrue(applier.apply(border, forceOrdering: false, refreshCornerRadii: false).didApply)
+        let panel = try XCTUnwrap(recorder.layerPanels.first)
+        let redraws = panel.borderUpdateCount
+        XCTAssertEqual(panel.alphaValue, 0.25)
+
+        border.opacity = 1
+        XCTAssertTrue(applier.apply(border, forceOrdering: false, refreshCornerRadii: false).didApply)
+        XCTAssertEqual(panel.alphaValue, 1)
+        XCTAssertEqual(panel.borderUpdateCount, redraws)
+        XCTAssertEqual(recorder.layerPanels.count, 1)
+    }
+
+    @MainActor
     func testLayerBorderPreservesSurfaceLifecycle() throws {
         let recorder = BorderOperationsRecorder()
         let applier = BorderSurfaceApplier(

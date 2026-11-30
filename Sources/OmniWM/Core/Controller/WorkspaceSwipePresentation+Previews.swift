@@ -75,7 +75,8 @@ extension WorkspaceSwipePresentation {
         }
         previews[flight.preparation.monitor.id]?.update(
             sourceOffset: flight.offset(destination: false),
-            destinationOffset: flight.offset(destination: true)
+            destinationOffset: flight.offset(destination: true),
+            borderProgress: flight.isKeyboard ? flight.progress : nil
         )
     }
 
