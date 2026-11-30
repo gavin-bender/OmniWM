@@ -28,9 +28,6 @@ extension ShellWidgetHost {
             guard let self, let state else { return }
             perform(click, view: .bar, key: key, for: state, from: surface)
         }
-        surface.onMove = { [weak self] in
-            self?.popout?.refreshAnchor()
-        }
         surface.onVisibleBoundsChange = { [weak self] in
             self?.layoutGeneration &+= 1
         }

@@ -69,8 +69,6 @@ final class ShellPopout {
     private let chrome: Chrome
     private let anchor: ShellAnchor
     private let source: ShellAnchorSource?
-    private var placedAnchor: CGRect?
-    private var closing = false
     private let edge: PopupAttachment.Edge?
     let screen: NSScreen
     private let resources: ShellResources
@@ -144,7 +142,7 @@ final class ShellPopout {
         dismissal.start(
             panels: [panel],
             isExemptWindow: { [weak self] _ in
-                self?.currentAnchor.frame.contains(NSEvent.mouseLocation) == true
+                self?.dismissalAnchor.frame.contains(NSEvent.mouseLocation) == true
             },
             containsPanelPoint: { [weak self] panel, point in
                 self?.contains(screenPoint: point, in: panel) ?? true
@@ -194,17 +192,9 @@ final class ShellPopout {
         }
     }
 
-    private var currentAnchor: ShellAnchor {
+    // Keep the opener clickable at its live location while placement uses the opening anchor.
+    private var dismissalAnchor: ShellAnchor {
         source.flatMap { $0.surface?.liveAnchor(of: $0.element) } ?? anchor
-    }
-
-    func refreshAnchor() {
-        guard case let .popover(panel) = chrome, !closing, panel.isVisible, let placedAnchor,
-              currentAnchor.frame != placedAnchor
-        else {
-            return
-        }
-        place(panel, size: surface.naturalSize, morph: nil)
     }
 
     func apply(_ output: [UInt8], text: ShellTextStore, gestureAcknowledgement: UInt64 = 0) -> Bool {
@@ -244,8 +234,6 @@ final class ShellPopout {
     }
 
     private func place(_ panel: ShellPopoutPanel, size: CGSize, morph: ShellAnimation?) {
-        let anchor = currentAnchor
-        placedAnchor = anchor.frame
         let gap = surface.attaches ? 0 : PopupAttachment.gap
         let attachment = fitsAroundAnchor
             ? Self.fittedAttachment(anchor: anchor, size: size, visibleFrame: screen.visibleFrame, gap: gap)
@@ -314,7 +302,6 @@ final class ShellPopout {
 
     @discardableResult
     func close(animated: Bool = true, onClosed: @escaping @MainActor () -> Void = {}) -> Bool {
-        closing = true
         surface.blurDeclaredFocus()
         onKeyboardFocus?(false)
         surface.cancelInput()
