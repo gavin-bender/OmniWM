@@ -2,8 +2,12 @@
 -- Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 local timer = {}
 local record = { mode = "Pomodoro", phase = "Focus", round = 1, completedPomodoros = 0 }
+local minMinutes, maxMinutes = 1, 180
 local ringtone = "Radar"
 local completion, checkingDeadline, restored
+local function validMinutes(minutes)
+    return type(minutes) == "number" and minutes >= minMinutes and minutes <= maxMinutes and minutes % 1 == 0
+end
 local function save()
     omniwm.store.set("timer", record)
 end
@@ -55,11 +59,29 @@ function timer.restore(ctx)
         and (saved.deadline == nil or type(saved.deadline) == "number")
         and (saved.remaining == nil or type(saved.remaining) == "number") then
         record = table.clone(saved)
+        if not validMinutes(record.minutes) then record.minutes = nil end
         local total = saved.completedPomodoros
         record.completedPomodoros = if type(total) == "number" and total >= 0 and total % 1 == 0 then total else 0
         arm()
         if not record.ready then syncPhone() end
     end
+end
+function timer.minutes(ctx)
+    return record.minutes or math.clamp(tonumber(ctx.select("settings", "minutes")) or 10, minMinutes, maxMinutes)
+end
+function timer.canEditMinutes()
+    return record.mode == "Timer" and not record.deadline and not record.remaining
+end
+function timer.setMinutes(minutes)
+    if not timer.canEditMinutes() then return false end
+    if minutes ~= nil and not validMinutes(minutes) then return false end
+    record.minutes, record.done = minutes, nil
+    save()
+    return true
+end
+function timer.stepMinutes(ctx, minutes, step)
+    local current = if validMinutes(minutes) then minutes else math.floor(timer.minutes(ctx))
+    return timer.setMinutes(math.clamp(current + step, minMinutes, maxMinutes))
 end
 function timer.read(ctx)
     ringtone = ctx.select("settings", "ringtone") or "Radar"
@@ -73,7 +95,7 @@ function timer.read(ctx)
         end
     end
     if not seconds then
-        if record.mode == "Timer" then seconds = math.clamp(tonumber(ctx.select("settings", "minutes")) or 10, 1, 180) * 60
+        if record.mode == "Timer" then seconds = timer.minutes(ctx) * 60
         elseif record.phase == "Focus" then seconds = 1500
         elseif record.phase == "Break" then seconds = 300
         else seconds = 900 end
@@ -92,7 +114,8 @@ function timer.mode(mode)
     if mode == record.mode then return end
     if record.deadline and record.deadline <= os.time() then arm() end
     if record.ready then omniwm.run("ringtone stop") end
-    record = { mode = mode, phase = "Focus", round = 1, ping = record.ping, completedPomodoros = record.completedPomodoros }
+    record = { mode = mode, phase = "Focus", round = 1, ping = record.ping,
+        completedPomodoros = record.completedPomodoros, minutes = record.minutes }
     arm()
     save()
     syncPhone()
@@ -112,7 +135,8 @@ function timer.toggle(ctx)
     syncPhone()
 end
 function timer.canCancel()
-    return record.mode == "Pomodoro" and (record.deadline or record.remaining or record.phase ~= "Focus")
+    if record.mode == "Timer" then return record.remaining ~= nil end
+    return record.deadline or record.remaining or record.phase ~= "Focus"
 end
 function timer.cancel()
     if not timer.canCancel() then return end

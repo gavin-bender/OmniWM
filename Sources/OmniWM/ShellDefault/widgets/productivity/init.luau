@@ -143,20 +143,91 @@ local function roundSelector(phase)
         arrow("next-round", "chevron.right", omniwm.l10n("Next round"), 1) }
 end
 
+local function clearDurationDraft(ctx)
+    ctx.state.timerMinutes = nil
+    ctx.state.timerMinutesError = nil
+end
+
+local function parseMinutes(text)
+    return text and tonumber(string.match(text, "^%s*(%d+)%s*$") or "")
+end
+
+local function countdownEditor(ctx, record, label)
+    local current = tostring(timer.minutes(ctx))
+    local revision = ctx.state.timerMinutesRevision or 0
+    local function refreshField(next)
+        clearDurationDraft(next)
+        -- Replace the field so an active AppKit editor releases its draft.
+        next.state.timerMinutesRevision = (next.state.timerMinutesRevision or 0) + 1
+    end
+    local function commit(next, draft)
+        if not timer.canEditMinutes() then return false end
+        if draft ~= nil and draft ~= tostring(timer.minutes(next)) then
+            local minutes = parseMinutes(draft)
+            if not minutes or not timer.setMinutes(minutes) then
+                next.state.timerMinutes = draft
+                next.state.timerMinutesError = true
+                return false
+            end
+        end
+        clearDurationDraft(next)
+        return true
+    end
+    local function arrow(key, symbol, help, step)
+        return ui.stack{ key = key, w = 22, h = 17, radius = 4, hover = look.hover, help = help,
+            onClick = function(next)
+                if timer.stepMinutes(next, parseMinutes(next.state.timerMinutes), step) then refreshField(next) end
+            end, look.glyph{ name = symbol, size = 9, weight = "semibold" } }
+    end
+    return ui.column{ key = "countdown-editor", gap = 4, center = false,
+        ui.row{ w = 284, gap = 6,
+            ui.input{ key = "duration-minutes-" .. revision, text = ctx.state.timerMinutes or current, w = 74, h = 36,
+                maxLength = 12, size = 26, style = "mono", weight = "medium", radius = 7, fill = "surface",
+                color = "foreground", help = omniwm.l10n("Duration (minutes)"),
+                onChange = function(next, event)
+                    if not timer.canEditMinutes() or (next.state.timerMinutesRevision or 0) ~= revision then return end
+                    next.state.timerMinutes = event.text
+                    next.state.timerMinutesError = nil
+                end,
+                onCommit = function(next, event) commit(next, event.text) end, onCancel = clearDurationDraft },
+            ui.column{ key = "duration-stepper", gap = 1, radius = 6, fill = "surface",
+                arrow("increase-duration", "chevron.up", omniwm.l10n("Increase duration"), 1),
+                arrow("decrease-duration", "chevron.down", omniwm.l10n("Decrease duration"), -1) },
+            look.text{ text = omniwm.l10n("min"), size = 12, role = "secondary" },
+            ui.box{ grow = 1 },
+            if record.minutes then ui.stack{ key = "default-duration", w = 24, h = 26, radius = 6, hover = look.hover,
+                help = omniwm.l10n("Use default duration"),
+                onClick = function(next)
+                    if timer.setMinutes(nil) then refreshField(next) end
+                end, look.glyph{ name = "arrow.counterclockwise", size = 12, color = "secondaryForeground" } }
+            else ui.box{ w = 24 },
+            button("action", label, function(next)
+                if commit(next, next.state.timerMinutes) then timer.toggle(next) end
+            end, 72, true) },
+        if ctx.state.timerMinutesError then look.text{ text = omniwm.l10n("Enter a whole number from 1 to 180."),
+            size = 11, color = "error", maxWidth = 284, lines = 2 } else nil }
+end
+
 local function timerControls(ctx)
     local record, seconds = timer.read(ctx)
     local pomo = record.mode == "Pomodoro"
     local label = if record.deadline then omniwm.l10n("Pause") elseif record.remaining then omniwm.l10n("Resume") else omniwm.l10n("Start")
+    local canCancel = timer.canCancel()
     local phaseName = if record.phase == "Focus" then omniwm.l10n("Focus") elseif record.phase == "Break" then omniwm.l10n("Break") else omniwm.l10n("Long break")
     local phase = if pomo then omniwm.l10n("%@ · Round %lld of 4", phaseName, record.round)
         elseif record.done then omniwm.l10n("Timer complete") else omniwm.l10n("Countdown")
     return animated("timer", ui.column{ gap = 7, center = false,
-        ui.row{ gap = 4, button("pomodoro", omniwm.l10n("Pomodoro"), function() timer.mode("Pomodoro") end, 140, pomo),
+        ui.row{ gap = 4, button("pomodoro", omniwm.l10n("Pomodoro"), function(next)
+            clearDurationDraft(next)
+            timer.mode("Pomodoro")
+        end, 140, pomo),
             button("standard", omniwm.l10n("Timer"), function() timer.mode("Timer") end, 140, not pomo) },
         if pomo then roundSelector(phase) else animated(phase, look.text{ text = phase, size = 11, role = "secondary" }),
-        ui.row{ w = 284, gap = 4, look.text{ text = clock(if record.done then 0 else seconds), size = 36, style = "mono", weight = "medium" },
+        if timer.canEditMinutes() then countdownEditor(ctx, record, label) else ui.row{ w = 284, gap = 4,
+            look.text{ text = clock(seconds), size = if canCancel and seconds >= 6000 then 32 else 36,
+                style = "mono", weight = "medium" },
             ui.box{ grow = 1 }, button("action", label, timer.toggle, 72, true),
-            if timer.canCancel() then button("cancel", omniwm.l10n("Cancel"), timer.cancel, 72) else nil },
+            if canCancel then button("cancel", omniwm.l10n("Cancel"), timer.cancel, 72) else nil },
         if pomo then look.text{ text = omniwm.l10n("Completed Pomodoros · %lld", record.completedPomodoros),
             size = 12, role = "secondary" } else nil,
         if pomo then ui.row{ w = 284, h = 26, gap = 7, radius = 6, hover = look.hover,

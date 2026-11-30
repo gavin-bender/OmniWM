@@ -119,6 +119,24 @@
     "Countdown duration (minutes)" : {
       "extractionState" : "manual"
     },
+    "min" : {
+      "extractionState" : "manual"
+    },
+    "Duration (minutes)" : {
+      "extractionState" : "manual"
+    },
+    "Increase duration" : {
+      "extractionState" : "manual"
+    },
+    "Decrease duration" : {
+      "extractionState" : "manual"
+    },
+    "Enter a whole number from 1 to 180." : {
+      "extractionState" : "manual"
+    },
+    "Use default duration" : {
+      "extractionState" : "manual"
+    },
     "Paste the page link from Notion’s Share menu." : {
       "extractionState" : "manual"
     },

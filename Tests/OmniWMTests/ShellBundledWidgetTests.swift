@@ -392,10 +392,71 @@ final class ShellBundledWidgetTests: XCTestCase {
         XCTAssertTrue(widget.strings().contains("pause.fill"))
         try click("Resume")
         try click("Timer")
-        _ = widget.renderPopout()
-        XCTAssertTrue(widget.strings(OMNI_VIEW_POPOUT).contains("10:00"))
+        let duration = try XCTUnwrap(widget.renderPopout().first { $0.kind == .input })
+        XCTAssertEqual(widget.text.string(duration.content.text), "10")
         widget.render(bar)
         XCTAssertFalse(widget.strings().contains("pause.fill"))
+    }
+
+    func testProductivityEditsCountdownDurationBeforeStarting() throws {
+        let widget = try ShellRenderedWidget("productivity")
+        widget.set("settings") { ShellServiceValue.object(["minutes": .number(12)]).write(to: &$0) }
+        widget.render(ShellBarData())
+        func click(_ title: String) throws {
+            let node = try XCTUnwrap(widget.renderPopout().first { widget.text.string($0.content.help) == title })
+            widget.invoke(node.content.action, view: OMNI_VIEW_POPOUT)
+        }
+        func labels() -> [String] {
+            _ = widget.renderPopout()
+            return widget.strings(OMNI_VIEW_POPOUT)
+        }
+        func input() throws -> TreeNode {
+            try XCTUnwrap(widget.renderPopout().first { $0.kind == .input })
+        }
+        func assertDuration(_ minutes: String) throws {
+            XCTAssertEqual(widget.text.string(try input().content.text), minutes)
+        }
+        func enter(_ duration: String, commit: Bool = false) throws {
+            let input = try input()
+            var event = ShellEvent()
+            event.text = duration
+            let action = commit ? input.content.inputCommitAction : input.content.action
+            widget.invoke(action, view: OMNI_VIEW_POPOUT, event: event)
+        }
+
+        try click("Timer")
+        try assertDuration("12")
+        try click("Increase duration")
+        try assertDuration("13")
+        try click("Decrease duration")
+        try assertDuration("12")
+        try enter("181")
+        try click("Start")
+        XCTAssertTrue(labels().contains("Enter a whole number from 1 to 180."))
+        widget.invoke(try input().content.inputCancelAction, view: OMNI_VIEW_POPOUT)
+        try assertDuration("12")
+        try enter("180", commit: true)
+        try click("Increase duration")
+        try assertDuration("180")
+        try enter("47")
+        try click("Start")
+        XCTAssertFalse(widget.renderPopout().contains { $0.kind == .input })
+        XCTAssertFalse(labels().contains("Cancel"))
+        try click("Pause")
+        XCTAssertFalse(widget.renderPopout().contains { $0.kind == .input })
+        XCTAssertTrue(labels().contains("Resume"))
+        try click("Cancel")
+        try assertDuration("47")
+        XCTAssertTrue(labels().contains("Start"))
+        XCTAssertFalse(labels().contains("Cancel"))
+        widget.render(ShellBarData())
+        XCTAssertFalse(widget.strings().contains("pause.fill"))
+        try click("Pomodoro")
+        XCTAssertTrue(labels().contains("25:00"))
+        try click("Timer")
+        try assertDuration("47")
+        try click("Use default duration")
+        try assertDuration("12")
     }
 
     func testProductivityCancelsRunningAndPausedPomodoros() throws {
