@@ -99,15 +99,17 @@ extension LayoutRefreshController {
 
     func buildMonitorSnapshot(
         for monitor: Monitor,
-        orientation: Monitor.Orientation? = nil
+        orientation: Monitor.Orientation? = nil,
+        workspaceId: WorkspaceDescriptor.ID? = nil
     ) -> LayoutMonitorSnapshot {
         let scale = backingScale(for: monitor)
-        let layoutFrames = controller?.layoutFrames(for: monitor, scale: scale)
+        let layoutFrames = controller?.layoutFrames(for: monitor, scale: scale, workspaceId: workspaceId)
+        let usesFullDisplay = controller?.usesFullDisplayInImmersiveLayout(on: monitor, workspaceId: workspaceId) == true
         return LayoutMonitorSnapshot(
             monitorId: monitor.id,
             displayId: monitor.displayId,
             frame: monitor.frame,
-            visibleFrame: monitor.visibleFrame,
+            visibleFrame: usesFullDisplay ? monitor.frame : monitor.visibleFrame,
             workingFrame: layoutFrames?.workingFrame ?? monitor.visibleFrame,
             borderSafeFillFrame: layoutFrames?.borderSafeFillFrame ?? monitor.visibleFrame,
             fullscreenLayoutFrame: layoutFrames?.fullscreenLayoutFrame ?? monitor.visibleFrame,
@@ -126,7 +128,7 @@ extension LayoutRefreshController {
     ) -> WorkspaceRefreshInput? {
         guard let controller else { return nil }
 
-        let monitorSnapshot = buildMonitorSnapshot(for: monitor, orientation: orientation)
+        let monitorSnapshot = buildMonitorSnapshot(for: monitor, orientation: orientation, workspaceId: workspaceId)
         let neighborAxes = monitor.neighborAxes(among: controller.workspaceManager.monitors)
         var excludedTokens: Set<WindowToken> = []
         var windows: [LayoutWindowSnapshot] = []

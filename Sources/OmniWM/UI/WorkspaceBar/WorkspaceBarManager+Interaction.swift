@@ -149,7 +149,7 @@ extension WorkspaceBarManager {
         let items = Self.widgetMenuItems(
             for: request.widget,
             layout: try? ShellBarLayout.load(shellDirectory: shellDirectory).get(),
-            vertical: controller.settings.workspaceBar.resolved(for: monitor).position.isVertical,
+            vertical: controller.workspaceBarPresentation(for: monitor).position.isVertical,
             permissions: !network.isEmpty
         )
         let rect = request.view.convert(window.convertFromScreen(request.anchor.frame), from: nil)
@@ -235,7 +235,7 @@ extension WorkspaceBarManager {
             placeholder: rawName,
             attachment: PopupAttachment(
                 sourceFrame: island.panel.frame,
-                edge: controller.settings.workspaceBar.resolved(for: instance.monitor).position.popupEdge,
+                edge: controller.workspaceBarPresentation(for: instance.monitor).position.popupEdge,
                 alignment: CGPoint(x: anchor.midX, y: anchor.midY)
             ),
             visibleFrame: screen.visibleFrame

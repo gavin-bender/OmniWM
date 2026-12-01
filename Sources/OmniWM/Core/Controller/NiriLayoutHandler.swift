@@ -267,7 +267,7 @@ struct NodeActivationOptions {
     ) {
         let scale = NSScreen.screens.first(where: { $0.displayId == monitor.displayId })?
             .backingScaleFactor ?? 2.0
-        let layoutFrames = controller.layoutFrames(for: monitor, scale: scale)
+        let layoutFrames = controller.layoutFrames(for: monitor, scale: scale, workspaceId: wsId)
         let workingArea = WorkingAreaContext(
             workingFrame: workingFrame,
             singleWindowFrame: layoutFrames.workingFrame,

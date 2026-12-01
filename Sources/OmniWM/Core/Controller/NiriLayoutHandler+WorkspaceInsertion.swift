@@ -98,8 +98,8 @@ extension NiriLayoutHandler {
         guard let engine = controller.niriEngine else { return }
         guard let monitor = controller.workspaceManager.monitor(for: workspaceId) else { return }
         let motion = controller.motionPolicy.snapshot()
-        let workingFrame = controller.niriWorkingFrame(for: monitor)
-        let gaps = controller.innerGap(for: monitor)
+        let workingFrame = controller.niriWorkingFrame(for: monitor, workspaceId: workspaceId)
+        let gaps = controller.innerGap(for: monitor, workspaceId: workspaceId)
         let orientation = resolvedOrientation(for: workspaceId, monitor: monitor, engine: engine)
         controller.workspaceManager.withNiriViewportState(for: workspaceId) { state in
             _ = engine.reconcileProjectedSelection(state: &state, in: workspaceId)

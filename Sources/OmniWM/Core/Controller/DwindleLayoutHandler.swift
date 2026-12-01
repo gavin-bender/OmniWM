@@ -38,7 +38,8 @@ import QuartzCore
                   let currentMonitor = controller.workspaceManager.monitor(byId: monitor.monitorId),
                   let currentGeometry = geometryContext(
                       monitor: currentMonitor,
-                      settings: controller.resolvedDwindleSettings(for: currentMonitor)
+                      settings: controller.resolvedDwindleSettings(for: currentMonitor, workspaceId: workspaceId),
+                      workspaceId: workspaceId
                   )
             else {
                 return false
@@ -52,7 +53,8 @@ import QuartzCore
                   let currentMonitor = controller.workspaceManager.monitor(byId: monitor.monitorId),
                   let currentGeometry = geometryContext(
                       monitor: currentMonitor,
-                      settings: controller.resolvedDwindleSettings(for: currentMonitor)
+                      settings: controller.resolvedDwindleSettings(for: currentMonitor, workspaceId: workspaceId),
+                      workspaceId: workspaceId
                   ),
                   candidate.workspaceId == workspaceId,
                   candidate.engineIdentifier == ObjectIdentifier(engine),

@@ -86,7 +86,7 @@ final class FullscreenToggleRaiseTests: XCTestCase {
         }
     }
 
-    func testStatusMenuTogglesImmersiveFullscreen() throws {
+    func testStatusMenuTogglesFullscreenIndependentlyOfImmersiveMode() throws {
         for usesDwindle in [false, true] {
             let fixture = try usesDwindle ? makeDwindleFixture() : makeNiriFixture()
             let controller = fixture.controller
@@ -94,12 +94,117 @@ final class FullscreenToggleRaiseTests: XCTestCase {
             let blocker = try LayoutRefreshTestSupport.block(controller, in: fixture.workspaceId, reason: .layoutCommand)
             defer { LayoutRefreshTestSupport.unblock(controller, blocker: blocker) }
 
-            XCTAssertEqual(model.immersiveFullscreenState, false)
-            model.toggleImmersiveFullscreen()
-            XCTAssertEqual(model.immersiveFullscreenState, true)
-            model.toggleImmersiveFullscreen()
-            XCTAssertEqual(model.immersiveFullscreenState, false)
+            XCTAssertEqual(model.fullscreenState, false)
+            XCTAssertEqual(model.immersiveModeState, false)
+            model.toggleImmersiveMode()
+            XCTAssertEqual(model.immersiveModeState, true)
+            XCTAssertEqual(model.fullscreenState, false)
+            model.toggleFullscreen()
+            XCTAssertEqual(model.fullscreenState, true)
+            model.toggleImmersiveMode()
+            XCTAssertEqual(model.immersiveModeState, false)
+            XCTAssertEqual(model.fullscreenState, true)
+            model.toggleFullscreen()
+            XCTAssertEqual(model.fullscreenState, false)
         }
+    }
+
+    func testImmersivePresentationFollowsItsWorkspaceWithMultipleTiledWindows() throws {
+        let fixture = try makeNiriFixture()
+        let controller = fixture.controller
+        let manager = controller.workspaceManager
+        let workspace = try XCTUnwrap(manager.descriptor(for: fixture.workspaceId))
+        let monitor = try XCTUnwrap(manager.monitor(for: fixture.workspaceId))
+        let world = WorldView(controller: controller) { _ in
+            CGRect(x: 100, y: 100, width: 500, height: 400)
+        }
+        controller.settings.borders.enabled = true
+        XCTAssertNotNil(SurfaceDerivation.deriveBorder(world: world))
+        XCTAssertEqual(world.immersiveBackdropMonitors(), [])
+
+        XCTAssertEqual(controller.commandHandler.performCommand(.presentation(.immersiveMode)), .executed)
+        XCTAssertEqual(world.immersiveBackdropMonitors().map(\.id), [monitor.id])
+        XCTAssertNil(SurfaceDerivation.deriveBorder(world: world))
+        let immersedBar = try XCTUnwrap(world.barSurfaces().first { $0.monitor.id == monitor.id })
+        XCTAssertEqual(immersedBar.snapshot.backgroundStyle, .solidBlack)
+        XCTAssertTrue(immersedBar.snapshot.hideItemsUntilHovered)
+        XCTAssertEqual(manager.tiledEntries(in: workspace.id).count, 2)
+        XCTAssertFalse(world.isWindowFullscreenInLayout(fixture.toggled))
+        XCTAssertFalse(world.isWindowFullscreenInLayout(fixture.other))
+
+        _ = manager.focusWorkspace(named: "2")
+        XCTAssertNotEqual(manager.activeWorkspace(on: monitor.id)?.id, workspace.id)
+        XCTAssertEqual(world.immersiveBackdropMonitors(), [])
+        _ = manager.focusWorkspace(named: workspace.name)
+        XCTAssertEqual(world.immersiveBackdropMonitors().map(\.id), [monitor.id])
+        XCTAssertEqual(controller.commandHandler.performCommand(.presentation(.immersiveMode)), .executed)
+        XCTAssertEqual(world.immersiveBackdropMonitors(), [])
+        XCTAssertFalse(try XCTUnwrap(world.barSurfaces().first { $0.monitor.id == monitor.id }).snapshot.hideItemsUntilHovered)
+    }
+
+    func testImmersiveLayoutRemovesSpacingOnlyForItsWorkspace() throws {
+        let fixture = try makeNiriFixture()
+        let controller = fixture.controller
+        let manager = controller.workspaceManager
+        let workspaceId = fixture.workspaceId
+        let otherWorkspaceId = try XCTUnwrap(manager.workspaceId(for: "2", createIfMissing: true))
+        let monitor = try XCTUnwrap(manager.monitor(for: workspaceId))
+        controller.settings.workspaceBar.enabled = false
+        controller.settings.borders.enabled = true
+        controller.settings.gaps.outerGapLeft = 18
+        controller.settings.gaps.outerGapBottom = 12
+        controller.settings.gaps.fullscreenUsesOuterGaps = true
+        manager.setGaps(to: 10)
+        controller.settings.dwindle.update(
+            MonitorDwindleSettings(monitorName: monitor.name, useGlobalGaps: false, innerGap: 21), for: monitor
+        )
+
+        func niriSnapshot(for id: WorkspaceDescriptor.ID) throws -> NiriWorkspaceSnapshot {
+            try XCTUnwrap(controller.niriLayoutHandler.makeWorkspaceSnapshot(
+                workspaceId: id,
+                monitor: monitor,
+                options: .init(viewportState: nil, useScrollAnimationPath: false, removalSeed: nil,
+                               isActiveWorkspace: manager.activeWorkspace(on: monitor.id)?.id == id)
+            ))
+        }
+
+        func dwindleSnapshot(for id: WorkspaceDescriptor.ID) throws -> DwindleWorkspaceSnapshot {
+            try XCTUnwrap(controller.dwindleLayoutHandler.makeWorkspaceSnapshot(
+                workspaceId: id, monitor: monitor, resolveConstraints: false,
+                isActiveWorkspace: manager.activeWorkspace(on: monitor.id)?.id == id
+            ))
+        }
+
+        let normal = try niriSnapshot(for: workspaceId)
+        XCTAssertEqual(normal.monitor.workingFrame.minX, monitor.visibleFrame.minX + 18)
+        XCTAssertEqual(normal.monitor.workingFrame.minY, monitor.visibleFrame.minY + 12)
+        XCTAssertEqual(normal.gap, 10)
+        XCTAssertEqual(try dwindleSnapshot(for: workspaceId).settings.innerGap, 21)
+
+        XCTAssertTrue(controller.toggleImmersiveMode())
+        let immersive = try niriSnapshot(for: workspaceId)
+        let immersiveFrame = monitor.hasNotch ? monitor.visibleFrame : monitor.frame
+        XCTAssertEqual(immersive.monitor.workingFrame, immersiveFrame)
+        XCTAssertEqual(immersive.niriWorkingFrame, immersiveFrame)
+        XCTAssertEqual(immersive.fullscreenLayoutFrame, immersiveFrame)
+        XCTAssertEqual(immersive.monitor.borderSafeFillFrame, immersiveFrame)
+        XCTAssertEqual(immersive.gap, 0)
+        let immersiveDwindle = try dwindleSnapshot(for: workspaceId)
+        XCTAssertEqual(immersiveDwindle.monitor.workingFrame, immersiveFrame)
+        XCTAssertEqual(immersiveDwindle.settings.innerGap, 0)
+        XCTAssertEqual(try niriSnapshot(for: otherWorkspaceId).monitor.workingFrame, normal.monitor.workingFrame)
+        XCTAssertEqual(try niriSnapshot(for: otherWorkspaceId).gap, normal.gap)
+        XCTAssertEqual(try dwindleSnapshot(for: otherWorkspaceId).settings.innerGap, 21)
+
+        _ = manager.focusWorkspace(named: "2")
+        XCTAssertEqual(try niriSnapshot(for: workspaceId).gap, 0)
+        _ = manager.focusWorkspace(named: "1")
+        XCTAssertTrue(controller.toggleImmersiveMode())
+        let restored = try niriSnapshot(for: workspaceId)
+        XCTAssertEqual(restored.monitor.workingFrame, normal.monitor.workingFrame)
+        XCTAssertEqual(restored.fullscreenLayoutFrame, normal.fullscreenLayoutFrame)
+        XCTAssertEqual(restored.gap, normal.gap)
+        XCTAssertEqual(try dwindleSnapshot(for: workspaceId).settings.innerGap, 21)
     }
 
     private func toggleFullscreen(_ fixture: Fixture) throws -> RefreshPostLayoutAction {

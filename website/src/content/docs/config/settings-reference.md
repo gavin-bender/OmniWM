@@ -287,13 +287,11 @@ The per-monitor workspace bar. Per-monitor exceptions live in [`monitorBarOverri
 | `revealHoldMilliseconds` | float | `200.0` | How long the modifier must be held before the bar reveals. |
 | `yieldToNativeMenuBar` | boolean | `false` | Temporarily hides an overlapping workspace bar on the display where the macOS menu bar appears. |
 | `hideInNativeFullscreen` | boolean | `false` | Hides the bar while a native-fullscreen space is active. Effective `fillLeftOfNotch` at a top position always hides there, regardless of this setting. |
-| `hideItemsInFullscreen` *(optional)* | boolean | `true` | Shows workspace bar items on hover while an OmniWM fullscreen window is displayed. The bar background stays visible. Also available in shell style overrides. |
 | `height` | float | `24.0` | Bar thickness in points: height for horizontal bars, width for left/right bars. Side bars scroll when content exceeds the usable display height. |
 | `backgroundOpacity` | float | `0.1` | Bar background opacity (`0.0`–`1.0`). |
 | `inactiveIconOpacity` *(optional)* | float | unset | Opacity of unfocused app icons; finite values clamp to `0.0`–`1.0`. Omit to use the built-in appearance. |
 | `transparentBackground` *(optional)* | boolean | `false` | Shows the wallpaper through the bar. For named desktop themes, text and icons adapt to the wallpaper behind each widget. `backgroundOpacity` controls the shared edge gradient. `solidBlackBackground` takes precedence. |
 | `solidBlackBackground` *(optional)* | boolean | `false` | Uses a solid black bar background. Takes precedence over `transparentBackground`. |
-| `solidBlackBackgroundInFullscreen` *(optional)* | boolean | `false` | Uses a solid black bar background on the display showing an OmniWM fullscreen window. Also available in shell style overrides. |
 | `showItemBackgrounds` *(optional)* | boolean | `true` | Shows backgrounds behind workspace groups, floating windows, scratchpads, and stats. |
 | `showAccentHighlights` *(optional)* | boolean | `true` | Shows the focused-workspace outline and focused-icon glow. |
 | `xOffset` | float | `0.0` | Horizontal offset in points. |
@@ -374,13 +372,15 @@ If workspace information is unavailable, the item falls back to the OmniWM icon;
 
 Contents of the OmniWM status menu panel (the dropdown on OmniWM's menu bar item). All keys are optional.
 
+**Immersive Mode** or **Option–I** gives the active workspace a black backdrop, hides OmniWM window borders, removes outer margins and gaps between tiles, and fades bar items in on hover. It keeps the window arrangement and applies to that workspace for the current session. On displays without a notch, tiled windows can use the full display and the bar slides down from the top edge on hover. An open widget keeps the bar visible. Turning Immersive Mode off restores the configured spacing and bar position. **Fullscreen** toggles fullscreen for the focused tiled window and leaves the workspace's Immersive Mode setting as it is.
+
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `showControls` | boolean | `true` | Master switch for the CONTROLS grid and its help card. |
 | `showControlHelp` | boolean | `true` | Shows the description card under the controls grid. Has no effect while `showControls` is off. |
-| `showMenuItems` | boolean | `true` | Shows OmniWM’s menu rows, including Immersive Fullscreen, Settings, App Rules, Open Shell Folder, Check for Updates…, Advanced, Diagnostics, Help & Links, and Omni Sponsors. Quit OmniWM always stays. |
+| `showMenuItems` | boolean | `true` | Shows OmniWM’s menu rows, including Immersive Mode, Fullscreen, Settings, App Rules, Open Shell Folder, Check for Updates…, Advanced, Diagnostics, Help & Links, and Omni Sponsors. Quit OmniWM always stays. |
 | `hiddenControls` | string array | `[]` | Control tiles to hide individually: `bordersEnabled`, `workspaceBarEnabled`, `preventSleepEnabled`, `focusFollowsMouse`, `focusCrossesMonitorAtEdge`, `moveMouseToFocusedWindow`, `focusFollowsWindowToMonitor`, `moveCrossesMonitorAtEdge`, `mouseWarpEnabled`, `hiddenBarEnabled`. |
-| `hiddenMenuItems` | string array | `[]` | Accepts `immersiveFullscreen`, `hiddenIcons`, `settings`, `appRules`, `openShellFolder`, `checkForUpdates`, `advanced`, `diagnostics`, `helpLinks`, and `sponsors` to hide individual rows. |
+| `hiddenMenuItems` | string array | `[]` | Accepts `immersiveMode`, `immersiveFullscreen` (Fullscreen), `hiddenIcons`, `settings`, `appRules`, `openShellFolder`, `checkForUpdates`, `advanced`, `diagnostics`, `helpLinks`, and `sponsors` to hide individual rows. |
 
 The master switches and the per-item arrays are independent: turning a master off hides the group without changing the individual choices, so turning it back on restores exactly the previous selection. Unknown ids are ignored.
 

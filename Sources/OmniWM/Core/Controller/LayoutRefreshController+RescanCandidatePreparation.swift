@@ -70,7 +70,10 @@ extension LayoutRefreshController {
             controller.axEventHandler.applyObservedWindowOrdering(
                 candidate.windowServerInfo,
                 token: entry.token,
-                appFullscreen: candidate.isFullscreen(screenFrames: context.screenFrames),
+                appFullscreen: candidate.isFullscreen(
+                    screenFrames: context.screenFrames,
+                    allowFrameFallback: controller.allowsNativeFullscreenFrameFallback(for: entry.token)
+                ),
                 requestRefresh: false
             )
             existingEntry = controller.workspaceManager.entry(for: entry.token)
@@ -115,7 +118,10 @@ extension LayoutRefreshController {
         let token = identity.token
         let existingEntry = identity.existingEntry
         let winId = candidate.windowId
-        let appFullscreen = candidate.isFullscreen(screenFrames: screenFrames)
+        let appFullscreen = candidate.isFullscreen(
+            screenFrames: screenFrames,
+            allowFrameFallback: controller.allowsNativeFullscreenFrameFallback(for: token)
+        )
         let evaluation = controller.evaluateWindowDisposition(
             token: token,
             evidence: candidate.enumeratedWindow.decisionEvidence,

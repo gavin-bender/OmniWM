@@ -103,7 +103,7 @@ extension DwindleLayoutHandler {
               let monitor = controller.workspaceManager.monitor(for: wsId)
         else { return }
         controller.workspaceManager.withEngineMutationScope {
-            applyResolvedSettings(controller.resolvedDwindleSettings(for: monitor), to: engine)
+            applyResolvedSettings(controller.resolvedDwindleSettings(for: monitor, workspaceId: wsId), to: engine)
             perform(engine, wsId)
         }
     }

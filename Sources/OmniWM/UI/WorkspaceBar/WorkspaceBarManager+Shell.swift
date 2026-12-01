@@ -311,7 +311,7 @@ extension WorkspaceBarManager {
         let settings = controller.settings.workspaceBar
         let showsLayout = controller.settings.statusBar.showLayout
         for bar in lastBars where keepsShellInstance(bar) {
-            let resolved = settings.resolved(for: bar.monitor)
+            let resolved = controller.workspaceBarPresentation(for: bar.monitor)
             let projection = bar.snapshot.projection
             for item in projection.items.flatMap(\.windows) + projection.scratchpads.flatMap(\.windows) {
                 guard let bundle = item.bundleId, WorkspaceBarBrowserFavicons.supports(bundle),

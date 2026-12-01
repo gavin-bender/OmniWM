@@ -10,7 +10,7 @@ extension NiriLayoutHandler {
               controller.workspaceManager.activeLayoutKind(for: workspaceId) == .niri
         else { return nil }
         let geometry = controller.workspaceManager.monitor(for: workspaceId).map { monitor in
-            let interaction = controller.niriInteractionGeometry(for: monitor)
+            let interaction = controller.niriInteractionGeometry(for: monitor, workspaceId: workspaceId)
             return NiriSizingGeometry(
                 workingFrame: interaction.workingFrame,
                 gaps: interaction.innerGap,

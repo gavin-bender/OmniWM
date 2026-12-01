@@ -97,6 +97,18 @@ final class PresentationActionContractTests: XCTestCase {
         XCTAssertEqual(unregistered.displayName, String(describing: unregistered))
         XCTAssertNil(ActionCatalog.spec(for: HotkeyCommand.workspace(.moveWorkspaceToMonitor(.left)))?.ipcCommandName)
     }
+
+    func testExistingConfigsGetImmersiveShortcutWithoutOverwritingChoices() throws {
+        let id = "toggleImmersiveMode"
+        let chord = KeyBinding(keyCode: UInt32(kVK_ANSI_I), modifiers: UInt32(optionKey))
+        XCTAssertEqual(try HotkeyBindingRegistry.resolve([]).first { $0.id == id }?.binding, .chord(chord))
+        XCTAssertEqual(try HotkeyBindingRegistry.resolve([
+            PersistedHotkeyBinding(id: id, trigger: .unassigned)
+        ]).first { $0.id == id }?.binding, .unassigned)
+        XCTAssertEqual(try HotkeyBindingRegistry.resolve([
+            PersistedHotkeyBinding(id: "toggleOverview", binding: chord)
+        ]).first { $0.id == id }?.binding, .unassigned)
+    }
 }
 
 private struct PresentationExpectation {
@@ -157,6 +169,10 @@ private struct PresentationExpectation {
                     keyCode: UInt32(kVK_ANSI_B),
                     modifiers: UInt32(controlKey | optionKey | shiftKey)
                 )
+            ),
+            PresentationExpectation(
+                ipc: .immersiveMode, command: .presentation(.immersiveMode), id: "toggleImmersiveMode",
+                title: "Toggle Immersive Mode", binding: KeyBinding(keyCode: UInt32(kVK_ANSI_I), modifiers: UInt32(optionKey))
             )
         ]
     }

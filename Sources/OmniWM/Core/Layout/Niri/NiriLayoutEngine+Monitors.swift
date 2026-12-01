@@ -145,9 +145,9 @@ extension NiriLayoutEngine {
         return nil
     }
 
-    func invalidateCachedPrimarySpans() {
+    func invalidateCachedPrimarySpans(for workspaceId: WorkspaceDescriptor.ID? = nil) {
         assertSanctionedMutation()
-        for state in states.values {
+        for (id, state) in states where workspaceId == nil || workspaceId == id {
             for column in state.root.columns {
                 column.invalidateCachedPrimarySpans()
             }

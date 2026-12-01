@@ -23,6 +23,7 @@ extension SkyLight {
         for window in windows {
             guard let level = window[kCGWindowLayer as String] as? Int32,
                   levels.contains(level),
+                  window[kCGWindowOwnerPID as String] as? pid_t != getpid(),
                   let bounds = window[kCGWindowBounds as String] as? [String: Any],
                   let windowFrame = CGRect(dictionaryRepresentation: bounds as CFDictionary),
                   windowFrame.contains(frame),

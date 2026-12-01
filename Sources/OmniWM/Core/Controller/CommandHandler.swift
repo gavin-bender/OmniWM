@@ -228,16 +228,15 @@ final class CommandHandler {
         let setFullscreen = nativeFullscreenSetter ?? { axRef, fullscreen in
             AXWindowService.setNativeFullscreen(axRef, fullscreen: fullscreen)
         }
-        let isFullscreen = nativeFullscreenStateProvider ?? { axRef in
-            AXWindowService.isFullscreen(axRef)
-        }
-
         if let token = controller.workspaceManager.selectedManagedToken,
            let entry = controller.workspaceManager.entry(for: token),
            !controller.workspaceManager.isWindowSuppressedByMacOS(entry.token)
         {
             guard let axRef = entry.axRef else { return }
-            if isFullscreen(axRef) {
+            let isFullscreen = nativeFullscreenStateProvider?(axRef) ?? AXWindowService.isFullscreen(
+                axRef, allowFrameFallback: controller.allowsNativeFullscreenFrameFallback(for: token)
+            )
+            if isFullscreen {
                 applyNativeFullscreenExit(token, axRef: axRef, controller: controller, setter: setFullscreen)
                 return
             }

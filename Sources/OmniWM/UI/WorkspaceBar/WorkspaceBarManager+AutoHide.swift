@@ -62,11 +62,14 @@ extension WorkspaceBarManager {
     func updateFullscreenItemHover(at pointer: CGPoint) {
         for instance in barsByMonitor.values where instance.model.snapshot.hideItemsUntilHovered {
             let id = instance.monitorId
-            if revealedMenuMonitors.contains(id), let bar = lastBars.first(where: { $0.monitor.id == id }) {
+            if let bar = lastBars.first(where: { $0.monitor.id == id }),
+               bar.revealsAtTopEdge || revealedMenuMonitors.contains(id)
+            {
                 applyVisibility(bar.visible, on: id, pointer: pointer)
             }
             let hovered = Set<WorkspaceBarIslandSlice>([instance.primary, instance.secondary].compactMap { island in
-                guard let island, island.panel.isVisible, island.containsPointer(pointer) else { return nil }
+                guard let island, island.panel.isVisible, !instance.model.isRetracted,
+                      island.containsPointer(pointer) else { return nil }
                 return island.slice
             })
             if instance.model.hoveredSlices != hovered { instance.model.hoveredSlices = hovered }
@@ -92,7 +95,11 @@ extension WorkspaceBarManager {
     }
 
     func refreshAutoHide() {
-        guard let controller, needsAutoHideMouseMoves else { return }
+        guard let controller else { return }
+        guard needsAutoHideMouseMoves else {
+            updateFullscreenItemHover(at: controller.currentMouseLocation())
+            return
+        }
         let popupFrames = controller.ownedWindowRegistry.visibleSurfaceInfos().filter {
             [.hiddenBarPanel, .statusPanel].contains($0.kind)
         }.compactMap(\.frame)
@@ -136,15 +143,32 @@ extension WorkspaceBarManager {
         let islands = [instance.primary, instance.secondary].compactMap { $0 }
         let hasOpenWidget = hasOpenBarWidget(on: monitorId)
         instance.model.hasOpenWidget = hasOpenWidget
+        let pointer = pointer ?? controller?.currentMouseLocation()
+        if lastBars.contains(where: { $0.monitor.id == monitorId && $0.revealsAtTopEdge }) {
+            let monitorFrame = instance.monitor.frame
+            let pointerRevealsBar = pointer.map { point in
+                let atTop = (monitorFrame.minX ..< monitorFrame.maxX).contains(point.x)
+                    && (0 ... 1).contains(monitorFrame.maxY - point.y)
+                return atTop || (instance.primary.panel.isVisible && !instance.model.isRetracted
+                    && instance.primary.containsPointer(point))
+            } ?? false
+            let pinned = hasOpenWidget || menuMonitorId == monitorId
+                || (renameMonitorId == monitorId && renamePanel?.isVisible == true)
+                || dragController.isDragging
+            let show = visible && (pinned || pointerRevealsBar)
+            let duration = visible && motionPolicy.animationsEnabled
+                ? WorkspaceBarView.fullscreenFadeDuration(at: motionPolicy.animationSpeed) : 0
+            instance.applyVisibility(show, retract: !show, duration: duration)
+            if !show { closeShellSystemStats(on: monitorId) }
+            return
+        }
         let yieldsToMenuBar = revealedMenuMonitors.contains(monitorId) && monitorsYieldingToMenuBar.contains(monitorId)
         let pointerKeepsBarVisible = yieldsToMenuBar && instance.model.snapshot.hideItemsUntilHovered
-            && (pointer ?? controller?.currentMouseLocation()).map { point in
+            && pointer.map { point in
                 islands.contains(where: { $0.containsPointer(point) })
             } == true
         let visible = visible && (hasOpenWidget || !yieldsToMenuBar || pointerKeepsBarVisible)
-        for panel in islands.map(\.panel) where panel.isVisible != visible {
-            if visible { panel.orderFrontRegardless() } else { panel.orderOut(nil) }
-        }
+        instance.applyVisibility(visible)
         if !visible { closeShellSystemStats(on: monitorId) }
     }
 }

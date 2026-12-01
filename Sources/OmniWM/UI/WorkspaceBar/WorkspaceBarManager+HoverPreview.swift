@@ -122,13 +122,13 @@ extension WorkspaceBarManager {
                 level: anchor.level
             )
         }
-        guard let settings = controller?.settings, panel.attachedSheet == nil, let screen = panel.screen else {
+        guard let controller, panel.attachedSheet == nil, let screen = panel.screen else {
             return nil
         }
         return HoverPlacement(
             attachment: PopupAttachment(
                 sourceFrame: panel.frame,
-                edge: settings.workspaceBar.resolved(for: instance.monitor).position.popupEdge,
+                edge: controller.workspaceBarPresentation(for: instance.monitor).position.popupEdge,
                 alignment: center
             ),
             visibleFrame: screen.visibleFrame,

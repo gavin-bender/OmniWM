@@ -20,6 +20,7 @@ enum SurfaceDerivation {
             placeholders: world.nativeFullscreenPlaceholders(),
             bars: world.barSurfaces(),
             islands: world.islandSurfaces(),
+            immersiveBackdrops: world.immersiveBackdropMonitors(),
             parkingEdgeMasks: world.parkingEdgeMasks(),
             niriColumns: world.niriColumnSummaries()
         )
@@ -113,7 +114,7 @@ enum SurfaceDerivation {
         config: BorderConfig,
         framePolicy: BorderFramePolicy
     ) -> DesiredBorderSurface? {
-        guard let entry = world.entry(for: token),
+        guard let entry = world.entry(for: token), !world.isWorkspaceImmersive(entry.workspaceId),
               entry.target.hostedMetadata?.role.isSheet != true
         else {
             return nil

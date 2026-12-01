@@ -18,15 +18,16 @@ extension AXWindowService {
         return isSystemModalSurface(role: attributes.role, subrole: attributes.subrole)
     }
 
-    static func isFullscreen(_ window: AXWindowRef) -> Bool {
-        isFullscreen(window, subrole: subrole(window))
+    static func isFullscreen(_ window: AXWindowRef, allowFrameFallback: Bool = true) -> Bool {
+        isFullscreen(window, subrole: subrole(window), allowFrameFallback: allowFrameFallback)
     }
 
     static func isFullscreen(
         _ window: AXWindowRef,
         subrole: String?,
         fullscreenAttribute: Bool? = nil,
-        fullscreenAttributeWasRead: Bool = false
+        fullscreenAttributeWasRead: Bool = false,
+        allowFrameFallback: Bool = true
     ) -> Bool {
         MainThreadAXSpanTrace.measure(.readFullscreen, windowId: window.windowId) {
             if subrole == "AXFullScreenWindow" {
@@ -43,7 +44,7 @@ extension AXWindowService {
                 return resolvedFullscreenAttribute
             }
 
-            if let frame = try? frame(window) {
+            if allowFrameFallback, let frame = try? frame(window) {
                 return isFullscreenFrame(frame)
             }
 

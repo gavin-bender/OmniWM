@@ -13,6 +13,17 @@ struct WorkspaceBarView: View {
     var shaderBackground: (() -> NSView?)?
 
     var body: some View {
+        orientedContent
+            .offset(y: model.isRetracted ? -Self.contentThickness(forBarHeight: model.snapshot.barHeight) : 0)
+            .animation(
+                Self.fullscreenFade(enabled: motionPolicy.animationsEnabled, at: motionPolicy.animationSpeed),
+                value: model.isRetracted
+            )
+            .accessibilityHidden(model.isRetracted)
+    }
+
+    @ViewBuilder
+    private var orientedContent: some View {
         if model.snapshot.orientation.isVertical, model.zones == nil {
             ScrollView(.vertical) {
                 content.fixedSize(horizontal: false, vertical: true)

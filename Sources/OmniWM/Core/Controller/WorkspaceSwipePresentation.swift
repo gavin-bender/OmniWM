@@ -365,7 +365,9 @@ extension WorkspaceSwipePresentation {
             source: preparation.source.items,
             destination: flight.destination.items,
             monitor: preparation.monitor,
-            workingFrame: preparation.frame
+            workingFrame: preparation.frame,
+            sourceImmersive: preparation.source.immersive,
+            destinationImmersive: flight.destination.immersive
         ) else { return false }
         preview.prepare(
             source: preparation.source.items,

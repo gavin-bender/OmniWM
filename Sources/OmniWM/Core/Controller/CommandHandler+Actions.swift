@@ -289,6 +289,8 @@ extension CommandHandler {
             controller.setTopBarMode(controller.currentTopBarMode == .omniWM ? .native : .omniWM)
         case .cycleTopBar:
             controller.setTopBarMode(controller.currentTopBarMode.next)
+        case .immersiveMode:
+            return controller.toggleImmersiveMode() ? .executed : .notFound
         case .workspaceBar:
             controller.toggleWorkspaceBarVisibility()
         case .hiddenBar:

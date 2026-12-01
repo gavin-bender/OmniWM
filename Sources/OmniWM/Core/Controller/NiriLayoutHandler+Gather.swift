@@ -72,7 +72,7 @@ extension NiriLayoutHandler {
         for token in tokens where issues[token] == nil {
             sourceWorkspaceIds[token] = manager.workspace(for: token)
         }
-        let geometry = controller.niriInteractionGeometry(for: destination.monitor)
+        let geometry = controller.niriInteractionGeometry(for: destination.monitor, workspaceId: destinationId)
         let request = NiriGatherRequest(
             tokens: tokens.filter { issues[$0] == nil },
             sourceWorkspaceIds: sourceWorkspaceIds,

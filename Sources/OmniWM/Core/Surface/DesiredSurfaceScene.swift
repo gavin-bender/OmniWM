@@ -34,6 +34,7 @@ struct DesiredBarSurface: Equatable {
     var visible: Bool
     var snapshot: WorkspaceBarSnapshot
     var retainWhileHidden = false
+    var revealsAtTopEdge = false
 
     var isRetained: Bool {
         visible || retainWhileHidden
@@ -96,6 +97,7 @@ struct DesiredSurfaceScene: Equatable {
     var placeholders: [NativeFullscreenPlaceholderUpdate] = []
     var bars: [DesiredBarSurface] = []
     var islands: [DesiredIslandSurface] = []
+    var immersiveBackdrops: [Monitor] = []
     var parkingEdgeMasks: [DesiredParkingEdgeMask] = []
     var niriColumns: [WorkspaceDescriptor.ID: NiriColumnSummary] = [:]
 

@@ -46,6 +46,7 @@ extension ActionCatalog {
             IPCPresentationCommand.hideTopBar.actionSpec(),
             IPCPresentationCommand.toggleTopBar.actionSpec(),
             IPCPresentationCommand.cycleTopBar.actionSpec(),
+            IPCPresentationCommand.immersiveMode.actionSpec(),
             IPCPresentationCommand.workspaceBar.actionSpec(),
             IPCPresentationCommand.hiddenBar.actionSpec(),
             IPCPresentationCommand.quakeTerminal.actionSpec(),

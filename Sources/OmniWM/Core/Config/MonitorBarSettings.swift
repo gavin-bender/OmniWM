@@ -178,12 +178,12 @@ struct ResolvedBarSettings: Equatable {
     let reserveLayoutSpace: Bool
     var yieldToNativeMenuBar = false
     var autoHide = false
-    let notchMode: WorkspaceBarNotchMode
+    var notchMode: WorkspaceBarNotchMode
     let notchActiveZoneWidth: Double
     var fullWidth = false
     var fullWidthNotchMode = WorkspaceBarFullWidthNotchMode.rightOfNotch
     let systemStatsButton: Bool
-    let position: WorkspaceBarPosition
+    var position: WorkspaceBarPosition
     let windowLevel: WorkspaceBarWindowLevel
     let height: Double
     let backgroundOpacity: Double
@@ -193,7 +193,7 @@ struct ResolvedBarSettings: Equatable {
     let showItemBackgrounds: Bool
     let showAccentHighlights: Bool
     let xOffset: Double
-    let yOffset: Double
+    var yOffset: Double
     let accentColor: SettingsColor?
     let textColor: SettingsColor?
     var barFill: ShellThemeColor?

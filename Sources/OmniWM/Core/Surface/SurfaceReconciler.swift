@@ -26,6 +26,7 @@ final class SurfaceReconciler {
     private(set) var pendingReconcileScope: ReconcileScope?
     fileprivate let borderApplier: BorderSurfaceApplier
     private let parkingEdgeMaskManager = ParkingEdgeMaskManager()
+    private let immersiveBackdrop = ImmersiveBackdrop()
     private let applyTabRails: TabRailApply
     private let applyNativeFullscreenPlaceholders: NativeFullscreenPlaceholderApply
     let nativeFullscreenState = NativeFullscreenSurfaceState()
@@ -223,6 +224,7 @@ final class SurfaceReconciler {
         pendingReconcileScope = nil
         borderApplier.cleanup()
         parkingEdgeMaskManager.removeAll()
+        immersiveBackdrop.apply([])
         nativeFullscreenState.cleanup()
         appliedScene = .empty
     }
@@ -315,6 +317,7 @@ final class SurfaceReconciler {
     ) -> BorderSurfaceApplyResult {
         controller.workspaceBarManager.apply(desired.bars)
         controller.workspaceBarManager.applyIslands(desired.islands)
+        immersiveBackdrop.apply(desired.immersiveBackdrops)
         controller.publishWorkspaceDataChanges(from: appliedScene, to: desired)
         let borderOutcome = borderApplier.apply(
             desired.border,

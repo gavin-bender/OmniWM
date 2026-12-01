@@ -79,11 +79,6 @@
     "Choose a folder you have already opened as an Obsidian vault." : {},
     "The selected folder has no .obsidian configuration folder." : {},
     "The existing theme file will be backed up before replacement." : {},
-    "Hide Bar Items in OmniWM Fullscreen" : {},
-    "Immersive Fullscreen" : {},
-    "Show bar items while the pointer is over the bar." : {},
-    "Solid Black Background in OmniWM Fullscreen" : {},
-    "Use a solid black workspace bar on the display showing an OmniWM fullscreen window." : {},
     "Your %@ settings will be backed up before the color entries are updated." : {},
     "Search themes..." : {},
     "Select OmniWM Desktop from iTerm2’s Profiles menu once. iTerm2 watches the generated Dynamic Profile for changes." : {},
@@ -59735,6 +59730,7 @@
         }
       }
     },
+    "Hide Bar Items in OmniWM Fullscreen" : {},
     "Hide Empty Workspaces" : {
       "localizations" : {
         "ja" : {
@@ -64873,6 +64869,8 @@
         }
       }
     },
+    "Immersive Mode" : {},
+    "Fullscreen" : {},
     "Images" : {
       "localizations" : {
         "ar" : {
@@ -120543,6 +120541,7 @@
         }
       }
     },
+    "Show bar items while the pointer is over the bar." : {},
     "Show Floating Windows" : {
       "localizations" : {
         "ja" : {
@@ -123771,6 +123770,7 @@
         }
       }
     },
+    "Solid Black Background in OmniWM Fullscreen" : {},
     "Some displays still share an edge. The recommended staircase touches only at the corners." : {
       "localizations" : {
         "ja" : {
@@ -139700,6 +139700,7 @@
         }
       }
     },
+    "Use a solid black workspace bar on the display showing an OmniWM fullscreen window." : {},
     "Use current size: %lld × %lld px" : {
       "localizations" : {
         "en" : {
@@ -164645,6 +164646,8 @@
     "Execution Defaults" : {
 
     },
+    "Exit Immersive Mode" : {},
+    "Exit Fullscreen" : {},
     "Exit status" : {
 
     },
@@ -164669,7 +164672,6 @@
     "Launcher Entry" : {
 
     },
-    "Exit Immersive Fullscreen" : {},
     "Loading CLI tools…" : {
 
     },

@@ -299,16 +299,6 @@ extension WorkspaceBarSettings {
         return _profileOverride?.hideInNativeFullscreen ?? hideInNativeFullscreen
     }
 
-    var resolvedHideItemsInFullscreen: Bool {
-        access(keyPath: \.profileOverride)
-        return _profileOverride?.hideItemsInFullscreen ?? hideItemsInFullscreen
-    }
-
-    var resolvedSolidBlackBackgroundInFullscreen: Bool {
-        access(keyPath: \.profileOverride)
-        return _profileOverride?.solidBlackBackgroundInFullscreen ?? solidBlackBackgroundInFullscreen
-    }
-
     var resolvedNotificationBadges: WorkspaceBarNotificationBadgeMode {
         access(keyPath: \.profileOverride)
         return _profileOverride?.notificationBadges ?? notificationBadges

@@ -114,8 +114,8 @@ extension WorkspaceNavigationHandler {
                     context: .init(
                         workspaceId: workspaceId,
                         motion: controller.motionPolicy.snapshot(),
-                        workingFrame: controller.niriWorkingFrame(for: monitor),
-                        gaps: controller.innerGap(for: monitor),
+                        workingFrame: controller.niriWorkingFrame(for: monitor, workspaceId: workspaceId),
+                        gaps: controller.innerGap(for: monitor, workspaceId: workspaceId),
                         orientation: controller.settings.monitors.effectiveOrientation(for: monitor)
                     ),
                     state: &state

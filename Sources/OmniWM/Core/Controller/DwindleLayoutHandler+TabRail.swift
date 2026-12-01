@@ -18,9 +18,12 @@ extension DwindleLayoutHandler {
             }
 
             let presentationTime = controller.animationClock.now()
-            let scale = controller.layoutRefreshController.buildMonitorSnapshot(for: monitor).scale
+            let layoutMonitor = controller.layoutRefreshController.buildMonitorSnapshot(
+                for: monitor, workspaceId: workspace.id
+            )
+            let scale = layoutMonitor.scale
             let tabbed = controller.workspaceManager.activeLayoutKind(for: workspace.id) == .tabbed
-            let railBounds = tabbed ? controller.insetWorkingFrame(for: monitor).intersection(monitor.visibleFrame) : monitor.visibleFrame
+            let railBounds = tabbed ? layoutMonitor.tabbedWorkingFrame : layoutMonitor.visibleFrame
             for snapshot in engine.groupedTileSnapshots(in: workspace.id) {
                 let presentedFrame = presentedTileFrame(
                     geometry: .init(
@@ -72,7 +75,9 @@ extension DwindleLayoutHandler {
         guard let monitor = controller.workspaceManager.monitor(for: workspace) else { return nil }
         let options = controller.settings.tabbedBar
         let tileFrame = options.tileFrame(around: frame, grouped: true)
-        let bounds = controller.insetWorkingFrame(for: monitor).intersection(monitor.visibleFrame)
+        let bounds = controller.layoutRefreshController.buildMonitorSnapshot(
+            for: monitor, workspaceId: workspace
+        ).tabbedWorkingFrame
         return TabRailInfo(workspaceId: workspace, owner: .dwindleTile(tile.id), plannedSeq: controller.workspaceManager.worldSeq,
                            tileFrame: tileFrame, visibleTileFrame: pinnedTabArea(tileFrame, in: bounds), tabCount: tile.members.count,
                            activeVisualIndex: tile.activeIndex, activeWindowId: token.windowId,

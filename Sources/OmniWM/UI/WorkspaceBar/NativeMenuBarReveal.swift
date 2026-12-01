@@ -25,9 +25,10 @@ final class NativeMenuBarReveal {
 }
 
 extension WorkspaceBarManager {
-    func updateMenuBarRevealTracking(_ bars: [DesiredBarSurface], settings: SettingsStore) {
+    func updateMenuBarRevealTracking(_ bars: [DesiredBarSurface]) {
+        guard let controller else { return }
         monitorsYieldingToMenuBar = Set(bars.compactMap { bar in
-            let resolved = settings.workspaceBar.resolved(for: bar.monitor)
+            let resolved = controller.workspaceBarPresentation(for: bar.monitor)
             guard bar.isRetained, resolved.yieldToNativeMenuBar,
                   WorkspaceBarGeometry.effectivePosition(for: bar.monitor, resolved: resolved) == .overlappingMenuBar
             else { return nil }
@@ -40,7 +41,7 @@ extension WorkspaceBarManager {
             return
         }
         nativeMenuBarReveal.start { [weak self] in
-            guard let self, let controller, let frames = Self.visibleNativeMenuBarFrames() else { return }
+            guard let self, let controller = self.controller, let frames = Self.visibleNativeMenuBarFrames() else { return }
             updateNativeMenuBarVisibility(
                 pointer: controller.currentMouseLocation(),
                 monitors: controller.workspaceManager.monitors,

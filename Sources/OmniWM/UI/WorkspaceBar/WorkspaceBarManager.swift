@@ -118,14 +118,14 @@ final class WorkspaceBarManager {
     }
 
     func apply(_ bars: [DesiredBarSurface]) {
-        guard controller != nil, let settings else { return }
+        guard let controller, let settings else { return }
 
-        updateMenuBarRevealTracking(bars, settings: settings)
+        updateMenuBarRevealTracking(bars)
         prepareShell(for: bars, settings: settings)
         var staleMonitorIds = Set(barsByMonitor.keys)
         for bar in bars where bar.isRetained {
             staleMonitorIds.remove(bar.monitor.id)
-            let resolved = settings.workspaceBar.resolved(for: bar.monitor)
+            let resolved = controller.workspaceBarPresentation(for: bar.monitor)
             guard bar.snapshot.orientation == resolved.position.orientation else { continue }
             let snapshot = shellSnapshot(for: bar)
             if let existing = barsByMonitor[bar.monitor.id] {
@@ -151,9 +151,9 @@ final class WorkspaceBarManager {
         }
         updateShellHiddenBarPlacement()
         rebuildAutoHideTargets()
-        if let menuBarHold, let controller {
+        if let menuBarHold {
             menuBarHold.update(topBarMode: controller.topBarMode, configuredHiding: bars.contains { bar in
-                let resolved = settings.workspaceBar.resolved(for: bar.monitor)
+                let resolved = controller.workspaceBarPresentation(for: bar.monitor)
                 return controller.isWorkspaceBarEnabled(on: bar.monitor, resolved: resolved)
                     && Self.hidesMenuBar(resolved)
             })
@@ -219,10 +219,10 @@ final class WorkspaceBarManager {
         instance.updateFullscreenBackgroundExtension(
             fadeDuration: canFadeGap ? WorkspaceBarView.fullscreenFadeDuration(at: motionPolicy.animationSpeed) : 0
         ) { [weak self, weak instance] in
-            guard let self, let instance, barsByMonitor[instance.monitorId] === instance, let settings else { return }
+            guard let self, let instance, barsByMonitor[instance.monitorId] === instance, let controller else { return }
             let monitor = instance.monitor
             updateBarFrameAndPosition(
-                for: monitor, resolved: settings.workspaceBar.resolved(for: monitor),
+                for: monitor, resolved: controller.workspaceBarPresentation(for: monitor),
                 snapshot: instance.model.snapshot, instance: instance
             )
             rebuildAutoHideTargets()
@@ -371,8 +371,8 @@ final class WorkspaceBarManager {
 
 extension WorkspaceBarManager {
     func topBarBottom(on monitorId: Monitor.ID) -> CGFloat? {
-        guard let instance = barsByMonitor[monitorId], let settings, let controller else { return nil }
-        let resolved = settings.workspaceBar.resolved(for: instance.monitor)
+        guard let instance = barsByMonitor[monitorId], let controller, !instance.model.isRetracted else { return nil }
+        let resolved = controller.workspaceBarPresentation(for: instance.monitor)
         guard controller.isWorkspaceBarEnabled(on: instance.monitor, resolved: resolved) else { return nil }
         switch WorkspaceBarGeometry.effectivePosition(for: instance.monitor, resolved: resolved) {
         case .overlappingMenuBar,
@@ -488,11 +488,11 @@ extension WorkspaceBarManager {
 
 extension WorkspaceBarManager {
     func popupAttachment(on monitorId: Monitor.ID) -> PopupAttachment? {
-        guard let instance = barsByMonitor[monitorId], let settings,
-              instance.primary.panel.isVisible else { return nil }
+        guard let instance = barsByMonitor[monitorId], let controller,
+              instance.primary.panel.isVisible, !instance.model.isRetracted else { return nil }
         return PopupAttachment(
             sourceFrame: instance.primary.panel.frame,
-            edge: settings.workspaceBar.resolved(for: instance.monitor).position.popupEdge
+            edge: controller.workspaceBarPresentation(for: instance.monitor).position.popupEdge
         )
     }
 }

@@ -15,6 +15,7 @@ final class WorkspaceBarInstance {
     var monitor: Monitor
     private var measuredLengths: [WorkspaceBarIslandSlice: CGFloat] = [:]
     private var fullscreenBackgroundCollapse: Task<Void, Never>?
+    private var retractionTask: Task<Void, Never>?
     var screenDisplayId: CGDirectDisplayID?
 
     init(
@@ -119,6 +120,32 @@ final class WorkspaceBarInstance {
                 model.displayedFullscreenBackgroundExtension = 0
                 onCollapse()
             }
+        }
+    }
+
+    func applyVisibility(_ visible: Bool, retract: Bool = false, duration: TimeInterval = 0) {
+        let wasRetracted = model.isRetracted
+        model.isRetracted = retract
+        let panels = [primary.panel, secondary?.panel].compactMap { $0 }
+        for panel in panels where panel.ignoresMouseEvents == visible {
+            panel.ignoresMouseEvents = !visible
+        }
+        if retract, duration > 0 {
+            if !wasRetracted, primary.panel.isVisible {
+                retractionTask = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(duration)) } catch { return }
+                    guard let self else { return }
+                    retractionTask = nil
+                    for panel in panels { panel.orderOut(nil) }
+                }
+            }
+            return
+        }
+
+        retractionTask?.cancel()
+        retractionTask = nil
+        for panel in panels where panel.isVisible != visible {
+            if visible { panel.orderFrontRegardless() } else { panel.orderOut(nil) }
         }
     }
 

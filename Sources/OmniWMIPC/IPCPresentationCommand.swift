@@ -10,4 +10,5 @@ public enum IPCPresentationCommand: String, CaseIterable, Hashable, Sendable {
     case hideTopBar = "hide-top-bar"
     case toggleTopBar = "toggle-top-bar"
     case cycleTopBar = "cycle-top-bar"
+    case immersiveMode = "toggle-immersive-mode"
 }

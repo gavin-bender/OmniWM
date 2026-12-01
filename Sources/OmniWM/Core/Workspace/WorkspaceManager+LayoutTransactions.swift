@@ -93,10 +93,10 @@ extension WorkspaceManager {
         )
     }
 
-    func invalidateNiriCachedPrimarySpans() {
+    func invalidateNiriCachedPrimarySpans(for workspaceId: WorkspaceDescriptor.ID? = nil) {
         guard let niriEngine else { return }
         withEngineMutationScope(label: "gap_settings_changed") {
-            niriEngine.invalidateCachedPrimarySpans()
+            niriEngine.invalidateCachedPrimarySpans(for: workspaceId)
         }
     }
 }

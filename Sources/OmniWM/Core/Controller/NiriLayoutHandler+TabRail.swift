@@ -51,6 +51,8 @@ extension NiriLayoutHandler {
         monitor: Monitor
     ) -> [TabRailInfo] {
         guard let controller else { return [] }
+        let visibleFrame = controller.usesFullDisplayInImmersiveLayout(on: monitor, workspaceId: workspaceId)
+            ? monitor.frame : monitor.visibleFrame
         var infos: [TabRailInfo] = []
         for column in engine.columns(in: workspaceId) where column.isTabbed {
             let windows = engine.projectedWindows(in: column, workspaceId: workspaceId)
@@ -71,7 +73,7 @@ extension NiriLayoutHandler {
             let picture = engine.monitor(for: monitor.id)?.orientation == .vertical
                 ? controller.niriEdgePictures.presentation(for: activeWindow.token) : nil
             let geometry = tabRailGeometry(
-                column: column, workspaceId: workspaceId, visibleFrame: monitor.visibleFrame, picture: picture,
+                column: column, workspaceId: workspaceId, visibleFrame: visibleFrame, picture: picture,
                 nativeFrame: column.renderedFrame ?? column.frame
             )
 
@@ -252,8 +254,8 @@ extension NiriLayoutHandler {
     ) {
         controller.workspaceManager.withEngineMutationScope {
             if let monitor = controller.workspaceManager.monitor(for: workspaceId) {
-                let gap = controller.innerGap(for: monitor)
-                let workingFrame = controller.niriWorkingFrame(for: monitor)
+                let gap = controller.innerGap(for: monitor, workspaceId: workspaceId)
+                let workingFrame = controller.niriWorkingFrame(for: monitor, workspaceId: workspaceId)
                 engine.ensureSelectionVisible(
                     node: target,
                     context: .init(

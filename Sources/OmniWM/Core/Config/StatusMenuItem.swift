@@ -2,7 +2,8 @@
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
 enum StatusMenuItem: String, CaseIterable, Identifiable {
-    case immersiveFullscreen
+    case immersiveMode
+    case fullscreen = "immersiveFullscreen"
     case hiddenIcons
     case settings
     case appRules

@@ -108,14 +108,14 @@ struct FullRescanWindowCandidate: Sendable {
             ?? WindowAdmissionGeometryEvidence.usableFrame(enumeratedWindow.admissionGeometry.frame)
     }
 
-    func isFullscreen(screenFrames: [CGRect]) -> Bool {
+    func isFullscreen(screenFrames: [CGRect], allowFrameFallback: Bool = true) -> Bool {
         if enumeratedWindow.subrole == "AXFullScreenWindow" {
             return true
         }
         if let fullscreenAttribute = enumeratedWindow.fullscreenAttribute {
             return fullscreenAttribute
         }
-        guard let frame = capturedAppKitFrame,
+        guard allowFrameFallback, let frame = capturedAppKitFrame,
               let screenFrame = screenFrames.first(where: { $0.contains(frame.center) })
         else {
             return false

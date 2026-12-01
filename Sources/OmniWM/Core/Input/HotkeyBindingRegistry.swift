@@ -116,10 +116,13 @@ enum HotkeyBindingRegistry {
             overrides[entry.id] = entry
         }
         let staticBindings = defaultBindings.map { binding in
-            HotkeyBinding(
+            // Existing configs carry no row for a newly added shortcut. Honor any explicit binding or conflict.
+            let useImmersiveDefault = binding.command == .presentation(.immersiveMode)
+                && !persisted.contains { $0.modeKey == nil && $0.binding == binding.binding }
+            return HotkeyBinding(
                 id: binding.id,
                 command: binding.command,
-                trigger: overrides[binding.id]?.binding ?? .unassigned,
+                trigger: overrides[binding.id]?.binding ?? (useImmersiveDefault ? binding.binding : .unassigned),
                 modeKey: overrides[binding.id]?.modeKey
             )
         }

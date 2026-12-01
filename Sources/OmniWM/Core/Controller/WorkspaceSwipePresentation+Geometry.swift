@@ -94,7 +94,9 @@ extension WorkspaceSwipePresentation {
         }
         let live = active && liveFrames
         let config = controller.resolvedBorderConfig()
-        let borderToken: WindowToken? = if config.enabled, !controller.settings.captureFreeWorkspaceSwipes {
+        let immersive = controller.immersiveWorkspaceIds.contains(id)
+        let borderToken: WindowToken? = if config.enabled, !controller.settings.captureFreeWorkspaceSwipes,
+                                           !immersive {
             active ? controller.surfaceReconciler.appliedScene.border?.token
                 : controller.workspaceManager.resolveWorkspaceFocusToken(in: id)
         } else { nil }
@@ -119,7 +121,7 @@ extension WorkspaceSwipePresentation {
                 items.append(.init(handle: handle, frame: frame, tabRail: rail, border: border))
             }
         }
-        return Workspace(id: id, items: items)
+        return Workspace(id: id, items: items, immersive: immersive)
     }
 
     func participantsAreCurrent(_ flight: Flight) -> Bool {

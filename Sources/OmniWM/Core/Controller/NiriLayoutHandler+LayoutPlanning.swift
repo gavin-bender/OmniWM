@@ -77,7 +77,7 @@ extension NiriLayoutHandler {
         }
 
         let effectiveViewportState = viewportState ?? controller.workspaceManager.niriViewportState(for: wsId)
-        let gap = controller.innerGap(for: monitor, scale: refreshInput.monitor.scale)
+        let gap = controller.innerGap(for: monitor, scale: refreshInput.monitor.scale, workspaceId: wsId)
         let pictures = edgePictureState(for: refreshInput)
 
         return NiriWorkspaceSnapshot(

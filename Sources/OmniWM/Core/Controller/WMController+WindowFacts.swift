@@ -42,7 +42,7 @@ extension WMController {
                 fullscreenAttribute: $0,
                 fullscreenAttributeWasRead: true
             )
-        } ?? AXWindowService.isFullscreen(axRef)
+        } ?? AXWindowService.isFullscreen(axRef, allowFrameFallback: allowsNativeFullscreenFrameFallback(for: token))
         let lookupAttempted = windowServerLookupAttempted || windowInfo != nil
         var resolvedWindowInfo = Self.exactWindowServerInfo(windowInfo, for: token)
 

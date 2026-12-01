@@ -51,7 +51,7 @@ extension NiriLayoutHandler {
            options.ensureVisible,
            let monitor = controller.workspaceManager.monitor(for: workspaceId)
         {
-            let geometry = controller.niriInteractionGeometry(for: monitor)
+            let geometry = controller.niriInteractionGeometry(for: monitor, workspaceId: workspaceId)
             engine.ensureSelectionVisible(
                 node: node,
                 context: .init(
@@ -129,8 +129,8 @@ extension NiriLayoutHandler {
             return
         }
 
-        let gap = controller.innerGap(for: monitor)
-        let workingFrame = controller.niriWorkingFrame(for: monitor)
+        let gap = controller.innerGap(for: monitor, workspaceId: workspaceId)
+        let workingFrame = controller.niriWorkingFrame(for: monitor, workspaceId: workspaceId)
         let orientation = controller.settings.monitors.effectiveOrientation(for: monitor)
 
         switch orientation {

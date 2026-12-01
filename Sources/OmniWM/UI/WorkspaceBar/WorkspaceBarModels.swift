@@ -157,10 +157,10 @@ struct WorkspaceBarSnapshot: Equatable {
         backgroundOpacity: Double,
         transparentBackground: Bool = false,
         solidBlackBackground: Bool = false,
-        barHeight: CGFloat,
         fullscreenBlackBackground: Bool = false,
         fullscreenBackgroundExtension: CGFloat = 0,
         hideItemsUntilHovered: Bool = false,
+        barHeight: CGFloat,
         orientation: WorkspaceBarOrientation = .horizontal,
         secureInputActive: Bool = false,
         keyboardMode: KeyboardModeKind = .normal,
@@ -259,16 +259,17 @@ final class WorkspaceBarModel {
     var position: WorkspaceBarPosition?
     var darkWallpaper: [WorkspaceBarIslandSlice: Bool] = [:]
     var zones: WorkspaceBarZones?
-
     var hoveredSlices: Set<WorkspaceBarIslandSlice> = []
     var hasOpenWidget = false
+    var isRetracted = false
     var displayedFullscreenBackgroundExtension: CGFloat
+
     init(snapshot: WorkspaceBarSnapshot) {
         self.snapshot = snapshot
-    }
         displayedFullscreenBackgroundExtension = snapshot.fullscreenBackgroundExtension
     }
 
     func showsItems(in slice: WorkspaceBarIslandSlice) -> Bool {
         hasOpenWidget || !snapshot.hideItemsUntilHovered || hoveredSlices.contains(slice)
+    }
 }

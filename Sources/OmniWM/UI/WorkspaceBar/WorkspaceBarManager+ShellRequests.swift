@@ -135,7 +135,7 @@ extension WorkspaceBarManager {
         controller: WMController
     ) -> PopupAttachment.Edge {
         origin.island ? .away(from: frame, in: monitor.frame)
-            : controller.settings.workspaceBar.resolved(for: monitor).position.popupEdge
+            : controller.workspaceBarPresentation(for: monitor).position.popupEdge
     }
 
     private func openStatusMenu(from origin: ShellCommandOrigin, controller: WMController) {

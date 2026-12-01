@@ -96,7 +96,8 @@ extension WorkspaceSwipePresentation {
         )
         return preview.begin(
             source: preparation.source.items, destination: flight.destination.items,
-            monitor: preparation.monitor, workingFrame: preparation.frame
+            monitor: preparation.monitor, workingFrame: preparation.frame,
+            sourceImmersive: preparation.source.immersive, destinationImmersive: flight.destination.immersive
         )
     }
 

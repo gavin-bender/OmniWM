@@ -35,6 +35,10 @@ extension IPCPresentationCommand {
                 "command.presentation.cycleTopBar", defaultValue: "Cycle Top Bar Mode", table: "Commands",
                 bundle: .omniWM
             )
+        case .immersiveMode: LocalizedStringResource(
+                "command.presentation.immersiveMode", defaultValue: "Toggle Immersive Mode", table: "Commands",
+                bundle: .omniWM
+            )
         case .hiddenBar: LocalizedStringResource(
                 "command.presentation.hiddenBar", defaultValue: "Toggle Hidden Icons Panel", table: "Commands",
                 bundle: .omniWM
@@ -75,6 +79,10 @@ extension IPCPresentationCommand {
             id = "cycleTopBar"
             keywords = ["cycle", "top bar", "native", "hidden", "workspace bar"]
             binding = KeyBinding(keyCode: UInt32(kVK_ANSI_B), modifiers: UInt32(controlKey | optionKey | shiftKey))
+        case .immersiveMode:
+            id = "toggleImmersiveMode"
+            keywords = ["immersive", "workspace", "focus", "black background"]
+            binding = KeyBinding(keyCode: UInt32(kVK_ANSI_I), modifiers: UInt32(optionKey))
         case .hiddenBar:
             id = "toggleHiddenBarPanel"
             keywords = ["hidden bar", "icons", "menu bar"]

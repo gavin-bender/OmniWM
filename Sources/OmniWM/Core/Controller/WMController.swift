@@ -122,6 +122,7 @@ final class WMController {
     @ObservationIgnored
     var topBarMode: TopBarMode?
     var hiddenWorkspaceBarMonitorIds: Set<Monitor.ID> = []
+    private(set) var immersiveWorkspaceIds: Set<WorkspaceDescriptor.ID> = []
     @ObservationIgnored
     var isWorkspaceBarRevealHeld = false
     @ObservationIgnored
@@ -443,6 +444,15 @@ extension WMController {
     func setMoveMouseToFocusedWindow(_ enabled: Bool) {
         moveMouseToFocusedWindowEnabled = enabled
         if !enabled { mouseWarpHandler.cancelFocusAnimation() }
+    }
+
+    func toggleImmersiveMode() -> Bool {
+        guard let monitor = monitorForInteraction(), let workspace = desktopWorkspace(on: monitor) else { return false }
+        immersiveWorkspaceIds.formSymmetricDifference([workspace.id])
+        workspaceManager.invalidateNiriCachedPrimarySpans(for: workspace.id)
+        layoutRefreshController.requestLayoutCommandRelayout(affectedWorkspaceIds: [workspace.id])
+        surfaceReconciler.noteWorldChanged()
+        return true
     }
 
     func refreshHotkeyFailureSnapshots() {

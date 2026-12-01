@@ -6,11 +6,31 @@ import Foundation
 import OmniWMIPC
 
 extension WMController {
-    func innerGap(for monitor: Monitor) -> CGFloat {
-        innerGap(for: monitor, scale: backingScaleFactor(for: monitor))
+    private func usesImmersiveLayout(on monitor: Monitor, workspaceId: WorkspaceDescriptor.ID?) -> Bool {
+        if let workspaceId { return immersiveWorkspaceIds.contains(workspaceId) }
+        return isImmersive(on: monitor)
     }
 
-    func innerGap(for monitor: Monitor, scale: CGFloat) -> CGFloat {
+    func usesFullDisplayInImmersiveLayout(on monitor: Monitor, workspaceId: WorkspaceDescriptor.ID?) -> Bool {
+        !monitor.hasNotch && usesImmersiveLayout(on: monitor, workspaceId: workspaceId)
+    }
+
+    func allowsNativeFullscreenFrameFallback(for token: WindowToken) -> Bool {
+        guard let entry = workspaceManager.entry(for: token), entry.mode == .tiling,
+              let monitor = workspaceManager.monitor(for: entry.workspaceId),
+              workspaceManager.spaceTopology.isDisplayShowingFullscreenSpace(on: monitor) != true
+        else { return true }
+        return !usesFullDisplayInImmersiveLayout(on: monitor, workspaceId: entry.workspaceId)
+    }
+
+    func innerGap(for monitor: Monitor, workspaceId: WorkspaceDescriptor.ID? = nil) -> CGFloat {
+        innerGap(for: monitor, scale: backingScaleFactor(for: monitor), workspaceId: workspaceId)
+    }
+
+    func innerGap(
+        for monitor: Monitor, scale: CGFloat, workspaceId: WorkspaceDescriptor.ID? = nil
+    ) -> CGFloat {
+        if usesImmersiveLayout(on: monitor, workspaceId: workspaceId) { return 0 }
         let key = InnerGapCacheEntry.Key(
             monitor: monitor, scale: scale, revision: settings.layoutConfigurationRevision,
             runtimeGap: workspaceManager.gaps
@@ -26,16 +46,14 @@ extension WMController {
 
     func innerGap(for workspaceId: WorkspaceDescriptor.ID) -> CGFloat {
         guard let monitor = workspaceManager.monitor(for: workspaceId) else {
-            return CGFloat(workspaceManager.gaps)
+            return immersiveWorkspaceIds.contains(workspaceId) ? 0 : CGFloat(workspaceManager.gaps)
         }
-        return innerGap(for: monitor)
+        return innerGap(for: monitor, workspaceId: workspaceId)
     }
 
-    func resolvedDwindleSettings(for monitor: Monitor) -> ResolvedDwindleSettings {
-        resolvedDwindleSettings(for: monitor, scale: backingScaleFactor(for: monitor))
-    }
-
-    func resolvedDwindleSettings(for monitor: Monitor, scale: CGFloat) -> ResolvedDwindleSettings {
+    func resolvedDwindleSettings(
+        for monitor: Monitor, scale: CGFloat? = nil, workspaceId: WorkspaceDescriptor.ID? = nil
+    ) -> ResolvedDwindleSettings {
         let resolved = settings.dwindle.resolved(for: monitor)
         return ResolvedDwindleSettings(
             smartSplit: resolved.smartSplit,
@@ -43,14 +61,24 @@ extension WMController {
             splitWidthMultiplier: resolved.splitWidthMultiplier,
             singleWindowFit: resolved.singleWindowFit,
             useGlobalGaps: resolved.useGlobalGaps,
-            innerGap: max(resolved.innerGap, borderClearance(scale: scale))
+            innerGap: usesImmersiveLayout(on: monitor, workspaceId: workspaceId)
+                ? 0 : max(resolved.innerGap, borderClearance(scale: scale ?? backingScaleFactor(for: monitor)))
         )
     }
 
     func layoutFrames(
         for monitor: Monitor,
-        scale: CGFloat
+        scale: CGFloat,
+        workspaceId: WorkspaceDescriptor.ID? = nil
     ) -> MonitorLayoutFrames {
+        if usesImmersiveLayout(on: monitor, workspaceId: workspaceId) {
+            let frame = monitor.hasNotch ? computeWorkingArea(
+                parentArea: monitor.visibleFrame,
+                scale: scale,
+                struts: workspaceBarReservedInsets(for: monitor)
+            ) : monitor.frame
+            return MonitorLayoutFrames(workingFrame: frame, borderSafeFillFrame: frame, fullscreenLayoutFrame: frame)
+        }
         let key = MonitorLayoutCacheEntry.Key(
             monitor: monitor, scale: scale, revision: settings.layoutConfigurationRevision
         )
@@ -112,17 +140,19 @@ extension WMController {
     }
 
     func niriInteractionGeometry(
-        for monitor: Monitor
+        for monitor: Monitor,
+        workspaceId: WorkspaceDescriptor.ID? = nil
     ) -> NiriInteractionGeometry {
-        niriInteractionGeometry(for: monitor, scale: backingScaleFactor(for: monitor))
+        niriInteractionGeometry(for: monitor, scale: backingScaleFactor(for: monitor), workspaceId: workspaceId)
     }
 
     func niriInteractionGeometry(
         for monitor: Monitor,
-        scale: CGFloat
+        scale: CGFloat,
+        workspaceId: WorkspaceDescriptor.ID? = nil
     ) -> NiriInteractionGeometry {
-        let gap = innerGap(for: monitor, scale: scale)
-        let frames = layoutFrames(for: monitor, scale: scale)
+        let gap = innerGap(for: monitor, scale: scale, workspaceId: workspaceId)
+        let frames = layoutFrames(for: monitor, scale: scale, workspaceId: workspaceId)
         return NiriInteractionGeometry(
             workingFrame: niriWorkingFrame(frames.workingFrame, roomGapLimits: frames.roomGapLimits, gap: gap),
             innerGap: gap,
@@ -135,12 +165,8 @@ extension WMController {
         return layoutFrames(for: monitor, scale: scale).workingFrame
     }
 
-    func niriWorkingFrame(for monitor: Monitor) -> CGRect {
-        let scale = backingScaleFactor(for: monitor)
-        let frames = layoutFrames(for: monitor, scale: scale)
-        return niriWorkingFrame(
-            frames.workingFrame, roomGapLimits: frames.roomGapLimits, gap: innerGap(for: monitor, scale: scale)
-        )
+    func niriWorkingFrame(for monitor: Monitor, workspaceId: WorkspaceDescriptor.ID? = nil) -> CGRect {
+        niriInteractionGeometry(for: monitor, workspaceId: workspaceId).workingFrame
     }
 
     func niriWorkingFrame(

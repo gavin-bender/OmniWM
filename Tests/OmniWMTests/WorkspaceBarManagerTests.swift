@@ -762,7 +762,7 @@ final class WorkspaceBarManagerTests: XCTestCase {
         )
     }
 
-    func testBlackBackgroundTracksManagedFullscreenOnItsDisplay() async throws {
+    func testImmersiveBarFadesIndependentlyOfManagedFullscreen() async throws {
         let builtIn = Monitor(
             id: monitor.id, displayId: monitor.displayId,
             frame: monitor.frame, visibleFrame: CGRect(x: 0, y: 0, width: 1920, height: 1026),
@@ -817,10 +817,19 @@ final class WorkspaceBarManagerTests: XCTestCase {
             XCTAssertEqual(frame?.minY, builtIn.frame.maxY - 44 - expectedExtension, line: line)
         }
 
+        _ = manager.setInteractionMonitor(builtIn.id)
+        controller.settings.workspaceBar.solidBlackBackgroundInFullscreen = true
+        controller.settings.workspaceBar.hideItemsInFullscreen = true
         window.sizingMode = .fullscreen
         assertBackground(.transparent)
         let bar = try XCTUnwrap(barManager.barsByMonitor[builtIn.id])
         let otherBar = try XCTUnwrap(barManager.barsByMonitor[external.id])
+        XCTAssertTrue(bar.model.showsItems(in: .all))
+        XCTAssertFalse(barManager.needsFullscreenItemHoverMouseMoves)
+        XCTAssertTrue(controller.immersiveWorkspaceIds.isEmpty)
+
+        XCTAssertTrue(controller.toggleImmersiveMode())
+        assertBackground(.solidBlack)
         XCTAssertTrue(barManager.needsFullscreenItemHoverMouseMoves)
         XCTAssertTrue(otherBar.model.showsItems(in: .all))
         XCTAssertFalse(bar.model.showsItems(in: .all))
@@ -863,34 +872,107 @@ final class WorkspaceBarManagerTests: XCTestCase {
         barManager.revealedMenuMonitors = []
         host.closePopout(animated: false)
         XCTAssertFalse(bar.model.showsItems(in: .all))
-        controller.settings.workspaceBar.hideItemsInFullscreen = false
-        assertBackground(.transparent)
-        XCTAssertTrue(bar.model.showsItems(in: .all))
-        XCTAssertFalse(barManager.needsFullscreenItemHoverMouseMoves)
-        controller.settings.workspaceBar.hideItemsInFullscreen = true
-        controller.settings.workspaceBar.solidBlackBackgroundInFullscreen = true
-        assertBackground(.solidBlack)
-        manager.setWindowMinimized(true, token: token)
-        assertBackground(.transparent)
-        manager.setWindowMinimized(false, token: token)
-        assertBackground(.solidBlack)
         window.sizingMode = .normal
-        assertBackground(.transparent)
-        XCTAssertTrue(bar.model.showsItems(in: .all))
+        assertBackground(.solidBlack)
+        window.sizingMode = .fullscreen
+        assertBackground(.solidBlack)
 
         barManager.motionPolicy.animationsEnabled = true
         barManager.motionPolicy.animationSpeed = 4
-        window.sizingMode = .fullscreen
-        assertBackground(.solidBlack)
         XCTAssertEqual(bar.model.snapshot.baseBackgroundStyle, .transparent)
-        window.sizingMode = .normal
+        XCTAssertTrue(controller.toggleImmersiveMode())
         barManager.apply(WorldView(controller: controller).barSurfaces())
+        XCTAssertTrue(bar.model.showsItems(in: .all))
+        XCTAssertFalse(barManager.needsFullscreenItemHoverMouseMoves)
+        XCTAssertEqual(window.sizingMode, .fullscreen)
         XCTAssertEqual(bar.model.snapshot.fullscreenBackgroundExtension, 0)
         XCTAssertEqual(bar.model.displayedFullscreenBackgroundExtension, 10)
         XCTAssertEqual(bar.primary.lastAppliedFrame?.minY, builtIn.visibleFrame.maxY)
         try await Task.sleep(for: .milliseconds(250))
         XCTAssertEqual(bar.model.displayedFullscreenBackgroundExtension, 0)
         XCTAssertEqual(bar.primary.lastAppliedFrame?.minY, builtIn.frame.maxY - 44)
+    }
+
+    func testImmersiveBarRevealsAtTopEdgeOnNotchlessDisplay() throws {
+        let display = Monitor(
+            id: monitor.id, displayId: monitor.displayId,
+            frame: CGRect(x: 1920, y: 0, width: 1920, height: 1080),
+            visibleFrame: CGRect(x: 1920, y: 48, width: 1920, height: 1008),
+            hasNotch: false, name: "External"
+        )
+        controller.workspaceManager.applyMonitorConfigurationChange([display])
+        let workspace = try XCTUnwrap(controller.workspaceManager.activeWorkspace(on: display.id))
+        let tiled = WindowToken(pid: 962_002, windowId: 962_102)
+        _ = WindowAdmissionTestSupport.track(tiled, in: workspace.id, controller: controller)
+        let shell = ShellWidgetHost.shellDirectory(in: controller.settings.settingsFileURL.deletingLastPathComponent())
+        try Data("""
+        profiles.default.leading = []
+        profiles.default.center = []
+        profiles.default.trailing = []
+        [profiles.default.workspaceBar]
+        position = "left"
+        fullWidth = false
+        """.utf8).write(to: shell.appendingPathComponent("shell.toml"))
+        let outside = display.frame.center
+        var pointer = outside
+        controller.currentMouseLocation = { pointer }
+        let barManager = makeManager()
+        barManager.frameApplier = { panel, frame in panel.setFrame(frame, display: false) }
+        defer { barManager.cleanup() }
+
+        XCTAssertTrue(controller.toggleImmersiveMode())
+        XCTAssertFalse(controller.allowsNativeFullscreenFrameFallback(for: tiled))
+        let layout = controller.layoutRefreshController.buildMonitorSnapshot(for: display, workspaceId: workspace.id)
+        XCTAssertEqual(layout.workingFrame, display.frame)
+        XCTAssertEqual(layout.tabbedWorkingFrame, display.frame)
+        XCTAssertEqual(layout.fullscreenLayoutFrame, display.frame)
+        let world = WorldView(controller: controller)
+        barManager.apply(world.barSurfaces())
+
+        let bar = try XCTUnwrap(barManager.barsByMonitor[display.id])
+        let panel = bar.primary.panel
+        XCTAssertTrue(bar.model.isRetracted)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertTrue(panel.ignoresMouseEvents)
+        XCTAssertEqual(bar.primary.lastAppliedFrame?.maxY, display.frame.maxY)
+        XCTAssertEqual(bar.primary.lastAppliedFrame?.width, display.frame.width)
+        XCTAssertTrue(barManager.needsFullscreenItemHoverMouseMoves)
+
+        pointer = CGPoint(x: display.frame.midX, y: display.frame.maxY - 5)
+        barManager.handleAutoHideMouseMoved(at: pointer)
+        XCTAssertFalse(panel.isVisible)
+        pointer.y = display.frame.maxY
+        barManager.handleAutoHideMouseMoved(at: pointer)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertFalse(bar.model.isRetracted)
+        XCTAssertFalse(panel.ignoresMouseEvents)
+        XCTAssertTrue(bar.model.showsItems(in: .all))
+
+        pointer = panel.frame.center
+        barManager.handleAutoHideMouseMoved(at: pointer)
+        XCTAssertTrue(panel.isVisible)
+        let host = try XCTUnwrap(barManager.shellHost)
+        host.popout = ShellPopout(
+            widget: "test", key: ShellBarKey(monitor: display.id),
+            anchor: ShellAnchor(frame: panel.frame, level: .statusBar),
+            screen: try XCTUnwrap(NSScreen.main), resources: host.resources, directories: [],
+            tracksDismissal: false, onDismiss: {}
+        )
+        barManager.updateOpenWidgetBar()
+        pointer = outside
+        barManager.handleAutoHideMouseMoved(at: pointer)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertTrue(bar.model.showsItems(in: .all))
+        host.closePopout(animated: false)
+        XCTAssertTrue(bar.model.isRetracted)
+        XCTAssertFalse(panel.isVisible)
+
+        XCTAssertTrue(controller.toggleImmersiveMode())
+        XCTAssertTrue(controller.allowsNativeFullscreenFrameFallback(for: tiled))
+        barManager.apply(world.barSurfaces())
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertEqual(bar.model.snapshot.orientation, .vertical)
+        XCTAssertEqual(controller.workspaceBarPresentation(for: display).position, .left)
     }
 
     func testRevealAndFullscreenVisibilityLeaveTheMenuBarHoldAlone() throws {

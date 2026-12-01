@@ -214,7 +214,10 @@ final class WorkspaceSwipePreview {
         capture.clear()
     }
 
-    func begin(source: [Item], destination: [Item], monitor: Monitor, workingFrame: CGRect? = nil) -> Bool {
+    func begin(
+        source: [Item], destination: [Item], monitor: Monitor, workingFrame: CGRect? = nil,
+        sourceImmersive: Bool = false, destinationImmersive: Bool = false
+    ) -> Bool {
         guard panel == nil, hasCaptureAccess() else { return false }
         guard let wallpaperImage = backdrop.image(for: monitor) else {
             backdrop.clear()
@@ -241,10 +244,10 @@ final class WorkspaceSwipePreview {
         let scale = Self.scale(for: monitor)
         root.addSublayer(makeWallpaperLayer(wallpaperImage, monitor: monitor, frame: frame))
         let (sourceLayer, sourceBorderLayer) = makeWorkspaceLayer(
-            source, monitor: monitor, frame: frame, scale: scale, image: wallpaperImage
+            source, monitor: monitor, frame: frame, scale: scale, image: sourceImmersive ? nil : wallpaperImage
         )
         let (destinationLayer, destinationBorderLayer) = makeWorkspaceLayer(
-            destination, monitor: monitor, frame: frame, scale: scale, image: wallpaperImage
+            destination, monitor: monitor, frame: frame, scale: scale, image: destinationImmersive ? nil : wallpaperImage
         )
         destinationLayer.isHidden = true
         sourceSnapshotLayer = makeSourceSnapshotLayer(in: sourceLayer)
@@ -271,7 +274,10 @@ final class WorkspaceSwipePreview {
         return true
     }
 
-    func replace(source: [Item], destination: [Item], monitor: Monitor, workingFrame: CGRect? = nil) -> Bool {
+    func replace(
+        source: [Item], destination: [Item], monitor: Monitor, workingFrame: CGRect? = nil,
+        sourceImmersive: Bool = false, destinationImmersive: Bool = false
+    ) -> Bool {
         guard let root = panel?.contentView?.layer, hasCaptureAccess(),
               let wallpaperImage = backdrop.image(for: monitor)
         else { return false }
@@ -292,10 +298,10 @@ final class WorkspaceSwipePreview {
         CATransaction.setCompletionBlock { withExtendedLifetime(previous) {} }
         let scale = Self.scale(for: monitor)
         let (sourceLayer, sourceBorderLayer) = makeWorkspaceLayer(
-            source, monitor: monitor, frame: frame, scale: scale, image: wallpaperImage
+            source, monitor: monitor, frame: frame, scale: scale, image: sourceImmersive ? nil : wallpaperImage
         )
         let (destinationLayer, destinationBorderLayer) = makeWorkspaceLayer(
-            destination, monitor: monitor, frame: frame, scale: scale, image: wallpaperImage
+            destination, monitor: monitor, frame: frame, scale: scale, image: destinationImmersive ? nil : wallpaperImage
         )
         destinationLayer.isHidden = true
         self.sourceLayer?.removeFromSuperlayer()
@@ -359,13 +365,17 @@ final class WorkspaceSwipePreview {
 
 extension WorkspaceSwipePreview {
     private func makeWorkspaceLayer(
-        _ items: [Item], monitor: Monitor, frame: CGRect, scale: CGFloat, image: CGImage
+        _ items: [Item], monitor: Monitor, frame: CGRect, scale: CGFloat, image: CGImage?
     ) -> (layer: CALayer, border: CALayer?) {
         let layer = CALayer()
         var borderLayer: CALayer?
         layer.frame = CGRect(origin: .zero, size: frame.size)
         layer.masksToBounds = true
-        layer.addSublayer(makeWallpaperLayer(image, monitor: monitor, frame: frame))
+        if let image {
+            layer.addSublayer(makeWallpaperLayer(image, monitor: monitor, frame: frame))
+        } else {
+            layer.backgroundColor = NSColor.black.cgColor
+        }
         for item in items {
             guard let preview = capture.preview(for: item.handle) else { continue }
             let content = Content(

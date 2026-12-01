@@ -327,9 +327,32 @@ extension WMController {
         (topBarMode.map { $0 == .omniWM } ?? resolved.enabled) && !hiddenWorkspaceBarMonitorIds.contains(monitor.id)
     }
 
+    func desktopWorkspace(on monitor: Monitor) -> WorkspaceDescriptor? {
+        guard workspaceManager.spaceTopology.isDisplayShowingFullscreenSpace(on: monitor) != true else { return nil }
+        return workspaceManager.activeWorkspaceOrFirst(on: monitor.id)
+    }
+
+    func isImmersive(on monitor: Monitor) -> Bool {
+        !immersiveWorkspaceIds.isEmpty && desktopWorkspace(on: monitor).map { immersiveWorkspaceIds.contains($0.id) } == true
+    }
+
+    func workspaceBarPresentation(for monitor: Monitor) -> ResolvedBarSettings {
+        var resolved = settings.workspaceBar.resolved(for: monitor)
+        if !monitor.hasNotch, isImmersive(on: monitor) {
+            resolved.position = .overlappingMenuBar
+            resolved.fullWidth = true
+            resolved.notchMode = .off
+            resolved.fullWidthNotchMode = .off
+            resolved.yOffset = 0
+            resolved.yieldToNativeMenuBar = false
+        }
+        return resolved
+    }
+
     func isWorkspaceBarConfiguredVisible(on monitor: Monitor, resolved: ResolvedBarSettings) -> Bool {
         guard isWorkspaceBarEnabled(on: monitor, resolved: resolved) else { return false }
         return topBarMode == .omniWM || !resolved.autoHide || isWorkspaceBarRevealHeld
+            || isImmersive(on: monitor)
             || workspaceBarManager.hasOpenBarWidget(on: monitor.id)
             || workspaceBarManager.isPointerRevealed(on: monitor.id)
     }
@@ -342,6 +365,7 @@ extension WMController {
 
     func canAutoHideWorkspaceBar(on monitor: Monitor, resolved: ResolvedBarSettings) -> Bool {
         topBarMode != .omniWM && resolved.autoHide && isWorkspaceBarEnabled(on: monitor, resolved: resolved)
+            && !isImmersive(on: monitor)
             && !isWorkspaceBarSuppressedByNativeFullscreen(on: monitor, resolved: resolved)
     }
 

@@ -30,7 +30,9 @@ extension DwindleLayoutHandler {
             plannedSeq: refreshInput.plannedSeq,
             preferredFocusToken: controller.workspaceManager.rememberedTiledFocusToken(in: wsId),
             preferredHideSide: controller.layoutRefreshController.preferredHideSide(for: monitor),
-            settings: controller.resolvedDwindleSettings(for: monitor, scale: refreshInput.monitor.scale),
+            settings: controller.resolvedDwindleSettings(
+                for: monitor, scale: refreshInput.monitor.scale, workspaceId: wsId
+            ),
             isActiveWorkspace: refreshInput.isActiveWorkspace
         )
     }
