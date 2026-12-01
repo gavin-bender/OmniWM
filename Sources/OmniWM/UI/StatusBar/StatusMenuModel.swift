@@ -92,8 +92,24 @@ final class StatusMenuModel {
     var hasVisiblePrimaryRows: Bool {
         if canShowHiddenIcons, isMenuItemVisible(.hiddenIcons) { return true }
         if checkForUpdatesAction != nil, isMenuItemVisible(.checkForUpdates) { return true }
-        return [StatusMenuItem.settings, .appRules, .openShellFolder]
+        return [StatusMenuItem.immersiveFullscreen, .settings, .appRules, .openShellFolder]
             .contains { isMenuItemVisible($0) }
+    }
+
+    var immersiveFullscreenState: Bool? {
+        guard let controller, controller.isEnabled, !controller.isOverviewOpen(),
+              let token = controller.workspaceManager.selectedManagedToken,
+              let entry = controller.workspaceManager.entry(for: token),
+              entry.mode == .tiling, entry.workspaceId == controller.activeWorkspace()?.id,
+              entry.target.hostedMetadata?.role.parent == nil,
+              controller.isManagedWindowDisplayable(entry)
+        else { return nil }
+        return WorldView(controller: controller).isWindowFullscreenInLayout(entry)
+    }
+
+    func toggleImmersiveFullscreen() {
+        guard immersiveFullscreenState != nil else { return }
+        _ = controller?.commandHandler.performCommand(.fullscreen(.managed))
     }
 
     var hasVisiblePageRows: Bool {

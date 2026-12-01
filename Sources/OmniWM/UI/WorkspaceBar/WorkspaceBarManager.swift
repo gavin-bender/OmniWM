@@ -213,6 +213,20 @@ final class WorkspaceBarManager {
         guard instance.updateMonitor(monitor, screen: screen) else { return false }
 
         instance.updateSnapshot(snapshot)
+        let geometry = WorkspaceBarGeometry.resolve(monitor: monitor, resolved: resolved, isVisible: true)
+        let canFadeGap = motionPolicy.animationsEnabled
+            && geometry.fullscreenBackgroundExtension(monitor: monitor, resolved: resolved) > 0
+        instance.updateFullscreenBackgroundExtension(
+            fadeDuration: canFadeGap ? WorkspaceBarView.fullscreenFadeDuration(at: motionPolicy.animationSpeed) : 0
+        ) { [weak self, weak instance] in
+            guard let self, let instance, barsByMonitor[instance.monitorId] === instance, let settings else { return }
+            let monitor = instance.monitor
+            updateBarFrameAndPosition(
+                for: monitor, resolved: settings.workspaceBar.resolved(for: monitor),
+                snapshot: instance.model.snapshot, instance: instance
+            )
+            rebuildAutoHideTargets()
+        }
         instance.applyCurrentAppearance()
         instance.applyPanelSettings(resolved: resolved)
         updateBarFrameAndPosition(for: monitor, resolved: resolved, snapshot: snapshot, instance: instance)
@@ -285,7 +299,6 @@ final class WorkspaceBarManager {
         autoHideDelays.cancelAll()
         autoHideTargets = []
         handleAutoHideMouseMoved(at: .zero)
-        controller?.mouseEventHandler.reconcileMouseMoveSubscription()
         notificationBadgeTargetsByMonitor.removeAll()
         hoverPreview?.dismiss()
         dragController.cancel()
@@ -297,6 +310,7 @@ final class WorkspaceBarManager {
         for monitorId in Array(barsByMonitor.keys) {
             removeBarForMonitor(monitorId)
         }
+        controller?.mouseEventHandler.reconcileMouseMoveSubscription()
         updateWallpaperMonitoring()
         if !keepingShell {
             stopShellHost()
@@ -327,7 +341,10 @@ final class WorkspaceBarManager {
             updateIslandView(instance.primary, model: instance.model, slice: .all, monitorId: instance.monitorId)
             removeSecondaryPanel(from: instance)
             let length = resolved.fullWidth ? 0 : instance.measuredLength(for: snapshot, slice: .all)
-            let frame = geometry.frame(fittingLength: length, monitor: monitor, resolved: resolved)
+            var frame = geometry.frame(fittingLength: length, monitor: monitor, resolved: resolved)
+            let backgroundExtension = instance.model.displayedFullscreenBackgroundExtension
+            frame.origin.y -= backgroundExtension
+            frame.size.height += backgroundExtension
             let zones = geometry.zones(frame: frame, monitor: monitor, resolved: resolved)
             if instance.model.zones != zones {
                 instance.model.zones = zones

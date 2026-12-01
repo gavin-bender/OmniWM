@@ -88,8 +88,9 @@ extension WorkspaceBarManager {
         let changed = revealedMenuMonitors.symmetricDifference(revealed)
         revealedMenuMonitors = revealed
         for bar in lastBars where changed.contains(bar.monitor.id) {
-            applyVisibility(bar.visible, on: bar.monitor.id)
+            applyVisibility(bar.visible, on: bar.monitor.id, pointer: pointer)
         }
+        updateFullscreenItemHover(at: pointer)
     }
 }
 

@@ -192,6 +192,17 @@ struct StatusMenuPrimaryView: View {
                 MenuDivider()
             }
             if model.hasVisiblePrimaryRows {
+                if model.isMenuItemVisible(.immersiveFullscreen) {
+                    let fullscreen = model.immersiveFullscreenState
+                    MenuActionRow(
+                        icon: fullscreen == true ? "arrow.down.right.and.arrow.up.left" : StatusMenuItem.immersiveFullscreen.icon,
+                        label: fullscreen == true
+                            ? String(localized: "Exit Immersive Fullscreen") : StatusMenuItem.immersiveFullscreen.title
+                    ) {
+                        model.toggleImmersiveFullscreen()
+                    }
+                    .disabled(fullscreen == nil)
+                }
                 if model.canShowHiddenIcons, model.isMenuItemVisible(.hiddenIcons) {
                     MenuActionRow(
                         icon: StatusMenuItem.hiddenIcons.icon,

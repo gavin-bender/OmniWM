@@ -31,7 +31,7 @@ extension WorkspaceBarManager {
     func shellSnapshot(for bar: DesiredBarSurface) -> WorkspaceBarSnapshot {
         var snapshot = bar.snapshot.replacingShellWidgets(shellHost?.slots(for: bar.monitor.id) ?? [])
         snapshot.barShader = shellHost?.config.barShader
-        if snapshot.backgroundStyle == .transparent, let shellHost, shellHost.config.desktopThemeName != nil {
+        if snapshot.baseBackgroundStyle == .transparent, let shellHost, shellHost.config.desktopThemeName != nil {
             snapshot.barContrast = shellHost.resources.transparentBarPalette.barContrast
         }
         return snapshot
@@ -190,7 +190,7 @@ extension WorkspaceBarManager {
                 self?.shellDragChanged(request)
             },
             onPopoutChange: { [weak self] in
-                self?.refreshAutoHide()
+                self?.updateOpenWidgetBar()
             },
             onTitleDemandChange: { demands in
                 AppAXContextRegistry.setWindowTitleNotifications(demands)

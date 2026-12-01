@@ -86,6 +86,12 @@ struct WorkspaceBarGeometry: Equatable {
         return constrainedOriginY(top + CGFloat(resolved.yOffset), height: barHeight, screenFrame: monitor.frame)
     }
 
+    func fullscreenBackgroundExtension(monitor: Monitor, resolved: ResolvedBarSettings) -> CGFloat {
+        guard resolved.fullWidth, effectivePosition == .overlappingMenuBar else { return 0 }
+        let barBottom = Self.overMenuBarOriginY(monitor: monitor, resolved: resolved, barHeight: barHeight)
+        return max(0, barBottom - monitor.visibleFrame.maxY)
+    }
+
     static func constrainedOriginY(_ originY: CGFloat, height: CGFloat, screenFrame: CGRect) -> CGFloat {
         max(screenFrame.minY, min(originY, screenFrame.maxY - height))
     }

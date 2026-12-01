@@ -33,6 +33,7 @@ final class WorkspaceBarHostingView: NSHostingView<WorkspaceBarView> {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
+        guard rootView.model.showsItems(in: rootView.slice) else { return nil }
         if let event = NSApp.currentEvent, event.type == .leftMouseDown,
            event.modifierFlags.contains(.command), panel?.widgetProfile?() != nil,
            slot(at: convert(point, from: superview)) != nil { return self }

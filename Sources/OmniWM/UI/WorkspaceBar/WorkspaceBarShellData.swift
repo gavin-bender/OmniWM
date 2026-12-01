@@ -62,7 +62,7 @@ extension ShellBarStyle {
             reveal: settings.resolvedRevealModifier.rawValue,
             opacity: resolved.backgroundOpacity,
             transparent: resolved.transparentBackground,
-            solidBlack: resolved.solidBlackBackground,
+            solidBlack: snapshot.solidBlackBackground,
             accentColor: hex(resolved.accentColor),
             textColor: hex(resolved.textColor),
             statsButton: resolved.systemStatsButton,

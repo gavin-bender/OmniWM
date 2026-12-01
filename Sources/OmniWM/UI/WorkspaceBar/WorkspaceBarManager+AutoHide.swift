@@ -8,13 +8,31 @@ extension WorkspaceBarManager {
         !autoHideTargets.isEmpty
     }
 
+    var needsFullscreenItemHoverMouseMoves: Bool {
+        barsByMonitor.values.contains { $0.model.snapshot.hideItemsUntilHovered }
+    }
+
     func isPointerRevealed(on monitorId: Monitor.ID) -> Bool {
         autoHideState.revealed.contains(monitorId)
+    }
+
+    func hasOpenBarWidget(on monitorId: Monitor.ID) -> Bool {
+        guard let key = shellHost?.popout?.key else { return false }
+        return key.placement == .bar && key.monitor == monitorId
+    }
+
+    func updateOpenWidgetBar() {
+        for instance in barsByMonitor.values {
+            instance.model.hasOpenWidget = hasOpenBarWidget(on: instance.monitorId)
+        }
+        refreshAutoHide()
+        controller?.requestWorkspaceBarRefresh()
     }
 
     func handleAutoHideMouseMoved(at pointer: CGPoint) {
         let pointer = controller?.pointerEdgeBarrier.workspaceBarPointer(pointer) ?? pointer
         handleShellEdgeHover(at: pointer)
+        updateFullscreenItemHover(at: pointer)
         guard needsAutoHideMouseMoves || !autoHideState.revealed.isEmpty || !autoHideDelays.pendingIds.isEmpty
         else { return }
         let desired = autoHideState.desired(targets: autoHideTargets, pointer: pointer)
@@ -38,6 +56,20 @@ extension WorkspaceBarManager {
         }
         if changed {
             controller?.requestWorkspaceBarRefresh()
+        }
+    }
+
+    func updateFullscreenItemHover(at pointer: CGPoint) {
+        for instance in barsByMonitor.values where instance.model.snapshot.hideItemsUntilHovered {
+            let id = instance.monitorId
+            if revealedMenuMonitors.contains(id), let bar = lastBars.first(where: { $0.monitor.id == id }) {
+                applyVisibility(bar.visible, on: id, pointer: pointer)
+            }
+            let hovered = Set<WorkspaceBarIslandSlice>([instance.primary, instance.secondary].compactMap { island in
+                guard let island, island.panel.isVisible, island.containsPointer(pointer) else { return nil }
+                return island.slice
+            })
+            if instance.model.hoveredSlices != hovered { instance.model.hoveredSlices = hovered }
         }
     }
 
@@ -72,8 +104,7 @@ extension WorkspaceBarManager {
                 || (renamePanel?.isVisible == true && renameMonitorId == instance.monitorId)
                 || hoverPreview?.visibleTarget.map { instance.monitor.frame.contains($0.attachment.anchor) } == true
                 || popupFrames.contains { instance.monitor.frame.contains($0.center) }
-                || (shellHost?.popout?.key.placement == .bar
-                    && shellHost?.popout?.key.monitor == instance.monitorId)
+                || hasOpenBarWidget(on: instance.monitorId)
         }
         handleAutoHideMouseMoved(at: controller.currentMouseLocation())
     }
@@ -100,11 +131,18 @@ extension WorkspaceBarManager {
         }
     }
 
-    func applyVisibility(_ visible: Bool, on monitorId: Monitor.ID) {
+    func applyVisibility(_ visible: Bool, on monitorId: Monitor.ID, pointer: CGPoint? = nil) {
         guard let instance = barsByMonitor[monitorId] else { return }
-        let panels = [instance.primary.panel, instance.secondary?.panel].compactMap { $0 }
-        let visible = visible && !(revealedMenuMonitors.contains(monitorId) && monitorsYieldingToMenuBar.contains(monitorId))
-        for panel in panels where panel.isVisible != visible {
+        let islands = [instance.primary, instance.secondary].compactMap { $0 }
+        let hasOpenWidget = hasOpenBarWidget(on: monitorId)
+        instance.model.hasOpenWidget = hasOpenWidget
+        let yieldsToMenuBar = revealedMenuMonitors.contains(monitorId) && monitorsYieldingToMenuBar.contains(monitorId)
+        let pointerKeepsBarVisible = yieldsToMenuBar && instance.model.snapshot.hideItemsUntilHovered
+            && (pointer ?? controller?.currentMouseLocation()).map { point in
+                islands.contains(where: { $0.containsPointer(point) })
+            } == true
+        let visible = visible && (hasOpenWidget || !yieldsToMenuBar || pointerKeepsBarVisible)
+        for panel in islands.map(\.panel) where panel.isVisible != visible {
             if visible { panel.orderFrontRegardless() } else { panel.orderOut(nil) }
         }
         if !visible { closeShellSystemStats(on: monitorId) }

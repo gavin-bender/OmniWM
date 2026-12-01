@@ -32,15 +32,35 @@ struct WorkspaceBarView: View {
             zones: model.zones,
             position: model.position,
             darkWallpaper: model.darkWallpaper[slice],
+            showsItems: model.showsItems(in: slice),
             animationsEnabled: motionPolicy.animationsEnabled,
             animationSpeed: motionPolicy.animationSpeed,
             shellSurface: shellSurface,
             shaderBackground: shaderBackground
         )
+        .padding(.bottom, model.displayedFullscreenBackgroundExtension)
+        .background(alignment: .bottom) {
+            Color.black
+                .opacity(model.snapshot.fullscreenBackgroundExtension > 0 ? 1 : 0)
+                .animation(
+                    Self.fullscreenFade(enabled: motionPolicy.animationsEnabled, at: motionPolicy.animationSpeed),
+                    value: model.snapshot.fullscreenBackgroundExtension > 0
+                )
+                .frame(height: model.displayedFullscreenBackgroundExtension)
+                .allowsHitTesting(false)
+        }
     }
 }
 
 extension WorkspaceBarView {
+    static func fullscreenFadeDuration(at speed: Double) -> Double {
+        0.22 / speed
+    }
+
+    static func fullscreenFade(enabled: Bool, at speed: Double) -> Animation? {
+        enabled ? .easeInOut(duration: fullscreenFadeDuration(at: speed)) : nil
+    }
+
     static func contentThickness(forBarHeight barHeight: CGFloat) -> CGFloat {
         max(16, barHeight - 4) + 4
     }
@@ -78,6 +98,7 @@ private struct WorkspaceBarContentView: View {
     var zones: WorkspaceBarZones?
     var position: WorkspaceBarPosition?
     var darkWallpaper: Bool?
+    var showsItems = true
     let animationsEnabled: Bool
     var animationSpeed = 1.0
     var shellSurface: ((String) -> NSView?)?
@@ -89,18 +110,36 @@ private struct WorkspaceBarContentView: View {
     private var barShape: UnevenRoundedRectangle {
         WorkspaceBarView.barShape(
             joinedAt: hiddenBarJoinEdge,
-            radius: zones != nil || snapshot.backgroundStyle == .solidBlack ? 0 : WorkspaceBarGeometry.cornerRadius
+            radius: zones != nil || snapshot.baseBackgroundStyle == .solidBlack ? 0 : WorkspaceBarGeometry.cornerRadius
         )
     }
 
     var body: some View {
         let thickness = WorkspaceBarView.contentThickness(forBarHeight: snapshot.barHeight)
         widgets
+            .opacity(showsItems ? 1 : 0)
+            .animation(
+                WorkspaceBarView.fullscreenFade(enabled: animationsEnabled, at: animationSpeed),
+                value: showsItems
+            )
+            .allowsHitTesting(showsItems)
+            .accessibilityHidden(!showsItems)
             .frame(
                 width: snapshot.orientation.isVertical ? thickness : nil,
                 height: snapshot.orientation.isVertical ? nil : thickness
             )
-            .background { background }
+            .background {
+                ZStack {
+                    background
+                    Color.black
+                        .opacity(snapshot.fullscreenBlackBackground ? 1 : 0)
+                        .animation(
+                            WorkspaceBarView.fullscreenFade(enabled: animationsEnabled, at: animationSpeed),
+                            value: snapshot.fullscreenBlackBackground
+                        )
+                        .allowsHitTesting(false)
+                }
+            }
             .animation(
                 animationsEnabled && hiddenBarJoinEdge == nil ? .easeOut(duration: 0.12) : nil,
                 value: hiddenBarJoinEdge
@@ -143,7 +182,7 @@ private struct WorkspaceBarContentView: View {
 
     @ViewBuilder
     private var background: some View {
-        let style = snapshot.backgroundStyle
+        let style = snapshot.baseBackgroundStyle
         let outline = style.outline(contrast: colorSchemeContrast, colorScheme: colorScheme)
         if style == .transparent {
             if darkWallpaper != false, snapshot.barContrast != nil || position?.usesNotch == true {

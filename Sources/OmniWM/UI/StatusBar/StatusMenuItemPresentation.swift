@@ -6,6 +6,7 @@ import SwiftUI
 extension StatusMenuItem {
     var title: String {
         switch self {
+        case .immersiveFullscreen: String(localized: "Immersive Fullscreen")
         case .hiddenIcons: String(localized: "Show Hidden Icons")
         case .settings: String(localized: "Settings")
         case .appRules: String(localized: "App Rules")
@@ -20,6 +21,7 @@ extension StatusMenuItem {
 
     var icon: String {
         switch self {
+        case .immersiveFullscreen: "arrow.up.left.and.arrow.down.right"
         case .hiddenIcons: "eye"
         case .settings: "gearshape"
         case .appRules: "slider.horizontal.3"

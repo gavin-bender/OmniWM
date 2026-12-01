@@ -59730,6 +59730,7 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dölj tomma arbetsytor"
+    "Hide Bar Items in OmniWM Fullscreen" : {},
           }
         },
         "es" : {
@@ -64868,6 +64869,7 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Εικόνες"
+    "Immersive Fullscreen" : {},
           }
         },
         "es" : {
@@ -120538,6 +120540,7 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Visa flytande fönster"
+    "Show bar items while the pointer is over the bar." : {},
           }
         },
         "es" : {
@@ -123766,6 +123769,7 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Vissa skärmar delar fortfarande en kant. I den rekommenderade trappan möts skärmarna bara i hörnen."
+    "Solid Black Background in OmniWM Fullscreen" : {},
           }
         },
         "es" : {
@@ -139695,6 +139699,7 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bruk gjeldende størrelse: %1$lld × %2$lld px"
+    "Use a solid black workspace bar on the display showing an OmniWM fullscreen window." : {},
           }
         },
         "sv" : {
@@ -164640,6 +164645,7 @@
     "Launcher Entry" : {
 
     },
+    "Exit Immersive Fullscreen" : {},
     "Loading CLI tools…" : {
 
     },

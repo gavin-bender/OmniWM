@@ -86,6 +86,22 @@ final class FullscreenToggleRaiseTests: XCTestCase {
         }
     }
 
+    func testStatusMenuTogglesImmersiveFullscreen() throws {
+        for usesDwindle in [false, true] {
+            let fixture = try usesDwindle ? makeDwindleFixture() : makeNiriFixture()
+            let controller = fixture.controller
+            let model = StatusMenuModel(settings: controller.settings, controller: controller)
+            let blocker = try LayoutRefreshTestSupport.block(controller, in: fixture.workspaceId, reason: .layoutCommand)
+            defer { LayoutRefreshTestSupport.unblock(controller, blocker: blocker) }
+
+            XCTAssertEqual(model.immersiveFullscreenState, false)
+            model.toggleImmersiveFullscreen()
+            XCTAssertEqual(model.immersiveFullscreenState, true)
+            model.toggleImmersiveFullscreen()
+            XCTAssertEqual(model.immersiveFullscreenState, false)
+        }
+    }
+
     private func toggleFullscreen(_ fixture: Fixture) throws -> RefreshPostLayoutAction {
         XCTAssertEqual(fixture.controller.commandHandler.performCommand(.fullscreen(.managed)), .executed)
         XCTAssertTrue(fixture.recorder.operations.isEmpty)

@@ -50,7 +50,7 @@ enum ShellSettingsPreview {
         } ?? CGFloat(resolved.height)
         let snapshot = WorkspaceBarSnapshot(
             projection: .init(items: [], scratchpads: []), backgroundOpacity: resolved.backgroundOpacity,
-            barHeight: height
+            solidBlackBackground: resolved.solidBlackBackground, barHeight: height
         )
         return ShellBarStyle(resolved, settings: isolated, snapshot: snapshot)
     }

@@ -30,11 +30,13 @@ extension SettingsExport {
         var revealHoldMilliseconds: Double
         var yieldToNativeMenuBar = false
         var hideInNativeFullscreen: Bool
+        var hideItemsInFullscreen: Bool
         var height: Double
         var backgroundOpacity: Double
         var inactiveIconOpacity: Double?
         var transparentBackground: Bool
         var solidBlackBackground: Bool
+        var solidBlackBackgroundInFullscreen: Bool
         var showItemBackgrounds: Bool
         var showAccentHighlights: Bool
         var xOffset: Double
@@ -82,11 +84,15 @@ extension SettingsExport.WorkspaceBar {
         revealHoldMilliseconds = try container.decode(Double.self, forKey: .revealHoldMilliseconds)
         yieldToNativeMenuBar = try container.decode(.yieldToNativeMenuBar, or: defaults.yieldToNativeMenuBar)
         hideInNativeFullscreen = try container.decode(Bool.self, forKey: .hideInNativeFullscreen)
+        hideItemsInFullscreen = try container.decode(.hideItemsInFullscreen, or: defaults.hideItemsInFullscreen)
         height = try container.decode(Double.self, forKey: .height)
         backgroundOpacity = try container.decode(Double.self, forKey: .backgroundOpacity)
         inactiveIconOpacity = try container.decodeIfPresent(Double.self, forKey: .inactiveIconOpacity)
         transparentBackground = try container.decode(.transparentBackground, or: defaults.transparentBackground)
         solidBlackBackground = try container.decode(.solidBlackBackground, or: defaults.solidBlackBackground)
+        solidBlackBackgroundInFullscreen = try container.decode(
+            .solidBlackBackgroundInFullscreen, or: defaults.solidBlackBackgroundInFullscreen
+        )
         showItemBackgrounds = try container.decode(.showItemBackgrounds, or: defaults.showItemBackgrounds)
         showAccentHighlights = try container.decode(.showAccentHighlights, or: defaults.showAccentHighlights)
         xOffset = try container.decode(Double.self, forKey: .xOffset)
@@ -117,11 +123,13 @@ extension SettingsExport.WorkspaceBar {
             revealModifier: .off,
             revealHoldMilliseconds: 200,
             hideInNativeFullscreen: false,
+            hideItemsInFullscreen: true,
             height: 24.0,
             backgroundOpacity: 0.1,
             inactiveIconOpacity: nil,
             transparentBackground: false,
             solidBlackBackground: false,
+            solidBlackBackgroundInFullscreen: false,
             showItemBackgrounds: true,
             showAccentHighlights: true,
             xOffset: 0.0,

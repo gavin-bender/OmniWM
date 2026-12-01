@@ -253,6 +253,8 @@ struct WorkspaceBarProfileOverride: Equatable {
     var systemStatsButton: Bool?
     var yieldToNativeMenuBar: Bool?
     var hideInNativeFullscreen: Bool?
+    var hideItemsInFullscreen: Bool?
+    var solidBlackBackgroundInFullscreen: Bool?
     var notificationBadges: WorkspaceBarNotificationBadgeMode?
     var notificationBadgeRefreshIntervalSeconds: Double?
     var autoHideRevealDelayMilliseconds: Double?
@@ -276,7 +278,9 @@ struct WorkspaceBarProfileOverride: Equatable {
         ("hoverPreviewsEnabled", \.hoverPreviewsEnabled),
         ("systemStatsButton", \.systemStatsButton),
         ("yieldToNativeMenuBar", \.yieldToNativeMenuBar),
-        ("hideInNativeFullscreen", \.hideInNativeFullscreen)
+        ("hideInNativeFullscreen", \.hideInNativeFullscreen),
+        ("hideItemsInFullscreen", \.hideItemsInFullscreen),
+        ("solidBlackBackgroundInFullscreen", \.solidBlackBackgroundInFullscreen)
     ]
 
     static let numberKeys: [BarNumberKey<WorkspaceBarProfileOverride>] = [

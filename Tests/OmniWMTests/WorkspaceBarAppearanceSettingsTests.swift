@@ -13,9 +13,12 @@ final class WorkspaceBarAppearanceSettingsTests: XCTestCase {
         XCTAssertFalse(export.workspaceBar.solidBlackBackground)
         XCTAssertTrue(export.workspaceBar.showItemBackgrounds)
         XCTAssertTrue(export.workspaceBar.showAccentHighlights)
+        XCTAssertTrue(export.workspaceBar.hideItemsInFullscreen)
 
         export.workspaceBar.transparentBackground = true
         export.workspaceBar.solidBlackBackground = true
+        export.workspaceBar.solidBlackBackgroundInFullscreen = true
+        export.workspaceBar.hideItemsInFullscreen = false
         export.workspaceBar.showItemBackgrounds = false
         export.workspaceBar.showAccentHighlights = false
         export.workspaceBar.inactiveIconOpacity = 0.25
@@ -30,6 +33,8 @@ final class WorkspaceBarAppearanceSettingsTests: XCTestCase {
         let decoded = try SettingsTOMLCodec.decode(data)
         XCTAssertTrue(decoded.workspaceBar.transparentBackground)
         XCTAssertTrue(decoded.workspaceBar.solidBlackBackground)
+        XCTAssertTrue(decoded.workspaceBar.solidBlackBackgroundInFullscreen)
+        XCTAssertFalse(decoded.workspaceBar.hideItemsInFullscreen)
         XCTAssertFalse(decoded.workspaceBar.showItemBackgrounds)
         XCTAssertFalse(decoded.workspaceBar.showAccentHighlights)
         XCTAssertEqual(decoded.workspaceBar.inactiveIconOpacity, 0.25)
@@ -41,6 +46,7 @@ final class WorkspaceBarAppearanceSettingsTests: XCTestCase {
             .split(separator: "\n", omittingEmptySubsequences: false)
             .filter {
                 !$0.contains("inactiveIconOpacity") &&
+                    !$0.contains("hideItemsInFullscreen") &&
                     !$0.contains("transparentBackground") &&
                     !$0.contains("solidBlackBackground") &&
                     !$0.contains("showItemBackgrounds") &&
@@ -54,6 +60,8 @@ final class WorkspaceBarAppearanceSettingsTests: XCTestCase {
         XCTAssertNil(result.migratedData)
         XCTAssertFalse(result.export.workspaceBar.transparentBackground)
         XCTAssertFalse(result.export.workspaceBar.solidBlackBackground)
+        XCTAssertFalse(result.export.workspaceBar.solidBlackBackgroundInFullscreen)
+        XCTAssertTrue(result.export.workspaceBar.hideItemsInFullscreen)
         XCTAssertTrue(result.export.workspaceBar.showItemBackgrounds)
         XCTAssertTrue(result.export.workspaceBar.showAccentHighlights)
         XCTAssertNil(result.export.workspaceBar.inactiveIconOpacity)

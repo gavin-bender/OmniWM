@@ -72,4 +72,10 @@ final class WorkspaceBarIslandPanel {
         lastAppliedFrame = frame
         lastObservedFrame = panel.frame
     }
+
+    func containsPointer(_ point: CGPoint) -> Bool {
+        let frame = panel.frame
+        return frame.contains(point)
+            || (!frame.isEmpty && point.y == frame.maxY && (frame.minX ..< frame.maxX).contains(point.x))
+    }
 }

@@ -132,10 +132,14 @@ struct WorldView {
     func barSurfaces() -> [DesiredBarSurface] {
         guard controller.hasWorkspaceBarDataConsumers else { return [] }
         let settings = controller.settings
+        let blackBackgroundEnabled = settings.workspaceBar.resolvedSolidBlackBackgroundInFullscreen
+        let hideItemsEnabled = settings.workspaceBar.resolvedHideItemsInFullscreen
         var bars: [DesiredBarSurface] = []
         for monitor in controller.workspaceManager.monitors {
             let resolved = settings.workspaceBar.resolved(for: monitor)
             let geometry = WorkspaceBarGeometry.resolve(monitor: monitor, resolved: resolved, isVisible: true)
+            let managedFullscreen = (blackBackgroundEnabled || hideItemsEnabled) && isShowingManagedFullscreen(on: monitor)
+            let blackInFullscreen = blackBackgroundEnabled && managedFullscreen
             let projection = controller.workspaceBarProjection(
                 for: monitor,
                 projection: resolved.projectionOptions
@@ -150,6 +154,10 @@ struct WorldView {
                         backgroundOpacity: resolved.backgroundOpacity,
                         transparentBackground: resolved.transparentBackground,
                         solidBlackBackground: resolved.solidBlackBackground,
+                        fullscreenBlackBackground: blackInFullscreen,
+                        fullscreenBackgroundExtension: blackInFullscreen
+                            ? geometry.fullscreenBackgroundExtension(monitor: monitor, resolved: resolved) : 0,
+                        hideItemsUntilHovered: hideItemsEnabled && managedFullscreen,
                         barHeight: geometry.barHeight,
                         orientation: resolved.position.orientation,
                         secureInputActive: controller.isSecureInputIndicated,
@@ -162,6 +170,18 @@ struct WorldView {
             )
         }
         return bars
+    }
+
+    private func isShowingManagedFullscreen(on monitor: Monitor) -> Bool {
+        let manager = controller.workspaceManager
+        guard spaceTopology.isDisplayShowingFullscreenSpace(on: monitor) != true,
+              let workspace = manager.activeWorkspace(on: monitor.id)
+        else { return false }
+
+        return manager.tiledEntries(in: workspace.id).contains { entry in
+            isWindowFullscreenInLayout(entry) && isManagedWindowDisplayable(entry)
+                && !manager.isInactiveTabMember(entry.token, in: workspace.id)
+        }
     }
 
     func niriColumnSummaries() -> [WorkspaceDescriptor.ID: NiriColumnSummary] {

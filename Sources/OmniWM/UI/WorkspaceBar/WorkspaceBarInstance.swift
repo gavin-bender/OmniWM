@@ -14,6 +14,7 @@ final class WorkspaceBarInstance {
     var secondary: WorkspaceBarIslandPanel?
     var monitor: Monitor
     private var measuredLengths: [WorkspaceBarIslandSlice: CGFloat] = [:]
+    private var fullscreenBackgroundCollapse: Task<Void, Never>?
     var screenDisplayId: CGDirectDisplayID?
 
     init(
@@ -102,6 +103,23 @@ final class WorkspaceBarInstance {
         guard model.snapshot != snapshot else { return }
         model.snapshot = snapshot
         measuredLengths = [:]
+    }
+
+    func updateFullscreenBackgroundExtension(fadeDuration: Double, onCollapse: @escaping @MainActor () -> Void) {
+        let target = model.snapshot.fullscreenBackgroundExtension
+        if target > 0 || fadeDuration == 0 {
+            fullscreenBackgroundCollapse?.cancel()
+            fullscreenBackgroundCollapse = nil
+            model.displayedFullscreenBackgroundExtension = target
+        } else if model.displayedFullscreenBackgroundExtension > 0, fullscreenBackgroundCollapse == nil {
+            fullscreenBackgroundCollapse = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(fadeDuration)) } catch { return }
+                guard let self, !Task.isCancelled else { return }
+                fullscreenBackgroundCollapse = nil
+                model.displayedFullscreenBackgroundExtension = 0
+                onCollapse()
+            }
+        }
     }
 
     func updateMonitor(_ monitor: Monitor, screen: NSScreen?) -> Bool {

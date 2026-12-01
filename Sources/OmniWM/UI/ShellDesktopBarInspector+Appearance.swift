@@ -48,6 +48,11 @@ extension ShellDesktopBarInspector {
                 "solidBlackBackground", value: style?.settings.solidBlackBackground ?? bar.solidBlackBackground
             ))
             .help("Fill the workspace bar with fully opaque black, overriding the tint, material, and border.")
+            Toggle("Solid Black Background in OmniWM Fullscreen", isOn: binding(
+                "solidBlackBackgroundInFullscreen",
+                value: style?.solidBlackBackgroundInFullscreen ?? bar.solidBlackBackgroundInFullscreen
+            ))
+            .help("Use a solid black workspace bar on the display showing an OmniWM fullscreen window.")
             Toggle("Show Accent Highlights", isOn: binding(
                 "showAccentHighlights", value: style?.settings.showAccentHighlights ?? bar.showAccentHighlights
             ))

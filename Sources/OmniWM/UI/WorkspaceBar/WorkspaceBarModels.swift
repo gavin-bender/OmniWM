@@ -137,7 +137,10 @@ struct WorkspaceBarSnapshot: Equatable {
     let showLabels: Bool
     let backgroundOpacity: Double
     let transparentBackground: Bool
-    let solidBlackBackground: Bool
+    private let configuredSolidBlackBackground: Bool
+    let fullscreenBlackBackground: Bool
+    let fullscreenBackgroundExtension: CGFloat
+    let hideItemsUntilHovered: Bool
     let barHeight: CGFloat
     let orientation: WorkspaceBarOrientation
     let secureInputActive: Bool
@@ -155,6 +158,9 @@ struct WorkspaceBarSnapshot: Equatable {
         transparentBackground: Bool = false,
         solidBlackBackground: Bool = false,
         barHeight: CGFloat,
+        fullscreenBlackBackground: Bool = false,
+        fullscreenBackgroundExtension: CGFloat = 0,
+        hideItemsUntilHovered: Bool = false,
         orientation: WorkspaceBarOrientation = .horizontal,
         secureInputActive: Bool = false,
         keyboardMode: KeyboardModeKind = .normal,
@@ -168,7 +174,10 @@ struct WorkspaceBarSnapshot: Equatable {
         self.showLabels = showLabels
         self.backgroundOpacity = backgroundOpacity
         self.transparentBackground = transparentBackground
-        self.solidBlackBackground = solidBlackBackground
+        configuredSolidBlackBackground = solidBlackBackground
+        self.fullscreenBlackBackground = fullscreenBlackBackground
+        self.fullscreenBackgroundExtension = fullscreenBackgroundExtension
+        self.hideItemsUntilHovered = hideItemsUntilHovered
         self.barHeight = barHeight
         self.orientation = orientation
         self.secureInputActive = secureInputActive
@@ -196,7 +205,15 @@ struct WorkspaceBarSnapshot: Equatable {
     }
 
     var backgroundStyle: BackgroundStyle {
-        if solidBlackBackground { return .solidBlack }
+        fullscreenBlackBackground ? .solidBlack : baseBackgroundStyle
+    }
+
+    var solidBlackBackground: Bool {
+        configuredSolidBlackBackground || fullscreenBlackBackground
+    }
+
+    var baseBackgroundStyle: BackgroundStyle {
+        if configuredSolidBlackBackground { return .solidBlack }
         if transparentBackground { return .transparent }
         if let barFill { return .palette(fill: barFill, border: barBorder) }
         return .material
@@ -208,7 +225,10 @@ struct WorkspaceBarSnapshot: Equatable {
             showLabels: showLabels,
             backgroundOpacity: backgroundOpacity,
             transparentBackground: transparentBackground,
-            solidBlackBackground: solidBlackBackground,
+            solidBlackBackground: configuredSolidBlackBackground,
+            fullscreenBlackBackground: fullscreenBlackBackground,
+            fullscreenBackgroundExtension: fullscreenBackgroundExtension,
+            hideItemsUntilHovered: hideItemsUntilHovered,
             barHeight: barHeight,
             orientation: orientation,
             secureInputActive: secureInputActive,
@@ -240,7 +260,15 @@ final class WorkspaceBarModel {
     var darkWallpaper: [WorkspaceBarIslandSlice: Bool] = [:]
     var zones: WorkspaceBarZones?
 
+    var hoveredSlices: Set<WorkspaceBarIslandSlice> = []
+    var hasOpenWidget = false
+    var displayedFullscreenBackgroundExtension: CGFloat
     init(snapshot: WorkspaceBarSnapshot) {
         self.snapshot = snapshot
     }
+        displayedFullscreenBackgroundExtension = snapshot.fullscreenBackgroundExtension
+    }
+
+    func showsItems(in slice: WorkspaceBarIslandSlice) -> Bool {
+        hasOpenWidget || !snapshot.hideItemsUntilHovered || hoveredSlices.contains(slice)
 }

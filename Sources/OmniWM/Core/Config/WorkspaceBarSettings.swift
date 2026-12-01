@@ -126,6 +126,10 @@ final class WorkspaceBarSettings {
         didSet { onChange?() }
     }
 
+    var hideItemsInFullscreen = WorkspaceBarSettings.defaults.hideItemsInFullscreen {
+        didSet { onChange?() }
+    }
+
     var height = WorkspaceBarSettings.defaults.height {
         didSet { onChange?() }
     }
@@ -150,6 +154,10 @@ final class WorkspaceBarSettings {
     }
 
     var solidBlackBackground = WorkspaceBarSettings.defaults.solidBlackBackground {
+        didSet { onChange?() }
+    }
+
+    var solidBlackBackgroundInFullscreen = WorkspaceBarSettings.defaults.solidBlackBackgroundInFullscreen {
         didSet { onChange?() }
     }
 
@@ -244,11 +252,13 @@ extension WorkspaceBarSettings {
         )
         yieldToNativeMenuBar = bar.yieldToNativeMenuBar
         hideInNativeFullscreen = bar.hideInNativeFullscreen
+        hideItemsInFullscreen = bar.hideItemsInFullscreen
         height = bar.height
         backgroundOpacity = bar.backgroundOpacity
         inactiveIconOpacity = bar.inactiveIconOpacity
         transparentBackground = bar.transparentBackground
         solidBlackBackground = bar.solidBlackBackground
+        solidBlackBackgroundInFullscreen = bar.solidBlackBackgroundInFullscreen
         showItemBackgrounds = bar.showItemBackgrounds
         showAccentHighlights = bar.showAccentHighlights
         xOffset = bar.xOffset
@@ -287,6 +297,16 @@ extension WorkspaceBarSettings {
     var resolvedHideInNativeFullscreen: Bool {
         access(keyPath: \.profileOverride)
         return _profileOverride?.hideInNativeFullscreen ?? hideInNativeFullscreen
+    }
+
+    var resolvedHideItemsInFullscreen: Bool {
+        access(keyPath: \.profileOverride)
+        return _profileOverride?.hideItemsInFullscreen ?? hideItemsInFullscreen
+    }
+
+    var resolvedSolidBlackBackgroundInFullscreen: Bool {
+        access(keyPath: \.profileOverride)
+        return _profileOverride?.solidBlackBackgroundInFullscreen ?? solidBlackBackgroundInFullscreen
     }
 
     var resolvedNotificationBadges: WorkspaceBarNotificationBadgeMode {

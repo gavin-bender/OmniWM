@@ -52,7 +52,7 @@ final class WorkspaceBarWallpaperSamples {
 extension WorkspaceBarManager {
     func updateWallpaperMonitoring() {
         guard let shellHost,
-              barsByMonitor.values.contains(where: { $0.model.snapshot.backgroundStyle == .transparent })
+              barsByMonitor.values.contains(where: { $0.model.snapshot.baseBackgroundStyle == .transparent })
         else {
             wallpaperRefresh?.cancel()
             wallpaperRefresh = nil
@@ -96,7 +96,7 @@ extension WorkspaceBarManager {
         var values: [ShellBarKey: Bool] = [:]
         var widgets: [ShellBarKey: [String: Bool]] = [:]
         var visible = Set<ShellBarKey>()
-        for instance in barsByMonitor.values where instance.model.snapshot.backgroundStyle == .transparent {
+        for instance in barsByMonitor.values where instance.model.snapshot.baseBackgroundStyle == .transparent {
             let panels = [instance.primary, instance.secondary].compactMap { $0 }.filter { $0.panel.isVisible }
             let monitor = instance.monitor
             var darkWallpaper: [WorkspaceBarIslandSlice: Bool] = [:]
