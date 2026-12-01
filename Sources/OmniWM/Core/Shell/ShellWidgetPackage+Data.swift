@@ -257,6 +257,11 @@ extension ShellWidgetPackage {
                 next.appearance.map { $0.write(into: &writer) } ?? writer.null()
             }
         }
+        if changed & ShellDataKey.logoLight.bit != 0 {
+            setValue(instance, .logoLight) { writer in
+                next.logoLight.map { writer.bool($0) } ?? writer.null()
+            }
+        }
         if changed & ShellDataKey.lyrics.bit != 0 {
             setValue(instance, .lyrics) { writer in next.lyrics.map { $0.write(into: &writer) } ?? writer.null() }
         }

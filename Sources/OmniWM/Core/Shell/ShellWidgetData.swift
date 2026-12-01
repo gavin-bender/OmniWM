@@ -59,6 +59,7 @@ enum ShellDataKey: String, CaseIterable, Sendable {
     case thermalPressure
     case focusSymbol
     case focusModes
+    case logoLight
 
     private static let order = allCases
     static let table = order.map(\.rawValue).joined(separator: "\n")
@@ -171,6 +172,7 @@ struct ShellWidgetData: Equatable, Sendable {
     var thermal: ShellThermal?
     var networkHistory: ShellNetworkHistory?
     var appearance: ShellAppearance?
+    var logoLight: Bool?
     var lyrics: ShellLyrics?
     var spectrum: ShellSpectrum?
     var vars: [String: String] = [:]
@@ -218,6 +220,7 @@ extension ShellWidgetData {
             | Self.changed(.thermal, when: thermal != previous.thermal)
             | Self.changed(.networkHistory, when: networkHistory != previous.networkHistory)
             | Self.changed(.appearance, when: appearance != previous.appearance)
+            | Self.changed(.logoLight, when: logoLight != previous.logoLight)
             | Self.changed(.lyrics, when: lyrics != previous.lyrics)
             | Self.changed(.spectrum, when: spectrum != previous.spectrum)
             | Self.changed(.vars, when: vars != previous.vars)

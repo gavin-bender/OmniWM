@@ -120,6 +120,16 @@ local function overview(ctx)
                     color = "secondaryForeground" } } },
         look.button("chevron.right", "appearance settings",
             { w = 36, h = 36, help = omniwm.l10n("Appearance Settings…") }) }
+    local logoLight = ctx.data.logoLight
+    if logoLight ~= nil then
+        rows[#rows + 1] = card{ hover = look.hover, onClick = "logo-light toggle",
+            ui.row{ w = INNER, gap = 8,
+                look.glyph{ name = "applelogo", w = 22, h = 16,
+                    color = if logoLight then "accent" else "secondaryForeground" },
+                look.text{ text = omniwm.l10n("Apple Logo Light"), size = 13, grow = 1 },
+                look.text{ text = if logoLight then omniwm.l10n("On") else omniwm.l10n("Off"), size = 13,
+                    color = "secondaryForeground" } } }
+    end
     local charge = battery.model(ctx)
     if charge then
         rows[#rows + 1] = card{ hover = look.hover, onClick = charge.settings,

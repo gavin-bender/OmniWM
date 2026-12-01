@@ -658,6 +658,7 @@ export type Data = {
     thermal: { cpu: number?, gpu: number?, gpuName: string?, sustained: number? }?,
     networkHistory: { down: { number }, up: { number }, received: number, sent: number }?,
     appearance: ("light" | "dark")?,
+    logoLight: boolean?,
     lyrics: Lyrics?,
     spectrum: { access: "unknown" | "granted" | "denied", bars: { number }, bpm: number? }?,
     tempo: number?,

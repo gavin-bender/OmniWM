@@ -1000,6 +1000,17 @@
         }
       }
     },
+    "Apple Logo Light" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Logo Light"
+          }
+        }
+      }
+    },
     "Appearance Settings…" : {
       "extractionState" : "manual",
       "localizations" : {

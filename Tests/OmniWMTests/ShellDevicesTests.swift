@@ -331,6 +331,39 @@ final class ShellDevicesTests: XCTestCase {
         XCTAssertTrue(widget.strings().contains("dark"))
     }
 
+    func testLogoLightPublishesTheModeReadBackFromTheSystem() {
+        @MainActor final class Hardware {
+            var enabled: Bool? = false
+            var acceptsChanges = true
+        }
+        let hardware = Hardware()
+        let light = ShellLogoLight(read: { hardware.enabled }, set: { next in
+            if hardware.acceptsChanges { hardware.enabled = next }
+            return true
+        })
+        let feed = ShellDataFeed(devices: ShellDevices(logoLight: light), deliver: { _ in })
+        defer { feed.stop() }
+        feed.start()
+        XCTAssertNil(feed.current.logoLight)
+        let reading = read([.logoLight])
+        feed.setDemand(reading.deps, cadence: reading.cadence)
+        XCTAssertEqual(feed.current.logoLight, false)
+
+        light.toggle()
+        XCTAssertEqual(feed.current.logoLight, true)
+        light.toggle()
+        XCTAssertEqual(feed.current.logoLight, false)
+        hardware.acceptsChanges = false
+        light.toggle()
+        XCTAssertEqual(feed.current.logoLight, false)
+        hardware.enabled = nil
+        light.toggle()
+        XCTAssertNil(feed.current.logoLight)
+
+        XCTAssertEqual(ShellAction("logo-light toggle"), .toggleLogoLight)
+        XCTAssertNil(ShellAction("logo-light set"))
+    }
+
     func testSessionActionsParseAndOnlyTheConfirmedOnesAskLoginWindow() {
         for command in ShellSessionCommand.allCases {
             XCTAssertEqual(ShellAction("session \(command.rawValue)"), .session(command))

@@ -1416,6 +1416,29 @@ final class ShellBundledWidgetTests: XCTestCase {
         }
     }
 
+    func testControlCenterShowsLogoLightBelowDarkModeWhenAvailable() throws {
+        let base = try fullData().filter { Self.essentials.contains($0.0) }
+        for enabled in [nil, false, true] as [Bool?] {
+            let logoData = enabled.map { enabled in [("logoLight", value { $0.bool(enabled) })] } ?? []
+            try renderStyle("default", widget: "control-center", data: base + logoData, inspect: { view, nodes, text in
+                guard view == OMNI_VIEW_POPOUT else { return }
+                let labels = nodes.map { text.string($0.text) }
+                let logo = labels.firstIndex(of: ShellLocalizer.string("Apple Logo Light", []))
+                let hasToggle = nodes.contains { text.string($0.action) == "logo-light toggle" }
+                XCTAssertEqual(hasToggle, enabled != nil)
+                guard let enabled else {
+                    XCTAssertNil(logo)
+                    return
+                }
+                let logoIndex = try XCTUnwrap(logo)
+                let darkMode = try XCTUnwrap(labels.firstIndex(of: ShellLocalizer.string("Dark Mode", [])))
+                XCTAssertLessThan(darkMode, logoIndex)
+                let status = labels.dropFirst(logoIndex + 1).first { !$0.isEmpty }
+                XCTAssertEqual(status, ShellLocalizer.string(enabled ? "On" : "Off", []))
+            })
+        }
+    }
+
     func testSystemStatsVariantsKeepReadableGaugeTextAndRenderWithMissingData() throws {
         let full = try fullData { $0.style.height = 32 }
         let variants = [full, full.filter { Self.essentials.contains($0.0) }]

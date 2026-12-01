@@ -115,6 +115,7 @@ enum ShellAction: Equatable, Sendable {
     case bluetooth(ShellBluetoothCommand)
     case session(ShellSessionCommand)
     case appearance(ShellAppearanceCommand)
+    case toggleLogoLight
     case widgetSettings(ShellWidgetSettingsDestination)
     case settings(ShellSettingsPane)
     case toggle(widget: String)
@@ -146,6 +147,7 @@ enum ShellAction: Equatable, Sendable {
         "wifi": { ShellWiFiCommand(words: $0).map(ShellAction.wifi) },
         "bluetooth": { ShellBluetoothCommand(words: $0).map(ShellAction.bluetooth) },
         "appearance": { ShellAppearanceCommand(words: $0).map(ShellAction.appearance) },
+        "logo-light": { $0 == ["toggle"] ? .toggleLogoLight : nil },
         "session": {
             ShellAwakeCommand(words: $0).map(ShellAction.awake)
                 ?? ShellSessionCommand(words: $0).map(ShellAction.session)

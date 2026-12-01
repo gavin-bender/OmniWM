@@ -25,6 +25,7 @@ final class ShellDevices {
     let user = UserMonitor()
     let thermal = ThermalMonitor()
     let appearance = AppearanceMonitor()
+    let logoLight: ShellLogoLight
     let brightness: ShellDisplayBrightness
     let spectrum: AudioSpectrumMonitor
 
@@ -32,11 +33,13 @@ final class ShellDevices {
         inputSource: InputSourceController = InputSourceController(),
         wifi: WiFiMonitor = WiFiMonitor(),
         brightness: ShellDisplayBrightness = ShellDisplayBrightness(),
+        logoLight: ShellLogoLight = ShellLogoLight(),
         spectrum: AudioSpectrumMonitor = AudioSpectrumMonitor()
     ) {
         self.inputSource = inputSource
         self.wifi = wifi
         self.brightness = brightness
+        self.logoLight = logoLight
         self.spectrum = spectrum
     }
 }
@@ -51,6 +54,7 @@ extension ShellDataFeed {
         listen(devices.user, !paused && demands(.user), into: \.user)
         listen(devices.thermal, !paused && demands(.thermal), into: \.thermal)
         listen(devices.appearance, !paused && demands(.appearance), into: \.appearance)
+        listen(devices.logoLight, !paused && demands(.logoLight), into: \.logoLight)
         listen(devices.brightness, !paused && demands(.brightness), into: \.brightness)
         listen(devices.spectrum, !paused && (demands(.spectrum) || demands(.tempo)), into: \.spectrum)
     }
@@ -64,6 +68,7 @@ extension ShellDataFeed {
         listen(devices.user, false, into: \.user)
         listen(devices.thermal, false, into: \.thermal)
         listen(devices.appearance, false, into: \.appearance)
+        listen(devices.logoLight, false, into: \.logoLight)
         listen(devices.brightness, false, into: \.brightness)
         listen(devices.spectrum, false, into: \.spectrum)
     }
