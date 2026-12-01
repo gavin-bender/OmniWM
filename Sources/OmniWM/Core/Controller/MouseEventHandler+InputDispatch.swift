@@ -403,6 +403,15 @@ extension MouseEventHandler {
             handleInputSuppressionBegan()
             return
         }
+        if snapshot.phaseRawValue == NSEvent.Phase.began.rawValue,
+           snapshot.contactSession?.isTouchScreen == true, let point = snapshot.directDisplayLocation,
+           Self.activeTouchCount(in: snapshot.touches) == 1,
+           let shellHost = controller?.workspaceBarManager.shellHost
+        {
+            shellHost.popout?.dismissOnOutsidePress(at: point)
+            shellHost.drawer?.dismissOnOutsidePress(at: point)
+            shellHost.dismissIslandDrawerOnOutsidePress(at: point)
+        }
         if handleDirectTouchDrag(snapshot) { return }
         guard shouldProcessGestureFrame(snapshot) else { return }
         if shouldBlockOwnWindowGestureInput(at: snapshot.location) {

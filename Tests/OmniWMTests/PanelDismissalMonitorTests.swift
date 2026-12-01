@@ -162,6 +162,27 @@ final class PanelDismissalMonitorTests: XCTestCase {
         XCTAssertEqual(dismissals, 1)
     }
 
+    func testScreenPointDismissalKeepsLiveOpenerClickable() {
+        let panel = makePanel()
+        var opener = CGRect(x: 300, y: 0, width: 40, height: 30)
+        let monitor = PanelDismissalMonitor()
+        var dismissals = 0
+        monitor.start(
+            panels: [panel], isExemptWindow: { _ in false },
+            isExemptPoint: { opener.contains($0) }, onDismiss: { dismissals += 1 }
+        )
+        defer { monitor.stop() }
+
+        let oldOpener = CGPoint(x: 320, y: 10)
+        monitor.handlePointer(location: oldOpener)
+        opener.origin.x = 500
+        monitor.handlePointer(location: CGPoint(x: 520, y: 10))
+        XCTAssertEqual(dismissals, 0)
+
+        monitor.handlePointer(location: oldOpener)
+        XCTAssertEqual(dismissals, 1)
+    }
+
     func testShadowMarginDismissesForLocalAndGlobalClicksWhileContentStaysOpen() throws {
         let panel = makePanel(x: 300)
         let monitor = PanelDismissalMonitor()

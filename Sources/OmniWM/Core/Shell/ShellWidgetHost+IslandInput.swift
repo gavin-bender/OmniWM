@@ -46,7 +46,8 @@ extension ShellWidgetHost {
     }
 
     func updateIslandInputMonitoring() {
-        let demanded = focusedSurface != nil || islandWindows.values.contains {
+        let drawerVisible = islandDrawer.flatMap { islandWindows[$0.monitor]?.panel.isVisible } == true
+        let demanded = drawerVisible || focusedSurface != nil || islandWindows.values.contains {
             $0.panel.isVisible && $0.hasOutsidePress
         }
         guard demanded else {
@@ -101,6 +102,14 @@ extension ShellWidgetHost {
         for island in islandWindows.values where !isPresentingPicker(on: island.surface) {
             island.outsidePress(at: point, event: event)
         }
+        dismissIslandDrawerOnOutsidePress(at: point)
+    }
+
+    func dismissIslandDrawerOnOutsidePress(at point: CGPoint) {
+        guard let open = islandDrawer, let island = islandWindows[open.monitor], island.panel.isVisible,
+              !islandDragging, !isPresentingPicker(on: island.surface), !island.contains(screenPoint: point)
+        else { return }
+        closeDrawer()
     }
 
     private nonisolated static func islandPressEvent(_ event: NSEvent) -> ShellEvent {

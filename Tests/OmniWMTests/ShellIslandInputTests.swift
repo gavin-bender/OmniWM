@@ -162,6 +162,32 @@ final class ShellIslandInputTests: XCTestCase {
         XCTAssertNil(host.islandInputMonitors)
     }
 
+    func testIslandDrawerDismissesOutsideWithoutConsumingThePress() throws {
+        let host = host(FocusPolicyEngine())
+        let fixture = try Fixture("return ui.box{w=40,h=20,onClick='island-input-button'}")
+        attach(fixture, to: host)
+        defer { host.closeDrawer()
+            host.closeIslands()
+        }
+        var drawer = ShellDrawerConfig(id: "shelf", edge: .top, widgets: [], hover: false)
+        drawer.island = true
+        host.config.drawers = [drawer]
+        fixture.show()
+        XCTAssertTrue(host.toggleDrawer(drawer.id, on: fixture.monitor.id))
+        XCTAssertNotNil(host.islandInputMonitors)
+
+        host.dismissIslandDrawerOnOutsidePress(at: fixture.screenPoint(CGPoint(x: 20, y: 10)))
+        XCTAssertEqual(host.islandDrawer?.id, drawer.id)
+
+        let outside = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: fixture.screenPoint(CGPoint(x: 80, y: 30)), modifierFlags: [],
+            timestamp: 1, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+        ))
+        XCTAssertTrue(host.handleIslandLocalPress(outside, generation: host.islandInputGeneration) === outside)
+        XCTAssertNil(host.islandDrawer)
+        XCTAssertNil(host.islandInputMonitors)
+    }
+
     private func attach(_ fixture: Fixture, to host: ShellWidgetHost) {
         host.config.island = ShellIslandConfig()
         host.islandWindows[fixture.monitor.id] = fixture.island

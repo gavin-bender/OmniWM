@@ -7,6 +7,7 @@ import OmniWMShellCore
 struct ShellPopoutDrawer {
     let placement: HiddenBarPanelPlacement
     let isExemptWindow: @MainActor (NSWindow) -> Bool
+    var isExemptPoint: (@MainActor (CGPoint) -> Bool)?
     let onJoin: @MainActor (HiddenBarPanelPlacement.Join?) -> Void
 }
 
@@ -126,6 +127,7 @@ final class ShellPopout {
             dismissal.start(
                 panels: [chrome.panel],
                 isExemptWindow: drawer.isExemptWindow,
+                isExemptPoint: drawer.isExemptPoint,
                 containsPanelPoint: { [weak self] panel, point in
                     self?.contains(screenPoint: point, in: panel) == true
                 },
@@ -141,8 +143,9 @@ final class ShellPopout {
     ) {
         dismissal.start(
             panels: [panel],
-            isExemptWindow: { [weak self] _ in
-                self?.dismissalAnchor.frame.contains(NSEvent.mouseLocation) == true
+            isExemptWindow: { _ in false },
+            isExemptPoint: { [weak self] point in
+                self?.dismissalAnchor.frame.contains(point) == true
             },
             containsPanelPoint: { [weak self] panel, point in
                 self?.contains(screenPoint: point, in: panel) ?? true
@@ -179,6 +182,10 @@ final class ShellPopout {
     func setCompanion(_ companion: ShellPopout?) {
         self.companion = companion
         dismissal.updatePanels([panel] + (companion.map { [$0.panel] } ?? []))
+    }
+
+    func dismissOnOutsidePress(at point: CGPoint) {
+        dismissal.handlePointer(location: point)
     }
 
     func contains(screenPoint point: CGPoint, in panel: NSPanel) -> Bool {

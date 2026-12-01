@@ -317,8 +317,8 @@ final class ShellSurfaceView: NSView {
         ShellFrameTrace.$context.withValue(trace, operation: body)
     }
 
-    func command(at event: NSEvent) -> String? {
-        surface?.command(at: location(of: event))
+    func command(atWindowPoint point: CGPoint) -> String? {
+        surface?.command(at: convert(point, from: nil))
     }
 
     private func location(of event: NSEvent) -> CGPoint {

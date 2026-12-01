@@ -126,6 +126,11 @@ extension WorkspaceBarManager {
         _ = host.togglePopout(of: widget, on: monitor, anchor: anchor, drawer: ShellPopoutDrawer(
             placement: placement,
             isExemptWindow: { [weak hiddenBar] in hiddenBar?.isExemptWindow($0) == true },
+            isExemptPoint: { [weak hiddenBar, weak panel] point in
+                if hiddenBar?.statusItems.containsStatusItem(at: point) == true { return true }
+                guard let panel, panel.isVisible, panel.frame.contains(point) else { return false }
+                return WorkspaceBarMenuButton.contains(windowPoint: panel.convertPoint(fromScreen: point), in: panel)
+            },
             onJoin: { [weak self] in self?.setHiddenBarJoin($0) }
         ))
     }

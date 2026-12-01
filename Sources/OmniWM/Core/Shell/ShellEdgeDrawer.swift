@@ -80,6 +80,10 @@ final class ShellEdgeDrawer {
         sections.first?.key.monitor
     }
 
+    func dismissOnOutsidePress(at point: CGPoint) {
+        dismissal.handlePointer(location: point)
+    }
+
     func section(widget: String, key: ShellBarKey) -> Section? {
         sections.first { $0.widget == widget && $0.key == key }
     }

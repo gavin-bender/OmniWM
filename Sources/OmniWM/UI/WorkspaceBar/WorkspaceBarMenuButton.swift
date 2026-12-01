@@ -6,14 +6,17 @@ import AppKit
 @MainActor
 enum WorkspaceBarMenuButton {
     static func contains(_ event: NSEvent?, in window: NSWindow) -> Bool {
-        guard let event, event.window === window,
-              let content = window.contentView
-        else { return false }
-        let point = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+        guard let event, event.window === window else { return false }
+        return contains(windowPoint: event.locationInWindow, in: window)
+    }
+
+    static func contains(windowPoint: CGPoint, in window: NSWindow) -> Bool {
+        guard let content = window.contentView else { return false }
+        let point = content.superview?.convert(windowPoint, from: nil) ?? windowPoint
         var view = content.hitTest(point)
         while let candidate = view {
             if let shell = candidate as? ShellSurfaceView {
-                return shell.command(at: event) == ShellRequest.statusMenuCommand
+                return shell.command(atWindowPoint: windowPoint) == ShellRequest.statusMenuCommand
             }
             view = candidate.superview
         }

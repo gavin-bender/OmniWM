@@ -163,6 +163,7 @@ extension ShellWidgetHost {
     private func openIslandDrawer(_ id: String, on monitor: Monitor.ID) -> Bool {
         guard islandData[ShellBarKey(monitor: monitor, placement: .island)] != nil else { return false }
         islandDrawer = (id, monitor)
+        updateIslandInputMonitoring()
         placeIslandRoot()
         onPopoutChange()
         return true
@@ -176,6 +177,7 @@ extension ShellWidgetHost {
     func closeDrawer(animated: Bool = true) {
         if islandDrawer != nil {
             islandDrawer = nil
+            updateIslandInputMonitoring()
             placeIslandRoot()
             onPopoutChange()
         }

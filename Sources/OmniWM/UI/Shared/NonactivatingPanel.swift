@@ -24,6 +24,7 @@ final class PanelDismissalMonitor {
 
     private var panels: [NSPanel] = []
     private var isExemptWindow: ((NSWindow) -> Bool)?
+    private var isExemptPoint: ((CGPoint) -> Bool)?
     private var containsPanelPoint: ((NSPanel, CGPoint) -> Bool)?
     private var onEscape: (() -> Void)?
     private var shouldHandleEscape: (() -> Bool)?
@@ -35,6 +36,7 @@ final class PanelDismissalMonitor {
     func start(
         panels: [NSPanel],
         isExemptWindow: @escaping (NSWindow) -> Bool,
+        isExemptPoint: ((CGPoint) -> Bool)? = nil,
         containsPanelPoint: ((NSPanel, CGPoint) -> Bool)? = nil,
         onEscape: (() -> Void)? = nil,
         shouldHandleEscape: (() -> Bool)? = nil,
@@ -44,6 +46,7 @@ final class PanelDismissalMonitor {
         stop()
         self.panels = panels
         self.isExemptWindow = isExemptWindow
+        self.isExemptPoint = isExemptPoint
         self.containsPanelPoint = containsPanelPoint
         self.onEscape = onEscape
         self.shouldHandleEscape = shouldHandleEscape
@@ -57,9 +60,11 @@ final class PanelDismissalMonitor {
         }
         let globalMouse = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown]
-        ) { [weak self] _ in
+        ) { [weak self] event in
+            let point = event.cgEvent?.location
             MainActor.assumeIsolated {
-                self?.handlePointer(location: NSEvent.mouseLocation)
+                let location = point.map { ScreenCoordinateSpace.toAppKit(point: $0) } ?? event.locationInWindow
+                self?.handlePointer(location: location)
             }
         }
         let globalKey = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -100,6 +105,7 @@ final class PanelDismissalMonitor {
         }
         panels = []
         isExemptWindow = nil
+        isExemptPoint = nil
         containsPanelPoint = nil
         onEscape = nil
         shouldHandleEscape = nil
@@ -115,18 +121,19 @@ final class PanelDismissalMonitor {
             }
             return false
         }
+        let location = event.window?.convertPoint(toScreen: event.locationInWindow) ?? event.locationInWindow
         guard let window = event.window else {
-            handlePointer(location: NSEvent.mouseLocation)
+            handlePointer(location: location)
             return false
         }
         if let panel = panels.first(where: { $0 === window }) {
-            if containsPointer(window.convertPoint(toScreen: event.locationInWindow), in: panel) {
+            if containsPointer(location, in: panel) {
                 return false
             }
             onDismiss?()
             return true
         }
-        if isExemptWindow?(window) == true {
+        if isExemptWindow?(window) == true || isExemptPoint?(location) == true {
             return false
         }
         onDismiss?()
@@ -134,7 +141,7 @@ final class PanelDismissalMonitor {
     }
 
     func handlePointer(location: CGPoint) {
-        guard !hasOwnedChildPresentation, !panels.isEmpty else { return }
+        guard !hasOwnedChildPresentation, !panels.isEmpty, isExemptPoint?(location) != true else { return }
         if !panels.contains(where: { containsPointer(location, in: $0) }) {
             onDismiss?()
         }
