@@ -107,6 +107,12 @@ extension SettingsExport {
         var vsCode = App()
         var cursor = App()
         var antigravity = App()
+        var obsidian = App()
+        var obsidianVault: String?
+        var xcode = App()
+        var chrome = App()
+        var liveXcode = false
+        var liveChrome = false
         var systemColors = DesktopThemeSystemColorSettings()
         var custom: [Custom] = []
 
@@ -126,6 +132,12 @@ extension SettingsExport {
             vsCode = try container.decodeIfPresent(App.self, forKey: .vsCode) ?? App()
             cursor = try container.decodeIfPresent(App.self, forKey: .cursor) ?? App()
             antigravity = try container.decodeIfPresent(App.self, forKey: .antigravity) ?? App()
+            obsidian = try container.decodeIfPresent(App.self, forKey: .obsidian) ?? App()
+            obsidianVault = try container.decodeIfPresent(String.self, forKey: .obsidianVault)
+            xcode = try container.decodeIfPresent(App.self, forKey: .xcode) ?? App()
+            chrome = try container.decodeIfPresent(App.self, forKey: .chrome) ?? App()
+            liveXcode = try container.decodeIfPresent(Bool.self, forKey: .liveXcode) ?? false
+            liveChrome = try container.decodeIfPresent(Bool.self, forKey: .liveChrome) ?? false
             systemColors = try container.decodeIfPresent(DesktopThemeSystemColorSettings.self, forKey: .systemColors)
                 ?? DesktopThemeSystemColorSettings()
             custom = try container.decodeIfPresent([Custom].self, forKey: .custom) ?? []

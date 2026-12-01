@@ -6,6 +6,78 @@ import AppKit
 import XCTest
 
 final class DesktopThemeAppTests: XCTestCase {
+    func testXcodeLiveImportUsesAStableNameForEachPalette() throws {
+        let light = AppThemePalette.Scheme(roles: [.background: .white], dark: false)
+        let dark = AppThemePalette.Scheme(roles: [.background: .black], dark: true)
+        let first = try DesktopXcodeTheme.liveImport(light)
+        let repeated = try DesktopXcodeTheme.liveImport(light)
+        XCTAssertEqual(first.name, repeated.name)
+        XCTAssertEqual(first.data, repeated.data)
+        XCTAssertNotEqual(try DesktopXcodeTheme.liveImport(dark).name, first.name)
+        let plist = try PropertyListSerialization.propertyList(from: first.data, format: nil) as? [String: Any]
+        XCTAssertEqual(plist?["DVTFontAndColorVersion"] as? Int, 1)
+    }
+
+    func testGeneratedDesktopThemeFilesFollowThePalette() throws {
+        let light = try XCTUnwrap(AppThemeColor(hex: "#f0e2d4"))
+        let dark = try XCTUnwrap(AppThemeColor(hex: "#1a2b3c"))
+        let palette = AppThemePalette(light: [.background: light], dark: [.background: dark])
+        let sandbox = try AppThemeSandbox()
+        defer { sandbox.remove() }
+        var engine = sandbox.engine(AppThemeFakeEnvironment())
+
+        func render(_ target: AppThemeTarget, dark: Bool) throws -> Data {
+            let output = try XCTUnwrap(target.outputs.first)
+            let job = AppThemeJob(palette: palette, dark: dark, appearanceChanged: true, targets: [target])
+            return try engine.render(output, job: job).after
+        }
+
+        let vault = sandbox.root.appendingPathComponent("Notes/.obsidian")
+        engine.policy = sandbox.policy.restricted(to: vault)
+        let obsidian = DesktopObsidianTheme.target(configDirectory: vault, palette: palette)
+        let snippet = try String(decoding: render(obsidian, dark: true), as: UTF8.self)
+        XCTAssertTrue(snippet.contains(".theme-light {\n  --background-primary: #f0e2d4;"))
+        XCTAssertTrue(snippet.contains(".theme-dark {\n  --background-primary: #1a2b3c;"))
+
+        let xcodeDirectory = sandbox.home.appendingPathComponent("Library/Developer/Xcode/UserData/FontAndColorThemes")
+        engine.policy = sandbox.policy.restricted(to: xcodeDirectory)
+        let xcode = try DesktopXcodeTheme.target(
+            directory: xcodeDirectory,
+            scheme: palette.dark,
+            dark: true,
+            modern: true
+        )
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: render(xcode, dark: true)) as? [String: Any])
+        XCTAssertEqual(json["fileVersion"] as? Int, 1)
+        let recipe = try XCTUnwrap(json["recipe"] as? [String: Any])
+        XCTAssertEqual(recipe["colorScheme"] as? String, "dark")
+        XCTAssertNotNil(recipe["background"])
+        let legacy = try DesktopXcodeTheme.target(
+            directory: xcodeDirectory, scheme: palette.light, dark: false, modern: false
+        )
+        let plist = try PropertyListSerialization.propertyList(from: render(legacy, dark: false), format: nil)
+        XCTAssertNotNil((plist as? [String: Any])?["DVTSourceTextBackground"])
+
+        engine.policy = sandbox.policy
+        let chrome = try DesktopChromeTheme.target(scheme: palette.dark)
+        let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: render(chrome, dark: true)) as? [String: Any])
+        XCTAssertEqual(manifest["manifest_version"] as? Int, 3)
+        let theme = try XCTUnwrap(manifest["theme"] as? [String: [String: [Int]]])
+        XCTAssertEqual(theme["colors"]?["toolbar"], [26, 43, 60])
+        XCTAssertNil(manifest["permissions"])
+    }
+
+    func testVaultThemeCannotWriteThroughAnExternalSnippetsSymlink() throws {
+        let sandbox = try AppThemeSandbox()
+        defer { sandbox.remove() }
+        let config = sandbox.root.appendingPathComponent("Notes/.obsidian")
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        let snippets = config.appendingPathComponent("snippets")
+        try FileManager.default.createSymbolicLink(at: snippets, withDestinationURL: sandbox.home)
+        let policy = sandbox.policy.restricted(to: config)
+        XCTAssertThrowsError(try policy.destination(for: snippets.appendingPathComponent("OmniWM Desktop.css").path))
+    }
+
     @MainActor
     func testLiveChatGPTImportsEachVariantOnceAndRetriesUnconfirmedUpdates() async throws {
         let window = DesktopThemeApps.ChatGPTWindowSession(.current)
@@ -113,10 +185,15 @@ final class DesktopThemeAppTests: XCTestCase {
 
     func testAppControlsDefaultOffAndRoundTrip() throws {
         var settings = SettingsExport.defaults()
+        XCTAssertFalse(settings.appTheming.liveXcode)
+        XCTAssertFalse(settings.appTheming.liveChrome)
         for app in DesktopThemeApp.allCases {
             XCTAssertFalse(settings.appTheming[keyPath: app.setting].enabled)
             settings.appTheming[keyPath: app.setting].enabled = true
         }
+        settings.appTheming.obsidianVault = "/Users/example/Notes Vault"
+        settings.appTheming.liveXcode = true
+        settings.appTheming.liveChrome = true
         let restored = try SettingsTOMLCodec.decode(SettingsTOMLCodec.encode(settings))
         XCTAssertEqual(restored.appTheming, settings.appTheming)
     }

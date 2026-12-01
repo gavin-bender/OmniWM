@@ -111,6 +111,8 @@ final class DesktopThemeApps {
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var termColors = AppThemeTerminalColors.palette
     @ObservationIgnored private var theme: ShellTheme?
+    @ObservationIgnored private var obsidianVault: String?
+    @ObservationIgnored private var liveApps: Set<DesktopThemeApp> = []
     @ObservationIgnored private var fileGates: [DesktopThemeApp: AppThemeEnabledTargets] = [:]
     @ObservationIgnored private var waitingForLaunch: Set<DesktopThemeApp> = []
     private var savedChatGPTBundle: URL?
@@ -173,6 +175,15 @@ final class DesktopThemeApps {
         }
         var changed = next.subtracting(enabled)
         enabled = next
+        let nextLive = Set([.xcode, .chrome].filter { app in
+            next.contains(app) && (app == .xcode ? settings.liveXcode : settings.liveChrome)
+        })
+        changed.formUnion(nextLive.symmetricDifference(liveApps).intersection(next))
+        liveApps = nextLive
+        if obsidianVault != settings.obsidianVault {
+            obsidianVault = settings.obsidianVault
+            if next.contains(.obsidian) { changed.insert(.obsidian) }
+        }
         if let theme, let current = selection, termColors != settings.terminalColors {
             termColors = settings.terminalColors
             selection = DesktopThemeSelection(
@@ -192,6 +203,7 @@ final class DesktopThemeApps {
         for gate in fileGates.values { gate.set([]) }
         fileGates = [:]
         waitingForLaunch = []
+        liveApps = []
         status = [:]
         fileConflicts = []
         terminalConflict = false
@@ -278,14 +290,22 @@ final class DesktopThemeApps {
         }
         status[app] = String(localized: "Applying \(selection.name)…")
         let gate = AppThemeEnabledTargets([])
-        if app == .iTerm2 || app.editorSettingsPath != nil { fileGates[app] = gate }
+        if app.usesThemeFile { fileGates[app] = gate }
         tasks[app] = Task { [weak self] in
             await previous?.value
             guard !Task.isCancelled, let self else { return }
             do {
                 switch app {
-                case .iTerm2, .vsCode, .cursor, .antigravity:
-                    try await applyFileTheme(app, selection: selection, engine: engine, gate: gate, approvals: approvals)
+                case .iTerm2,
+                     .vsCode,
+                     .cursor,
+                     .antigravity,
+                     .obsidian,
+                     .xcode,
+                     .chrome:
+                    try await applyFileTheme(
+                        app, bundle: bundle, selection: selection, engine: engine, gate: gate, approvals: approvals
+                    )
                 case .appleTerminal:
                     try await applyAppleTerminal(selection, engine: engine)
                 case .chatGPT:
@@ -301,12 +321,16 @@ final class DesktopThemeApps {
 
     private func applyFileTheme(
         _ app: DesktopThemeApp,
+        bundle: URL,
         selection: DesktopThemeSelection,
         engine: AppThemeEngine,
         gate: AppThemeEnabledTargets,
         approvals: [String: String]
     ) async throws {
-        guard let target = try fileTarget(app, selection: selection) else { return }
+        guard let (target, engine) = try filePlan(app, bundle: bundle, selection: selection, engine: engine) else {
+            status[app] = String(localized: "Choose an initialized Obsidian vault to generate the CSS snippet.")
+            return
+        }
         gate.set(targets: [target])
         var job = AppThemeJob(
             palette: selection.palette,
@@ -320,6 +344,48 @@ final class DesktopThemeApps {
         try Task.checkCancellation()
         if result?.outcome == .conflict { fileConflicts.insert(app) }
         status[app] = result?.message
+        if liveApps.contains(app), result?.outcome == .updated || result?.outcome == .unchanged {
+            if app == .xcode, !DesktopXcodeTheme.supportsWorkspaceThemes(in: bundle) {
+                status[app] = String(localized: "Live theme sync requires Xcode 27 or later.")
+                return
+            }
+            try await applyLiveTheme(app, selection: selection, engine: engine)
+        }
+    }
+
+    private func applyLiveTheme(
+        _ app: DesktopThemeApp, selection: DesktopThemeSelection, engine: AppThemeEngine
+    ) async throws {
+        guard let running = running(app) else { return }
+        let instances = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID)
+        guard instances.count == 1, let instance = instances.first, instance.processIdentifier == running else {
+            throw DesktopThemeLiveAppearance.Failure.controls
+        }
+        let request: DesktopThemeLiveAppearance.Request
+        var temporaryDirectory: URL?
+        defer {
+            if let temporaryDirectory { try? FileManager.default.removeItem(at: temporaryDirectory) }
+        }
+        switch app {
+        case .xcode:
+            let scheme = selection.palette.scheme(dark: selection.dark)
+            let file = try DesktopXcodeTheme.liveImport(scheme)
+            let directory = AppThemeOutputPolicy.resolve(FileManager.default.temporaryDirectory)
+                .appendingPathComponent("omniwm-xcode-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            temporaryDirectory = directory
+            let url = directory.appendingPathComponent(file.name + ".xccolortheme")
+            try file.data.write(to: url, options: .atomic)
+            request = .xcode(name: file.name, source: url)
+        case .chrome:
+            let manifest = try engine.policy.destination(for: DesktopChromeTheme.directory + "/manifest.json")
+            let folder = URL(fileURLWithPath: manifest.deletingLastPathComponent().path, isDirectory: true)
+            request = .chrome(folder: folder)
+        default: return
+        }
+        try await DesktopThemeLiveAppearance.apply(request, to: instance)
+        try Task.checkCancellation()
+        status[app] = String(localized: "Updated the theme in open \(app.name).")
     }
 
     private func applyAppleTerminal(_ selection: DesktopThemeSelection, engine: AppThemeEngine) async throws {
@@ -516,17 +582,47 @@ final class DesktopThemeApps {
         return (engine?.policy.home ?? FileManager.default.homeDirectoryForCurrentUser).appendingPathComponent(".codex")
     }
 
-    private func fileTarget(_ app: DesktopThemeApp, selection: DesktopThemeSelection) throws -> AppThemeTarget? {
+    private func filePlan(
+        _ app: DesktopThemeApp, bundle: URL, selection: DesktopThemeSelection, engine: AppThemeEngine
+    ) throws -> (AppThemeTarget, AppThemeEngine)? {
         let scheme = selection.palette.scheme(dark: selection.dark)
         if let path = app.editorSettingsPath {
-            return try DesktopCodeEditorTheme.target(app: app, path: path, scheme: scheme)
+            return (try DesktopCodeEditorTheme.target(app: app, path: path, scheme: scheme), engine)
         }
-        return app == .iTerm2 ? try DesktopTerminalProfile.iTermTarget(scheme: scheme) : nil
+        var scopedEngine = engine
+        switch app {
+        case .iTerm2:
+            return (try DesktopTerminalProfile.iTermTarget(scheme: scheme), engine)
+        case .obsidian:
+            guard let obsidianVault, obsidianVault.hasPrefix("/"),
+                  let directory = DesktopObsidianTheme.configDirectory(in: URL(fileURLWithPath: obsidianVault))
+            else {
+                return nil
+            }
+            scopedEngine.policy = engine.policy.restricted(to: directory)
+            return (DesktopObsidianTheme.target(configDirectory: directory, palette: selection.palette), scopedEngine)
+        case .xcode:
+            let home = AppThemeOutputPolicy.resolve(engine.policy.home)
+            let directory = home.appendingPathComponent("Library/Developer/Xcode/UserData/FontAndColorThemes")
+            scopedEngine.policy = engine.policy.restricted(to: directory)
+            let target = try DesktopXcodeTheme.target(
+                directory: directory, scheme: scheme, dark: selection.dark,
+                modern: DesktopXcodeTheme.supportsWorkspaceThemes(in: bundle)
+            )
+            return (target, scopedEngine)
+        case .chrome:
+            return (try DesktopChromeTheme.target(scheme: scheme), engine)
+        default: return nil
+        }
     }
 
     func fileReview(_ app: DesktopThemeApp) throws -> AppThemingReview? {
         guard let engine, let selection, enabled.contains(app),
-              let target = try fileTarget(app, selection: selection) else { return nil }
+              let bundle = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID),
+              let (target, fileEngine) = try filePlan(app, bundle: bundle, selection: selection, engine: engine)
+        else {
+            return nil
+        }
         let job = AppThemeJob(
             palette: selection.palette,
             dark: selection.dark,
@@ -534,7 +630,7 @@ final class DesktopThemeApps {
             targets: [target]
         )
         guard let output = target.outputs.first else { return nil }
-        let render = try engine.render(output, job: job)
+        let render = try fileEngine.render(output, job: job)
         guard let before = render.before, let text = String(data: before, encoding: .utf8) else { return nil }
         let digest = AppThemeFileWriter.digest(before)
         let change = AppThemeChange(
@@ -544,13 +640,20 @@ final class DesktopThemeApps {
             after: String(decoding: render.after, as: UTF8.self),
             beforeDigest: digest
         )
+        let message = switch app {
+        case .iTerm2: String(localized: "The existing profile will be backed up before replacement.")
+        case .obsidian,
+             .xcode,
+             .chrome:
+            String(localized: "The existing theme file will be backed up before replacement.")
+        default:
+            String(localized: "Your \(app.name) settings will be backed up before the color entries are updated.")
+        }
         return AppThemingReview(
             title: app == .iTerm2
                 ? String(localized: "Replace iTerm2 Profile")
                 : String(localized: "Replace \(app.name) Colors"),
-            message: app == .iTerm2
-                ? String(localized: "The existing profile will be backed up before replacement.")
-                : String(localized: "Your \(app.name) settings will be backed up before the color entries are updated."),
+            message: message,
             confirmTitle: String(localized: "Back Up and Replace"),
             changes: [change]
         ) { [weak self] in

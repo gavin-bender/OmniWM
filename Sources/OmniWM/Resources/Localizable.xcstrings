@@ -55,6 +55,35 @@
     "VS Code Theme" : {},
     "Cursor Theme" : {},
     "Antigravity IDE Theme" : {},
+    "Obsidian Theme" : {},
+    "Xcode Theme" : {},
+    "Google Chrome Theme" : {},
+    "Apply theme changes to open app" : {},
+    "Live sync briefly opens the app’s theme controls. It uses Accessibility access." : {},
+    "Live sync imports or selects an OmniWM theme in Xcode 27." : {},
+    "Live theme sync requires Xcode 27 or later." : {},
+    "Enable Developer mode once in chrome://extensions for the profile you use." : {},
+    "OmniWM needs Accessibility access to apply live desktop themes." : {},
+    "The app lost focus during the live theme update." : {},
+    "OmniWM could not find the app’s live theme controls." : {},
+    "OmniWM could not select the generated theme in the app’s file picker." : {},
+    "Turn on Developer mode in chrome://extensions to use live theme sync." : {},
+    "The app did not confirm the live theme update." : {},
+    "Updated the theme in open %@." : {},
+    "Choose an initialized Obsidian vault to generate the CSS snippet." : {},
+    "Choose your vault, then enable OmniWM Desktop in Obsidian → Appearance → CSS snippets. Obsidian reloads its colors as the theme changes." : {},
+    "After generating a theme, reopen Xcode and choose OmniWM Desktop in its appearance or theme settings. Reopen Xcode to load subsequent updates." : {},
+    "Open chrome://extensions, enable Developer mode, then choose Load unpacked and select the generated folder. After colors change, load the folder again." : {},
+    "Choose Vault…" : {},
+    "Show Chrome Theme Folder" : {},
+    "Choose a folder you have already opened as an Obsidian vault." : {},
+    "The selected folder has no .obsidian configuration folder." : {},
+    "The existing theme file will be backed up before replacement." : {},
+    "Hide Bar Items in OmniWM Fullscreen" : {},
+    "Immersive Fullscreen" : {},
+    "Show bar items while the pointer is over the bar." : {},
+    "Solid Black Background in OmniWM Fullscreen" : {},
+    "Use a solid black workspace bar on the display showing an OmniWM fullscreen window." : {},
     "Your %@ settings will be backed up before the color entries are updated." : {},
     "Search themes..." : {},
     "Select OmniWM Desktop from iTerm2’s Profiles menu once. iTerm2 watches the generated Dynamic Profile for changes." : {},
@@ -59730,7 +59759,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dölj tomma arbetsytor"
-    "Hide Bar Items in OmniWM Fullscreen" : {},
           }
         },
         "es" : {
@@ -64869,7 +64897,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Εικόνες"
-    "Immersive Fullscreen" : {},
           }
         },
         "es" : {
@@ -120540,7 +120567,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Visa flytande fönster"
-    "Show bar items while the pointer is over the bar." : {},
           }
         },
         "es" : {
@@ -123769,7 +123795,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Vissa skärmar delar fortfarande en kant. I den rekommenderade trappan möts skärmarna bara i hörnen."
-    "Solid Black Background in OmniWM Fullscreen" : {},
           }
         },
         "es" : {
@@ -139699,7 +139724,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bruk gjeldende størrelse: %1$lld × %2$lld px"
-    "Use a solid black workspace bar on the display showing an OmniWM fullscreen window." : {},
           }
         },
         "sv" : {

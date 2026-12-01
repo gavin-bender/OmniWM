@@ -41,7 +41,7 @@ enum FileWrite {
 }
 
 struct AppThemeEngine: Sendable {
-    let policy: AppThemeOutputPolicy
+    var policy: AppThemeOutputPolicy
     let store: AppThemeStateStore
     let environment: AppThemeEnvironment
     var now: @Sendable () -> Date = { Date() }

@@ -11,7 +11,7 @@ struct DesktopThemeSelection: Equatable, Sendable {
 }
 
 enum DesktopThemeApp: String, CaseIterable, Identifiable, Sendable {
-    case chatGPT, appleTerminal, iTerm2, vsCode, cursor, antigravity
+    case chatGPT, appleTerminal, iTerm2, vsCode, cursor, antigravity, obsidian, xcode, chrome
 
     var id: Self {
         self
@@ -25,6 +25,9 @@ enum DesktopThemeApp: String, CaseIterable, Identifiable, Sendable {
         case .vsCode: "VS Code"
         case .cursor: "Cursor"
         case .antigravity: "Antigravity IDE"
+        case .obsidian: "Obsidian"
+        case .xcode: "Xcode"
+        case .chrome: "Google Chrome"
         }
     }
 
@@ -36,6 +39,9 @@ enum DesktopThemeApp: String, CaseIterable, Identifiable, Sendable {
         case .vsCode: \.vsCode
         case .cursor: \.cursor
         case .antigravity: \.antigravity
+        case .obsidian: \.obsidian
+        case .xcode: \.xcode
+        case .chrome: \.chrome
         }
     }
 
@@ -47,6 +53,9 @@ enum DesktopThemeApp: String, CaseIterable, Identifiable, Sendable {
         case .vsCode: "com.microsoft.VSCode"
         case .cursor: "com.todesktop.230313mzl4w4u92"
         case .antigravity: "com.google.antigravity-ide"
+        case .obsidian: "md.obsidian"
+        case .xcode: "com.apple.dt.Xcode"
+        case .chrome: "com.google.Chrome"
         }
     }
 
@@ -56,9 +65,13 @@ enum DesktopThemeApp: String, CaseIterable, Identifiable, Sendable {
         case .vsCode: folder = "Code"
         case .cursor: folder = "Cursor"
         case .antigravity: folder = "Antigravity IDE"
-        case .chatGPT, .appleTerminal, .iTerm2: return nil
+        default: return nil
         }
         return "~/Library/Application Support/\(folder)/User/settings.json"
+    }
+
+    var usesThemeFile: Bool {
+        self != .chatGPT && self != .appleTerminal
     }
 }
 

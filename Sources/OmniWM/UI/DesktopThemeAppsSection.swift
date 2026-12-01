@@ -25,6 +25,7 @@ struct DesktopThemeAppsSection: View {
                     ))
                     description(app)
                     if settings.values[keyPath: app.setting].enabled {
+                        liveSyncSetting(app)
                         Text(verbatim: apps
                             .status[app] ?? String(localized: "Choose a desktop theme to apply its colors."))
                             .foregroundStyle(.secondary).font(.caption).textSelection(.enabled)
@@ -43,6 +44,21 @@ struct DesktopThemeAppsSection: View {
         .onChange(of: apps.canCopyChatGPTTheme) { copiedChatGPTVariant = nil }
     }
 
+    @ViewBuilder private func liveSyncSetting(_ app: DesktopThemeApp) -> some View {
+        if app == .xcode || app == .chrome {
+            let keyPath = app == .xcode ? \SettingsExport.AppTheming.liveXcode : \.liveChrome
+            Toggle("Apply theme changes to open app", isOn: Binding(
+                get: { settings.values[keyPath: keyPath] },
+                set: { settings.values[keyPath: keyPath] = $0 }
+            ))
+            if settings.values[keyPath: keyPath] {
+                SettingsCaption(
+                    localized: "Live sync briefly opens the app’s theme controls. It uses Accessibility access."
+                )
+            }
+        }
+    }
+
     @ViewBuilder private func description(_ app: DesktopThemeApp) -> some View {
         switch app {
         case .chatGPT:
@@ -58,12 +74,34 @@ struct DesktopThemeAppsSection: View {
                 localized: "Select OmniWM Desktop from iTerm2’s Profiles menu once. iTerm2 watches the generated Dynamic Profile for changes."
             )
             Text(verbatim: DesktopTerminalProfile.iTermPath).font(.caption.monospaced()).textSelection(.enabled)
-        case .vsCode, .cursor, .antigravity:
+        case .vsCode,
+             .cursor,
+             .antigravity:
             SettingsCaption(
                 localized: "Updates the editor, syntax highlighting, and workbench when you pick a desktop theme."
             )
             if let path = app.editorSettingsPath {
                 Text(verbatim: path).font(.caption.monospaced()).textSelection(.enabled)
+            }
+        case .obsidian:
+            SettingsCaption(
+                localized: "Choose your vault, then enable OmniWM Desktop in Obsidian → Appearance → CSS snippets. Obsidian reloads its colors as the theme changes."
+            )
+        case .xcode:
+            if settings.values.liveXcode {
+                SettingsCaption(localized: "Live sync imports or selects an OmniWM theme in Xcode 27.")
+            } else {
+                SettingsCaption(
+                    localized: "After generating a theme, reopen Xcode and choose OmniWM Desktop in its appearance or theme settings. Reopen Xcode to load subsequent updates."
+                )
+            }
+        case .chrome:
+            if settings.values.liveChrome {
+                SettingsCaption(localized: "Enable Developer mode once in chrome://extensions for the profile you use.")
+            } else {
+                SettingsCaption(
+                    localized: "Open chrome://extensions, enable Developer mode, then choose Load unpacked and select the generated folder. After colors change, load the folder again."
+                )
             }
         }
     }
@@ -76,8 +114,24 @@ struct DesktopThemeAppsSection: View {
                 } else if !apps.canCopyChatGPTTheme, !apps.chatGPTConflict {
                     Button("Save Theme") { apps.apply(.chatGPT) }
                 }
-            } else {
+            } else if app != .obsidian || settings.values.obsidianVault != nil {
                 Button("Apply") { apps.apply(app) }
+            }
+            if app == .obsidian {
+                Button("Choose Vault…") { chooseObsidianVault() }
+                if let vault = settings.values.obsidianVault {
+                    Text(verbatim: (vault as NSString).abbreviatingWithTildeInPath)
+                        .font(.caption).textSelection(.enabled)
+                }
+            }
+            if app == .chrome {
+                Button("Show Chrome Theme Folder") {
+                    let path = (DesktopChromeTheme.directory as NSString).expandingTildeInPath
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                }
+                .disabled(!FileManager.default.fileExists(
+                    atPath: (DesktopChromeTheme.directory as NSString).expandingTildeInPath + "/manifest.json"
+                ))
             }
             if app == .chatGPT, apps.canCopyChatGPTTheme {
                 Menu("Copy Theme for ChatGPT") {
@@ -105,6 +159,21 @@ struct DesktopThemeAppsSection: View {
                 Button("Use OmniWM Colors") { apps.adoptColors(app) }
             }
         }
+    }
+
+    private func chooseObsidianVault() {
+        let panel = NSOpenPanel()
+        panel.message = String(localized: "Choose a folder you have already opened as an Obsidian vault.")
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        if let vault = settings.values.obsidianVault { panel.directoryURL = URL(fileURLWithPath: vault) }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let directory = AppThemeOutputPolicy.resolve(url)
+        guard DesktopObsidianTheme.configDirectory(in: directory) != nil else {
+            problem = String(localized: "The selected folder has no .obsidian configuration folder.")
+            return
+        }
+        settings.values.obsidianVault = directory.path
     }
 
     private func copyChatGPTTheme(dark: Bool) {
