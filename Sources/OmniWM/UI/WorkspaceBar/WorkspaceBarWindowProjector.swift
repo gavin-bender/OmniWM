@@ -138,7 +138,8 @@ struct WorkspaceBarWindowProjector {
                 windowId: token.windowId,
                 title: windowTitle(for: entries[index]) ?? appName,
                 isFocused: token == focusedToken,
-                isAppHidden: hiddenAppPIDs.contains(token.pid)
+                isAppHidden: hiddenAppPIDs.contains(token.pid),
+                isMinimized: entries[index].observedState.isMinimized
             )
         }
 
@@ -194,7 +195,8 @@ struct WorkspaceBarWindowProjector {
                         windowId: token.windowId,
                         title: title,
                         isFocused: token == focusedToken,
-                        isAppHidden: hiddenAppPIDs.contains(token.pid)
+                        isAppHidden: hiddenAppPIDs.contains(token.pid),
+                        isMinimized: entries[index].observedState.isMinimized
                     )
                 ]
             )

@@ -6,6 +6,7 @@ struct ShellBarWindow: Equatable, Sendable {
     let title: String
     let focused: Bool
     let hidden: Bool
+    var minimized = false
 }
 
 struct ShellBarItem: Equatable, Sendable {
@@ -18,6 +19,10 @@ struct ShellBarItem: Equatable, Sendable {
     var badge = ""
     var floating = false
     let windows: [ShellBarWindow]
+
+    var minimized: Int {
+        windows.count { $0.minimized && !$0.hidden }
+    }
 }
 
 struct ShellBarWorkspace: Equatable, Sendable {
@@ -213,7 +218,7 @@ struct ShellBarData: Equatable, Sendable {
     private static func write(_ items: [ShellBarItem], to writer: inout ShellValueWriter) {
         writer.array(items.count)
         for item in items {
-            writer.map(9)
+            writer.map(10)
             writer.key("id")
             writer.string(item.id)
             writer.key("bundle")
@@ -226,6 +231,8 @@ struct ShellBarData: Equatable, Sendable {
             writer.number(Double(item.count))
             writer.key("hidden")
             writer.number(Double(item.hidden))
+            writer.key("minimized")
+            writer.number(Double(item.minimized))
             writer.key("badge")
             writer.string(item.badge)
             writer.key("floating")
@@ -233,7 +240,7 @@ struct ShellBarData: Equatable, Sendable {
             writer.key("windows")
             writer.array(item.windows.count)
             for window in item.windows {
-                writer.map(4)
+                writer.map(5)
                 writer.key("id")
                 writer.string(window.id)
                 writer.key("title")
@@ -242,6 +249,8 @@ struct ShellBarData: Equatable, Sendable {
                 writer.bool(window.focused)
                 writer.key("hidden")
                 writer.bool(window.hidden)
+                writer.key("minimized")
+                writer.bool(window.minimized)
             }
         }
     }

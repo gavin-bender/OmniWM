@@ -516,6 +516,30 @@ final class WorkspaceBarDataSourceTests: XCTestCase {
         XCTAssertTrue(item.allWindows[1].handle === fixture.workspaceManager.handle(for: hidden))
     }
 
+    func testMinimizationUpdatesGroupedAndIndividualWorkspaceIcons() throws {
+        let fixture = try makeFixture()
+        let first = addWindow(
+            pid: 49_401, windowId: 49_501, bundleId: "com.example.notes", mode: .tiling, to: fixture
+        )
+        let second = addWindow(
+            pid: 49_401, windowId: 49_502, bundleId: "com.example.notes", mode: .tiling, to: fixture
+        )
+
+        XCTAssertTrue(fixture.workspaceManager.setWindowMinimized(true, token: second))
+        for deduplicate in [false, true] {
+            let projection = project(fixture, deduplicate: deduplicate, excludedBundleIDs: [])
+            let workspace = try XCTUnwrap(projection.items.first { $0.id == fixture.workspaceId })
+            let windows = workspace.tiledWindows.flatMap(\.allWindows)
+            XCTAssertEqual(Set(windows.map(\.id)), [first, second])
+            XCTAssertEqual(windows.filter(\.isMinimized).map(\.id), [second])
+        }
+
+        XCTAssertTrue(fixture.workspaceManager.setWindowMinimized(false, token: second))
+        let projection = project(fixture, deduplicate: true, excludedBundleIDs: [])
+        let workspace = try XCTUnwrap(projection.items.first { $0.id == fixture.workspaceId })
+        XCTAssertFalse(workspace.tiledWindows.flatMap(\.allWindows).contains(where: \.isMinimized))
+    }
+
     func testOverrideAppliesToTiledFloatingAndScratchpadItems() throws {
         let overrideImage = NSImage(size: NSSize(width: 32, height: 32))
         let fixture = try makeFixture { _ in overrideImage }

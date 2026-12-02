@@ -59,6 +59,7 @@ struct WorkspaceBarWindowInfo: Identifiable, Equatable, @unchecked Sendable {
     let title: String
     let isFocused: Bool
     let isAppHidden: Bool
+    var isMinimized = false
 }
 
 enum WorkspaceBarScratchpadPresentation: Equatable {

@@ -41,6 +41,7 @@ final class WorkspaceBarViewLayoutTests: XCTestCase {
         name: String = "App",
         count: Int = 1,
         hidden: Int = 0,
+        minimized: Int = 0,
         focused: Bool = false,
         floating: Bool = false,
         titles: [String]? = nil
@@ -50,7 +51,8 @@ final class WorkspaceBarViewLayoutTests: XCTestCase {
                 id: "\(id)_\(index)",
                 title: titles?[index] ?? "Window \(index + 1)",
                 focused: focused && index == 0,
-                hidden: index < hidden
+                hidden: index < hidden,
+                minimized: (hidden ..< hidden + minimized).contains(index)
             )
         }
         return ShellBarItem(
@@ -237,8 +239,9 @@ final class WorkspaceBarViewLayoutTests: XCTestCase {
         XCTAssertEqual(icons.map { role($0.content.color) }, [.error, nil])
         XCTAssertEqual(symbols(widget).filter { $0.hasPrefix("eye.slash") }, ["eye.slash.fill", "eye.slash"])
         let helps = widget.tree().map { widget.text.string($0.content.help) }
-        XCTAssertTrue(helps.contains(l10n("%@ window", .text("Mail"))))
-        XCTAssertTrue(helps.contains(l10n("%@, %lld floating windows", .text("Browser"), .number(3))))
+        let hiddenHelp = l10n("%lld hidden", .number(1))
+        XCTAssertTrue(helps.contains(l10n("%@ window", .text("Mail")) + ", " + hiddenHelp))
+        XCTAssertTrue(helps.contains(l10n("%@, %lld floating windows", .text("Browser"), .number(3)) + ", " + hiddenHelp))
     }
 
     func testVisibleWindowsFocusDirectlyAndHiddenGroupsShowTheFullIndicator() throws {
@@ -266,6 +269,46 @@ final class WorkspaceBarViewLayoutTests: XCTestCase {
         let rows = widget.renderPopout().filter { widget.text.string($0.content.action).hasPrefix("window focus") }
             .map { widget.text.string($0.content.help) }
         XCTAssertEqual(rows, [l10n("Unhide and focus %@", .text("Compose")), l10n("Focus %@", .text("Inbox"))])
+    }
+
+    func testMinimizedIndicatorsShowMixedCountsAndRestoreActions() throws {
+        let widget = try ShellRenderedWidget("workspaces")
+        widget.render(bar([ShellBarWorkspace(id: "1", name: "1", focused: true, windows: [
+            item("notes", name: "Notes", minimized: 1),
+            item("mail", name: "Mail", count: 3, hidden: 1, minimized: 1, titles: ["Compose", "Inbox", "Archive"])
+        ])]))
+
+        let nodes = widget.tree()
+        let arrows = nodes.indices.filter {
+            nodes[$0].kind == .symbol && widget.text.string(nodes[$0].content.text) == "arrow.down"
+        }
+        let badges = arrows.map { nodes[$0 - 1].paint }
+        XCTAssertEqual(badges.map { role($0.fill) }, [.badge, nil])
+        XCTAssertEqual(badges.map { role($0.stroke) }, [nil, .badge])
+        let single = try XCTUnwrap(nodes.first { widget.text.string($0.content.target) == "window notes" })
+        XCTAssertEqual(widget.text.string(single.content.action), "window focus notes")
+        let group = try XCTUnwrap(nodes.first { widget.text.string($0.content.target) == "window mail" })
+        XCTAssertEqual(
+            widget.text.string(group.content.help),
+            [
+                l10n("%@, %lld windows", .text("Mail"), .number(3)),
+                l10n("%lld minimized", .number(1)),
+                l10n("%lld hidden", .number(1))
+            ].joined(separator: ", ")
+        )
+
+        widget.invoke(group.content.action)
+        let picker = widget.renderPopout()
+        XCTAssertTrue(picker.contains { widget.text.string($0.content.text) == l10n("Minimized") })
+        XCTAssertEqual(
+            picker.filter { widget.text.string($0.content.action).hasPrefix("window focus") }
+                .map { widget.text.string($0.content.help) },
+            [
+                l10n("Unhide and focus %@", .text("Compose")),
+                l10n("Restore and focus %@", .text("Inbox")),
+                l10n("Focus %@", .text("Archive"))
+            ]
+        )
     }
 
     func testThePickerWrapsFullTitlesScrollsToItsLastRowAndClosesWithItsGroup() throws {

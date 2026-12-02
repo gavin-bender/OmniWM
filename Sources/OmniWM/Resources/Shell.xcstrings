@@ -12,6 +12,22 @@
     "Spatial Audio for headphones" : { "extractionState" : "manual" },
     "Stop Ambient Sound" : { "extractionState" : "manual" },
     "White Noise" : { "extractionState" : "manual" },
+    "%lld hidden" : {
+      "extractionState" : "manual",
+      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld hidden" } } }
+    },
+    "%lld minimized" : {
+      "extractionState" : "manual",
+      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld minimized" } } }
+    },
+    "Minimized" : {
+      "extractionState" : "manual",
+      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Minimized" } } }
+    },
+    "Restore and focus %@" : {
+      "extractionState" : "manual",
+      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Restore and focus %@" } } }
+    },
     "Focus Settings…" : { "extractionState" : "manual" },
     "%@ at %@" : {
       "extractionState" : "manual",
