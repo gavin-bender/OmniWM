@@ -16,7 +16,7 @@ struct ShellHomelabStats: Equatable, Sendable, ShellValueWritable {
     var gpu: Double?
     var cpuTemperature: Double?
     var gpuTemperature: Double?
-    var sustainedCPUSeconds: Double?
+    var cpuUnderLoad = false
 
     func write(into writer: inout ShellValueWriter) {
         writer.map(9)
@@ -24,10 +24,11 @@ struct ShellHomelabStats: Equatable, Sendable, ShellValueWritable {
         writer.string(status.rawValue)
         writer.key("thermalPressure")
         thermalPressure.map { writer.string($0) } ?? writer.null()
+        writer.key("cpuUnderLoad")
+        writer.bool(cpuUnderLoad)
         for (key, value) in [
             ("cpu", cpu), ("memory", memory), ("disk", disk), ("gpu", gpu),
-            ("cpuTemperature", cpuTemperature), ("gpuTemperature", gpuTemperature),
-            ("sustainedCPUSeconds", sustainedCPUSeconds)
+            ("cpuTemperature", cpuTemperature), ("gpuTemperature", gpuTemperature)
         ] {
             writer.key(key)
             value.map { writer.number($0) } ?? writer.null()
@@ -36,22 +37,19 @@ struct ShellHomelabStats: Equatable, Sendable, ShellValueWritable {
 }
 
 struct ShellHomelabCPULoad {
-    private static let threshold = 0.90
-    private static let minimumDuration = Duration.seconds(120)
-    private var startedAt: ContinuousClock.Instant?
+    private var isUnderLoad = false
+    private var previousSampleWasLow = false
 
-    mutating func update(_ cpu: Double?, at now: ContinuousClock.Instant) -> Double? {
-        guard let cpu, cpu >= Self.threshold else {
-            startedAt = nil
-            return nil
+    mutating func update(_ cpu: Double?) -> Bool {
+        if let cpu, cpu >= 0.90 {
+            isUnderLoad = true
         }
-        guard let startedAt else {
-            startedAt = now
-            return nil
+        let sampleIsLow = cpu.map { $0 < 0.80 } ?? false
+        if sampleIsLow, previousSampleWasLow {
+            isUnderLoad = false
         }
-        let elapsed = now - startedAt
-        guard elapsed >= Self.minimumDuration else { return nil }
-        return Double(elapsed.components.seconds / 60 * 60)
+        previousSampleWasLow = sampleIsLow
+        return isUnderLoad
     }
 }
 

@@ -7,10 +7,7 @@
     "Homelab under load" : { "extractionState" : "manual" },
     "Homelab thermal pressure is critical" : { "extractionState" : "manual" },
     "Homelab SSH unavailable" : { "extractionState" : "manual" },
-    "%@ sustained" : {
-      "extractionState" : "manual",
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "%@ sustained" } } }
-    },
+    "Under load" : { "extractionState" : "manual" },
     "Serious" : { "extractionState" : "manual" },
     "Thermal Pressure" : { "extractionState" : "manual" },
     "Unable to read SSH stats" : { "extractionState" : "manual" },

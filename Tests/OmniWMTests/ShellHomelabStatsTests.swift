@@ -6,17 +6,25 @@ import Foundation
 import XCTest
 
 final class ShellHomelabStatsTests: XCTestCase {
-    func testBadgeRequiresSustainedCPULoadAndResetsOnMissingSamples() {
+    func testBadgeShowsOnFirstHighSampleAndClearsOnSecondLowSample() {
         var load = ShellHomelabCPULoad()
-        let start = ContinuousClock.now
-        XCTAssertNil(load.update(0.95, at: start))
-        XCTAssertNil(load.update(0.94, at: start + .seconds(119)))
-        XCTAssertEqual(load.update(0.90, at: start + .seconds(120)), 120)
-        XCTAssertEqual(load.update(0.94, at: start + .seconds(181)), 180)
-        XCTAssertNil(load.update(nil, at: start + .seconds(182)))
-        XCTAssertNil(load.update(0.94, at: start + .seconds(210)))
-        XCTAssertNil(load.update(0.89, at: start + .seconds(329)))
-        XCTAssertNil(load.update(0.94, at: start + .seconds(330)))
+        XCTAssertFalse(load.update(0.89))
+        XCTAssertTrue(load.update(0.90))
+        XCTAssertTrue(load.update(0.79))
+        XCTAssertFalse(load.update(0.79))
+        XCTAssertFalse(load.update(0.85))
+        XCTAssertTrue(load.update(0.96))
+    }
+
+    func testBadgeNeedsConsecutiveLowSamplesToClear() {
+        var load = ShellHomelabCPULoad()
+        XCTAssertTrue(load.update(0.95))
+        XCTAssertTrue(load.update(0.79))
+        XCTAssertTrue(load.update(0.80))
+        XCTAssertTrue(load.update(0.79))
+        XCTAssertTrue(load.update(nil))
+        XCTAssertTrue(load.update(0.79))
+        XCTAssertFalse(load.update(0.79))
     }
 
     func testParsesMacOSStatsAndOptionalTemperatures() throws {

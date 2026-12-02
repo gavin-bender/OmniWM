@@ -693,7 +693,7 @@ export type Data = {
         disk: number?,
         cpuTemperature: number?,
         gpuTemperature: number?,
-        sustainedCPUSeconds: number?,
+        cpuUnderLoad: boolean,
         thermalPressure: ("nominal" | "fair" | "serious" | "critical")?,
     }?,
 }

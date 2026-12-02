@@ -26,7 +26,7 @@ extension ShellDataFeed {
             while !Task.isCancelled {
                 var sample = await ShellHomelabSampler.sample(host: host)
                 guard !Task.isCancelled, self != nil else { return }
-                sample.sustainedCPUSeconds = cpuLoad.update(sample.cpu, at: .now)
+                sample.cpuUnderLoad = cpuLoad.update(sample.cpu)
                 if let self, data.homelab != sample {
                     data.homelab = sample
                     publish()

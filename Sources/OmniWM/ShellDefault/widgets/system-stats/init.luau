@@ -66,7 +66,7 @@ local function homelabBadge(ctx: Context, gaugeSize: number)
 
     local offline = remote.status == "unavailable"
     local critical = remote.thermalPressure == "critical"
-    if not offline and not critical and not remote.sustainedCPUSeconds then return nil, nil end
+    if not offline and not critical and not remote.cpuUnderLoad then return nil, nil end
 
     local size = math.clamp(math.round(gaugeSize * 0.38), 5, 12)
     local color = if offline then "secondaryForeground" elseif critical then "error" else "blue"
@@ -330,10 +330,10 @@ local function homelab(ctx: Context, width: number, inner: number)
     end
 
     local cpu = line("cpu", omniwm.l10n("CPU"), reading(remote.cpu, remote.cpuTemperature), inner)
-    if remote.sustainedCPUSeconds then
+    if remote.cpuUnderLoad then
         group[#group + 1] = ui.column{ w = inner, gap = 2, center = false,
             cpu,
-            look.text{ text = omniwm.l10n("%@ sustained", uptime(remote.sustainedCPUSeconds)),
+            look.text{ text = omniwm.l10n("Under load"),
                 size = 11, color = "secondaryForeground" } }
     else
         group[#group + 1] = cpu

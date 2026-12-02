@@ -1093,7 +1093,7 @@ final class ShellBundledWidgetTests: XCTestCase {
         }
         let states: [(ShellHomelabStats, ShellRole?)] = [
             (.init(status: .available, cpu: 0.95), nil),
-            (.init(status: .available, cpu: 0.94, sustainedCPUSeconds: 120), .blue),
+            (.init(status: .available, cpu: 0.94, cpuUnderLoad: true), .blue),
             (.init(status: .available, cpu: 0.30, thermalPressure: "critical"), .error),
             (.init(status: .unavailable), .secondaryForeground)
         ]
@@ -1126,8 +1126,8 @@ final class ShellBundledWidgetTests: XCTestCase {
                         let symbol = try XCTUnwrap(nodes.first { text.string($0.text) == "server.rack" }, style)
                         XCTAssertEqual(Int(symbol.color_role & 0xFF), role.rawValue + 1, style)
                     }
-                    if view == OMNI_VIEW_POPOUT, sample.sustainedCPUSeconds != nil {
-                        XCTAssertTrue(nodes.contains { text.string($0.text) == "2m sustained" }, style)
+                    if view == OMNI_VIEW_POPOUT, sample.cpuUnderLoad {
+                        XCTAssertTrue(nodes.contains { text.string($0.text) == "Under load" }, style)
                     }
                 })
             }
