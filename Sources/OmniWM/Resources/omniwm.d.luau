@@ -685,6 +685,17 @@ export type Data = {
     connection: Connection?,
     commandPalette: CommandPalette?,
     thermalPressure: ("nominal" | "fair" | "serious" | "critical")?,
+    homelab: {
+        status: "connecting" | "available" | "unavailable",
+        cpu: number?,
+        gpu: number?,
+        memory: number?,
+        disk: number?,
+        cpuTemperature: number?,
+        gpuTemperature: number?,
+        sustainedCPUSeconds: number?,
+        thermalPressure: ("nominal" | "fair" | "serious" | "critical")?,
+    }?,
 }
 
 export type Format = {

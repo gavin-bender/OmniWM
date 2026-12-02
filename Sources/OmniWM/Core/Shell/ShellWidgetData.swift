@@ -61,6 +61,7 @@ enum ShellDataKey: String, CaseIterable, Sendable {
     case focusModes
     case logoLight
     case ambient
+    case homelab
 
     private static let order = allCases
     static let table = order.map(\.rawValue).joined(separator: "\n")
@@ -182,6 +183,7 @@ struct ShellWidgetData: Equatable, Sendable {
     var hiddenBar = ShellHiddenBarData()
     var commandPalette: ShellCommandPaletteData?
     var system: ShellSystemData?
+    var homelab: ShellHomelabStats?
     var world = ShellWorldData()
 }
 
@@ -231,6 +233,7 @@ extension ShellWidgetData {
             | Self.changed(.hiddenBar, when: hiddenBar != previous.hiddenBar)
             | Self.changed(.commandPalette, when: commandPalette != previous.commandPalette)
             | Self.changed(.system, when: system != previous.system)
+            | Self.changed(.homelab, when: homelab != previous.homelab)
             | Self.changed(.tempo, when: spectrum?.bpm != previous.spectrum?.bpm)
             | Self.changed(.workspace, when: world.workspace != previous.world.workspace)
             | Self.changed(.app, when: world.app != previous.world.app)

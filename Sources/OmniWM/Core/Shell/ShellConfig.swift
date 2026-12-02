@@ -49,6 +49,7 @@ struct ShellConfig: Equatable {
     var widgetIntervals: [String: Double] = [:]
     var scratchpadIcons = 3
     var weather: ShellWeatherLocation?
+    var homelabHost: String?
     var barOverride: WorkspaceBarProfileOverride?
     var barShader: ShellBarShader?
     var hiddenBarOverride: HiddenBarProfileOverride?
@@ -320,22 +321,25 @@ extension ShellConfig {
         _ problems: inout [String]
     ) {
         for (name, node) in widgets {
-            guard case .table = node else {
+            guard case let .table(settings) = node else {
                 report("shell.toml: [widgets.\(name)] must be a table of settings", &problems)
                 continue
             }
             var writer = ShellValueWriter()
             encode(node, into: &writer)
             config.widgetSettings[name] = writer.bytes
-            if case let .table(settings) = node,
-               let interval = number(settings["interval"]).flatMap(ShellWidgetDeclaration.validInterval)
-            {
+            if let interval = number(settings["interval"]).flatMap(ShellWidgetDeclaration.validInterval) {
                 config.widgetIntervals[name] = interval
             }
-            if name == bundledScratchpads, case let .table(settings) = node,
-               let icons = number(settings["shownWindows"])
-            {
+            if name == bundledScratchpads, let icons = number(settings["shownWindows"]) {
                 config.scratchpadIcons = Int(min(6, max(0, icons)))
+            }
+            if name == "system-stats", let value = settings["homelabHost"] {
+                if case let .string(host) = value {
+                    config.homelabHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
+                } else {
+                    report("shell.toml: [widgets.system-stats] homelabHost must be a string", &problems)
+                }
             }
         }
     }

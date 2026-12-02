@@ -15,7 +15,7 @@ final class AssetCatalogProcessRunnerTests: XCTestCase {
         arguments: [String],
         sleeper: ManualSleeper = ManualSleeper()
     ) async -> Data? {
-        await WorkspaceBarAssetCatalogProcessRunner.run(
+        await BoundedProcessOutput.run(
             executableURL: executableURL,
             arguments: arguments,
             timeout: timeout,

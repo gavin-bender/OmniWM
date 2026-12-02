@@ -55,6 +55,30 @@ local function gauge(ctx, glyph)
             rotate = -135 + 270 * step / 20, animate = { duration = 2, curve = "easeOut" } } }
 end
 
+local function homelabHost(ctx: Context): string?
+    local host = (ctx.data.settings or {}).homelabHost
+    return if type(host) == "string" and string.find(host, "%S") then host else nil
+end
+
+local function homelabBadge(ctx: Context, gaugeSize: number)
+    local remote = ctx.data.homelab
+    if not remote or remote.status == "connecting" then return nil, nil end
+
+    local offline = remote.status == "unavailable"
+    local critical = remote.thermalPressure == "critical"
+    if not offline and not critical and not remote.sustainedCPUSeconds then return nil, nil end
+
+    local size = math.clamp(math.round(gaugeSize * 0.38), 5, 12)
+    local color = if offline then "secondaryForeground" elseif critical then "error" else "blue"
+    local symbol = ui.symbol{ name = "server.rack", w = size, h = size, size = size, weight = "semibold", color = color }
+    local badge = ui.stack{ key = "homelab-badge", w = size + 2, h = size, dy = gaugeSize * 0.24 + size / 2,
+        border = if offline then "secondaryForeground/0.6" else nil, borderWidth = 0.5, radius = 2, symbol }
+    local help = if offline then omniwm.l10n("Homelab SSH unavailable")
+        elseif critical then omniwm.l10n("Homelab thermal pressure is critical")
+        else omniwm.l10n("Homelab under load")
+    return badge, help
+end
+
 function render(ctx: Context)
     local bar = ctx.data.bar
     local style = bar.style
@@ -70,6 +94,14 @@ function render(ctx: Context)
     else
         if not frame and not style.vertical then glyph.size = look.px(ctx, "barSymbol") end
         icon = gauge(ctx, glyph)
+    end
+    if homelabHost(ctx) then
+        local badge, badgeHelp = homelabBadge(ctx, glyph.size)
+        icon.key = "system-stats-gauge"
+        icon = ui.stack{ icon, badge }
+        if badgeHelp then
+            behaviour.help = behaviour.help .. "\n" .. badgeHelp
+        end
     end
     local button
     if frame then
@@ -271,6 +303,56 @@ local function metrics(m, width: number, inner: number)
     return look.group(group)
 end
 
+local function homelab(ctx: Context, width: number, inner: number)
+    local host = homelabHost(ctx)
+    if not host then return nil end
+    local remote = ctx.data.homelab
+    local group = { w = width, gap = 8,
+        ui.row{ w = inner, gap = 8,
+            look.glyph{ name = "server.rack", w = 16, h = 16, color = "secondaryForeground" },
+            look.text{ text = omniwm.l10n("Homelab"), size = 13, weight = "semibold", grow = 1 },
+            look.text{ text = host, size = 12, color = "secondaryForeground", maxWidth = inner / 2 } } }
+    if not remote or remote.status ~= "available" then
+        group[#group + 1] = look.text{
+            text = if remote and remote.status == "unavailable" then omniwm.l10n("Unable to read SSH stats")
+                else omniwm.l10n("Connecting via SSH…"),
+            size = 12, color = "secondaryForeground", maxWidth = inner }
+        return look.group(group)
+    end
+
+    local function reading(value: number?, temperature: number?): string
+        local percent = value and ctx.format.percent(value)
+        if temperature then
+            local degrees = ctx.format.number(temperature, 0) .. "°C"
+            return if percent then percent .. " · " .. degrees else degrees
+        end
+        return percent or omniwm.l10n("Unavailable")
+    end
+
+    local cpu = line("cpu", omniwm.l10n("CPU"), reading(remote.cpu, remote.cpuTemperature), inner)
+    if remote.sustainedCPUSeconds then
+        group[#group + 1] = ui.column{ w = inner, gap = 2, center = false,
+            cpu,
+            look.text{ text = omniwm.l10n("%@ sustained", uptime(remote.sustainedCPUSeconds)),
+                size = 11, color = "secondaryForeground" } }
+    else
+        group[#group + 1] = cpu
+    end
+    if remote.gpu or remote.gpuTemperature then
+        group[#group + 1] = line("cube", omniwm.l10n("GPU"), reading(remote.gpu, remote.gpuTemperature), inner)
+    end
+    group[#group + 1] = line("memorychip", omniwm.l10n("Memory"), reading(remote.memory), inner)
+    group[#group + 1] = line("internaldrive", omniwm.l10n("Disk"), reading(remote.disk), inner)
+    local pressure = remote.thermalPressure
+    local pressureText = if pressure == "nominal" then omniwm.l10n("Normal")
+        elseif pressure == "fair" then omniwm.l10n("Fair")
+        elseif pressure == "serious" then omniwm.l10n("Serious")
+        elseif pressure == "critical" then omniwm.l10n("Critical")
+        else omniwm.l10n("Unavailable")
+    group[#group + 1] = line("thermometer", omniwm.l10n("Thermal Pressure"), pressureText, inner)
+    return look.group(group)
+end
+
 local function network(m, width: number, inner: number)
     local graph = { w = inner, h = GRAPH }
     if m.network.graph then
@@ -338,6 +420,12 @@ function popout(ctx: Context)
                 props[#props + 1] = default(m, width, inner)
             elseif custom then
                 props[#props + 1] = custom
+            end
+            if kind == "metrics" then
+                local remote = homelab(ctx, width, inner)
+                if remote then
+                    props[#props + 1] = remote
+                end
             end
         end
     end

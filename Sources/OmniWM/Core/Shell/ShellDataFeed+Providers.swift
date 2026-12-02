@@ -97,6 +97,7 @@ extension ShellDataFeed {
         devices.map(listenToDevices)
         updateBattery()
         updateWeather()
+        updateHomelabMonitoring()
         reschedule()
     }
 

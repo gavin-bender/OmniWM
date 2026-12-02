@@ -4,7 +4,7 @@
 import Darwin
 import Foundation
 
-enum WorkspaceBarAssetCatalogProcessRunner {
+enum BoundedProcessOutput {
     private final class Invocation: @unchecked Sendable {
         private let lock = NSLock()
         private var isComplete = false
@@ -125,7 +125,7 @@ enum WorkspaceBarAssetCatalogProcessRunner {
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) async -> Data? {
         let outputURL = FileManager.default.temporaryDirectory.appendingPathComponent(
-            "omniwm-assetutil-\(UUID().uuidString).json"
+            "omniwm-process-\(UUID().uuidString)"
         )
         guard FileManager.default.createFile(
             atPath: outputURL.path,

@@ -250,6 +250,9 @@ extension ShellWidgetPackage {
         if changed & ShellDataKey.thermal.bit != 0 {
             setValue(instance, .thermal) { writer in next.thermal.map { $0.write(into: &writer) } ?? writer.null() }
         }
+        if changed & ShellDataKey.homelab.bit != 0 {
+            setValue(instance, .homelab) { writer in next.homelab.map { $0.write(into: &writer) } ?? writer.null() }
+        }
         if changed & ShellDataKey.networkHistory.bit != 0 {
             setValue(instance, .networkHistory) { writer in
                 next.networkHistory.map { $0.write(into: &writer) } ?? writer.null()

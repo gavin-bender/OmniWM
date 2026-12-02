@@ -1,6 +1,19 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Connecting via SSH…" : { "extractionState" : "manual" },
+    "Homelab" : { "extractionState" : "manual" },
+    "Homelab SSH host" : { "extractionState" : "manual" },
+    "Homelab under load" : { "extractionState" : "manual" },
+    "Homelab thermal pressure is critical" : { "extractionState" : "manual" },
+    "Homelab SSH unavailable" : { "extractionState" : "manual" },
+    "%@ sustained" : {
+      "extractionState" : "manual",
+      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "%@ sustained" } } }
+    },
+    "Serious" : { "extractionState" : "manual" },
+    "Thermal Pressure" : { "extractionState" : "manual" },
+    "Unable to read SSH stats" : { "extractionState" : "manual" },
     "Ambient Sounds" : { "extractionState" : "manual" },
     "Ambient Volume" : { "extractionState" : "manual" },
     "Brown Noise" : { "extractionState" : "manual" },

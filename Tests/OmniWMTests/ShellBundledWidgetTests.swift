@@ -1055,6 +1055,85 @@ final class ShellBundledWidgetTests: XCTestCase {
         }
     }
 
+    func testSystemStatsShowsHomelabReadingsAndSSHFailure() throws {
+        let data = try fullData().filter { $0.0 != "settings" } + [("settings", value {
+            $0.map(1)
+            $0.key("homelabHost")
+            $0.string("my-homelab")
+        })]
+        let reading = ShellHomelabStats(
+            status: .available, cpu: 0.25, memory: 0.5, disk: 0.84, thermalPressure: "nominal",
+            cpuTemperature: 58
+        )
+        for style in ["default", "wayline", "nocturne", "celestial"] {
+            let remote = ("homelab", value { reading.write(into: &$0) })
+            try renderStyle(style, widget: "system-stats", data: data + [remote], inspect: { view, nodes, text in
+                let labels = nodes.map { text.string($0.text) }
+                if view == OMNI_VIEW_POPOUT {
+                    for label in ["Homelab", "my-homelab", "58°C", "Thermal Pressure", "Normal"] {
+                        XCTAssertTrue(labels.contains { $0.contains(label) }, "\(style): \(label)")
+                    }
+                } else {
+                    XCTAssertFalse(labels.contains("Homelab"), style)
+                }
+            })
+        }
+        let failure = ("homelab", value { ShellHomelabStats(status: .unavailable).write(into: &$0) })
+        try renderStyle("default", widget: "system-stats", data: data + [failure], inspect: { view, nodes, text in
+            guard view == OMNI_VIEW_POPOUT else { return }
+            XCTAssertTrue(nodes.contains { text.string($0.text) == "Unable to read SSH stats" })
+        })
+    }
+
+    func testHomelabBadgeFitsBelowTheUnmovedGauge() throws {
+        let settings = value {
+            $0.map(1)
+            $0.key("homelabHost")
+            $0.string("homelab")
+        }
+        let states: [(ShellHomelabStats, ShellRole?)] = [
+            (.init(status: .available, cpu: 0.95), nil),
+            (.init(status: .available, cpu: 0.94, sustainedCPUSeconds: 120), .blue),
+            (.init(status: .available, cpu: 0.30, thermalPressure: "critical"), .error),
+            (.init(status: .unavailable), .secondaryForeground)
+        ]
+        for (style, height) in [("default", 32.0), ("wayline", 40), ("nocturne", 40), ("celestial", 60)] {
+            let data = try fullData { $0.style.height = height }.filter { $0.0 != "settings" }
+                + [("settings", settings)]
+            var normalGauge: Rect?
+            var normalSize: CGSize?
+            for (sample, role) in states {
+                let payload = ("homelab", value { sample.write(into: &$0) })
+                try renderStyle(style, widget: "system-stats", data: data + [payload], capture: { view, output, text in
+                    guard view == OMNI_VIEW_BAR else { return }
+                    let layout = ShellWidgetLayout()
+                    XCTAssertTrue(layout.apply(output, text: text), style)
+                    let gauge = layout.core.absoluteFrame(of: try XCTUnwrap(layout.handle(forKey: "system-stats-gauge")))
+                    guard role != nil else {
+                        normalGauge = gauge
+                        normalSize = layout.size
+                        XCTAssertNil(layout.handle(forKey: "homelab-badge"), style)
+                        return
+                    }
+                    XCTAssertEqual(gauge, normalGauge, style)
+                    XCTAssertEqual(layout.size, normalSize, style)
+                    let badge = layout.core.absoluteFrame(of: try XCTUnwrap(layout.handle(forKey: "homelab-badge")))
+                    XCTAssertEqual(badge.x + badge.width / 2, gauge.x + gauge.width / 2, accuracy: 0.5, style)
+                    XCTAssertGreaterThan(badge.y, gauge.y + gauge.height / 2, style)
+                    XCTAssertLessThanOrEqual(badge.y + badge.height, Float(layout.size.height), style)
+                }, inspect: { view, nodes, text in
+                    if view == OMNI_VIEW_BAR, let role {
+                        let symbol = try XCTUnwrap(nodes.first { text.string($0.text) == "server.rack" }, style)
+                        XCTAssertEqual(Int(symbol.color_role & 0xFF), role.rawValue + 1, style)
+                    }
+                    if view == OMNI_VIEW_POPOUT, sample.sustainedCPUSeconds != nil {
+                        XCTAssertTrue(nodes.contains { text.string($0.text) == "2m sustained" }, style)
+                    }
+                })
+            }
+        }
+    }
+
     func testBundledWidgetsRenderWithMissingDataAndIslandLayouts() throws {
         let full = try fullData()
         let essentials = full.filter { Self.essentials.contains($0.0) }

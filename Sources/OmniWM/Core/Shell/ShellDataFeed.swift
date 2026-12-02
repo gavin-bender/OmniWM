@@ -85,6 +85,8 @@ final class ShellDataFeed {
     var weatherQuery: ShellWeatherLocation?
     var weatherTask: Task<Void, Never>?
     var nextWeather: ContinuousClock.Instant?
+    var homelabHost: String?
+    var homelabTask: Task<Void, Never>?
 
     let appVolumes: AppVolumeMixer?
     let media: MediaController?
@@ -188,6 +190,7 @@ final class ShellDataFeed {
         listenToMicrophone(!paused && demands(.microphone))
         listenToBadges()
         listenToNotifications(!paused && demands(.notifications))
+        updateHomelabMonitoring()
         sampleBattery()
         refresh()
         deliver(data)
@@ -196,6 +199,7 @@ final class ShellDataFeed {
 
     func stop() {
         started = false
+        updateHomelabMonitoring()
         listenToFocus(false)
         listenToBadges()
         cancelTimer()

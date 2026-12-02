@@ -409,6 +409,7 @@ extension ShellWidgetHost {
             feed.setVars(vars())
             feed.setAmbient(resources.ambientPlayer.state)
             feed.setWeatherLocation(config.weather)
+            feed.setHomelabHost(config.homelabHost)
             feed.setPaused(isPaused)
             feed.start()
         }

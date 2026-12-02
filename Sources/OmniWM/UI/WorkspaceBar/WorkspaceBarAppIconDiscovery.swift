@@ -268,7 +268,7 @@ enum WorkspaceBarAppIconScanner {
 
     private static func assetCatalogInfo(at url: URL) async -> Data? {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return await WorkspaceBarAssetCatalogProcessRunner.run(
+        return await BoundedProcessOutput.run(
             executableURL: URL(fileURLWithPath: "/usr/bin/assetutil"),
             arguments: ["--info", url.path],
             timeout: .seconds(3)
