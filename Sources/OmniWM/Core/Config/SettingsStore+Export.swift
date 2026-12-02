@@ -41,6 +41,7 @@ extension SettingsStore {
             animationsEnabled: animationsEnabled,
             animationSpeed: animationSpeed,
             slideWorkspaceSwitches: slideWorkspaceSwitches,
+            slideWorkspaceSwitchesFromMenuBar: slideWorkspaceSwitchesFromMenuBar,
             captureFreeWorkspaceSwipes: captureFreeWorkspaceSwipes,
             pausePalettePasteDuringSecureInput: pausePalettePasteDuringSecureInput,
             language: language,

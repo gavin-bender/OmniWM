@@ -113,6 +113,31 @@ final class SettingsTOMLCodecTests: XCTestCase {
         XCTAssertNil(result.migration)
     }
 
+    func testMenuBarSlidesDefaultOffAndRoundTripIndependentlyOfShortcutSlides() throws {
+        var export = SettingsExport.defaults()
+        XCTAssertFalse(export.slideWorkspaceSwitchesFromMenuBar)
+        for enabled in [false, true] {
+            export.slideWorkspaceSwitchesFromMenuBar = enabled
+            export.slideWorkspaceSwitches = !enabled
+            let data = try SettingsTOMLCodec.encode(export)
+            XCTAssertEqual(try SettingsTOMLCodec.decode(data), export)
+            XCTAssertFalse(SettingsTOMLCodec.unknownKeyPaths(in: data).contains(
+                "general.slideWorkspaceSwitchesFromMenuBar"
+            ))
+        }
+
+        let omitted = try canonicalDefaultLines { lines in
+            let menuBar = try XCTUnwrap(lines.firstIndex { $0.hasPrefix("slideWorkspaceSwitchesFromMenuBar = ") })
+            lines.remove(at: menuBar)
+            let shortcuts = try XCTUnwrap(lines.firstIndex { $0.hasPrefix("slideWorkspaceSwitches = ") })
+            lines[shortcuts] = "slideWorkspaceSwitches = true"
+        }
+        let result = try SettingsTOMLCodec.decodeForLoad(omitted)
+        XCTAssertFalse(result.export.slideWorkspaceSwitchesFromMenuBar)
+        XCTAssertTrue(result.export.slideWorkspaceSwitches)
+        XCTAssertNil(result.migration)
+    }
+
     func testCaptureFreeWorkspaceSwipesIsOptInAndRoundTrips() throws {
         var export = SettingsExport.defaults()
         XCTAssertFalse(export.captureFreeWorkspaceSwipes)

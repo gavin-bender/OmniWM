@@ -274,6 +274,19 @@ final class WindowActionHandler {
         focusOrigin: ManagedFocusOrigin = .keyboardOrProgrammatic
     ) -> Bool {
         guard let controller else { return false }
+        if focusOrigin == .pointerSelection, controller.settings.slideWorkspaceSwitchesFromMenuBarUntracked,
+           let monitorId = controller.workspaceManager.monitorId(for: workspaceId)
+        {
+            let swipe = controller.layoutRefreshController.workspaceSwipe
+            let pendingTarget = swipe.pendingSwitchTarget(on: monitorId)
+            if pendingTarget == workspaceId { return true }
+            let currentTarget = pendingTarget ?? controller.workspaceManager.activeWorkspace(on: monitorId)?.id
+            if currentTarget != workspaceId,
+               swipe.animateSwitch(to: workspaceId, on: monitorId, isNext: nil, focusOrigin: focusOrigin)
+            {
+                return true
+            }
+        }
         if let currentWorkspace = controller.activeWorkspace() {
             controller.workspaceNavigationHandler.saveNiriViewportState(for: currentWorkspace.id)
         }

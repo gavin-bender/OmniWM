@@ -50,12 +50,27 @@ extension WorkspaceNavigationHandler {
         startScrollAnimation: Bool,
         affectedWorkspaces: Set<WorkspaceDescriptor.ID> = [],
         focusOrigin: ManagedFocusOrigin = .keyboardOrProgrammatic,
+        preferredWindow: WindowHandle? = nil,
         previouslyFronted: WindowToken? = nil,
         placementSubmitted: LayoutRefreshController.PostLayoutAction? = nil,
         placementInvalidated: LayoutRefreshController.PostLayoutAction? = nil
     ) {
         guard let controller else { return }
-        let handoff = resolveWorkspaceTransitionFocusHandoff(for: targetWorkspaceId)
+        let manager = controller.workspaceManager
+        let explicitTarget = preferredWindow.flatMap { handle -> WindowToken? in
+            guard manager.handle(for: handle.id) === handle,
+                  manager.entry(for: handle)?.workspaceId == targetWorkspaceId,
+                  !manager.isWindowSuppressedByMacOS(handle.id)
+            else { return nil }
+            return handle.id
+        }
+        let handoff: WorkspaceTransitionFocusHandoff
+        if let explicitTarget {
+            manager.rememberFocus(explicitTarget, in: targetWorkspaceId)
+            handoff = WorkspaceTransitionFocusHandoff(focusToken: explicitTarget, shouldClearManagedFocus: false)
+        } else {
+            handoff = resolveWorkspaceTransitionFocusHandoff(for: targetWorkspaceId)
+        }
         if let monitor {
             controller.layoutRefreshController.stopScrollAnimation(for: monitor.displayId)
         }
@@ -64,6 +79,12 @@ extension WorkspaceNavigationHandler {
         let handoffAction: LayoutRefreshController.PostLayoutAction = { [weak self, weak controller] in
             guard let controller else { return }
             if let focusToken = handoff.focusToken {
+                if explicitTarget != nil,
+                   (controller.workspaceManager.handle(for: focusToken) !== preferredWindow
+                    || controller.workspaceManager.workspace(for: focusToken) != targetWorkspaceId)
+                {
+                    return
+                }
                 controller.focusWindow(focusToken, origin: focusOrigin, acceptingNativeFocus: focusToken == previouslyFronted)
             } else if handoff.shouldClearManagedFocus {
                 self?.clearManagedFocusAfterEmptyWorkspaceSwitch()

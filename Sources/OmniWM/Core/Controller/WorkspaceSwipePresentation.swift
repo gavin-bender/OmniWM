@@ -390,7 +390,7 @@ extension WorkspaceSwipePresentation {
         noteNewestGesture(on: monitor.id)
         flight.serial = latestSerial
         if flight.captureFree, let manager = controller?.workspaceManager,
-           let incoming = manager.resolveWorkspaceFocusToken(in: flight.destination.id),
+           let incoming = flight.focusedWindow?.id ?? manager.resolveWorkspaceFocusToken(in: flight.destination.id),
            flight.destination.items.contains(where: { $0.token == incoming }) {
             let outgoing = manager.borderFocusToken.flatMap {
                 manager.workspace(for: $0) == flight.preparation.source.id ? $0 : nil
@@ -551,7 +551,8 @@ extension WorkspaceSwipePresentation {
             focusOwed = false
             controller.workspaceNavigationHandler.commitWorkspaceTransitionFocusHandoff(
                 targetWorkspaceId: flight.destination.id, monitor: monitor, startScrollAnimation: false,
-                focusOrigin: .workspaceSlide,
+                focusOrigin: flight.focusOrigin,
+                preferredWindow: flight.focusedWindow,
                 previouslyFronted: flight.earlyFocus?.target,
                 placementSubmitted: placementSubmitted, placementInvalidated: placementInvalidated
             )
@@ -578,7 +579,8 @@ extension WorkspaceSwipePresentation {
               controller.workspaceManager.systemModalFocusToken == nil,
               let source = controller.workspaceManager.nativeManagedFocusToken,
               controller.workspaceManager.workspace(for: source) == flight.preparation.source.id,
-              let target = controller.workspaceManager.resolveWorkspaceFocusToken(in: flight.destination.id),
+              let target = flight.focusedWindow?.id
+              ?? controller.workspaceManager.resolveWorkspaceFocusToken(in: flight.destination.id),
               let item = flight.destination.items.first(where: { $0.token == target }),
               let entry = controller.workspaceManager.entry(for: item.handle),
               controller.nativeWindowHasFocus(source)
@@ -628,7 +630,9 @@ extension WorkspaceSwipePresentation {
               controller.intentLedger.newestFocusIntentId() == early.intent,
               controller.nativeWindowHasFocus(early.target)
         else { return }
-        controller.focusWindow(early.source)
+        let origin: ManagedFocusOrigin = flight.focusOrigin == .pointerWorkspaceSlide
+            ? .pointerSelection : .keyboardOrProgrammatic
+        controller.focusWindow(early.source, origin: origin)
     }
 
     // Incoming windows leave their parking strip before the active workspace changes.

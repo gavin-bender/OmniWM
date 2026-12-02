@@ -203,11 +203,12 @@ extension WorkspaceNavigationHandler {
         from currentWorkspaceId: WorkspaceDescriptor.ID,
         on monitorId: Monitor.ID,
         isNext: Bool? = nil,
-        animated: Bool = false
+        animated: Bool = false,
+        focusOrigin: ManagedFocusOrigin = .keyboardOrProgrammatic
     ) -> Bool {
         guard let controller else { return false }
         if animated, controller.layoutRefreshController.workspaceSwipe.animateSwitch(
-            to: targetWorkspace.id, on: monitorId, isNext: isNext
+            to: targetWorkspace.id, on: monitorId, isNext: isNext, focusOrigin: focusOrigin
         ) {
             return true
         }
@@ -221,7 +222,8 @@ extension WorkspaceNavigationHandler {
         commitWorkspaceTransitionFocusHandoff(
             targetWorkspaceId: targetWorkspace.id,
             monitor: monitor,
-            startScrollAnimation: false
+            startScrollAnimation: false,
+            focusOrigin: focusOrigin
         )
         return true
     }

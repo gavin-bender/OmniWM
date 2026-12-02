@@ -29,6 +29,7 @@ extension KeyboardFocusTarget: Equatable {
 enum ManagedFocusOrigin: Equatable {
     case keyboardOrProgrammatic
     case workspaceSlide
+    case pointerWorkspaceSlide
     case pointerSelection
     case viewportSwipe
     case pointerHover
@@ -49,7 +50,7 @@ enum ManagedFocusOrigin: Equatable {
     private var mergeRank: Int {
         switch self {
         case .keyboardOrProgrammatic: 5
-        case .workspaceSlide: 4
+        case .workspaceSlide, .pointerWorkspaceSlide: 4
         case .pointerSelection: 3
         case .viewportSwipe: 2
         case .pointerHover: 1

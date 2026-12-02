@@ -556,6 +556,79 @@ final class WorkspaceSwipePresentationTests: XCTestCase {
         XCTAssertFalse(swipe.hasPresentation)
     }
 
+    func testWorkspaceBarClickSlidesWithoutWarpingThePointer() throws {
+        let (controller, swipe, monitor, source) = try fixture()
+        controller.settings.slideWorkspaceSwitchesFromMenuBar = true
+        let manager = controller.workspaceManager
+        let next = try XCTUnwrap(manager.nextWorkspaceInOrder(on: monitor.id, from: source, wrapAround: false))
+        defer { swipe.cancelAll(reason: "test-complete") }
+
+        controller.focusWorkspaceFromBar(id: next.id)
+
+        let flight = try XCTUnwrap(swipe.flights[monitor.id])
+        XCTAssertEqual(flight.preparation.source.id, source)
+        XCTAssertEqual(flight.destination.id, next.id)
+        XCTAssertEqual(flight.focusOrigin, .pointerWorkspaceSlide)
+        XCTAssertFalse(flight.focusOrigin.allowsMouseToFocusedWarp)
+        XCTAssertEqual(manager.activeWorkspace(on: monitor.id)?.id, next.id)
+    }
+
+    func testWorkspaceBarClickSwitchesImmediatelyWhenSlidesAreDisabled() throws {
+        let (controller, swipe, monitor, source) = try fixture()
+        controller.settings.slideWorkspaceSwitches = true
+        let manager = controller.workspaceManager
+        let next = try XCTUnwrap(manager.nextWorkspaceInOrder(on: monitor.id, from: source, wrapAround: false))
+
+        controller.focusWorkspaceFromBar(id: next.id)
+
+        XCTAssertEqual(manager.activeWorkspace(on: monitor.id)?.id, next.id)
+        XCTAssertFalse(swipe.hasPresentation)
+    }
+
+    func testWorkspaceBarAppClickSlidesToTheSelectedWindow() async throws {
+        var now = 1.0
+        let (controller, swipe, monitor, source) = try fixture(mediaTimeProvider: { now })
+        let manager = controller.workspaceManager
+        let destination = try XCTUnwrap(manager.workspaceId(named: "2"))
+        controller.niriLayoutHandler.enableNiriLayout()
+        controller.settings.captureFreeWorkspaceSwipes = true
+        controller.settings.slideWorkspaceSwitchesFromMenuBar = true
+        let panels = [Self.sourceFrame, Self.sourceFrame.offsetBy(dx: 600, dy: 0)].map { frame in
+            let panel = NSPanel(
+                contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
+            )
+            panel.isReleasedWhenClosed = false
+            return panel
+        }
+        defer {
+            swipe.cancelAll(reason: "test-complete")
+            panels.forEach { $0.close() }
+        }
+        let windows = try panels.map { panel in
+            let metadata = HostedWindowMetadata(
+                appId: "app-click-test", title: "Window", minimumSize: CGSize(width: 100, height: 100), admitsFloating: true
+            )
+            let token = try XCTUnwrap(controller.shellAppWindowManager.admit(panel, metadata: metadata, to: destination))
+            manager.updateFloatingGeometry(frame: panel.frame, for: token, referenceMonitor: monitor)
+            return try XCTUnwrap(manager.handle(for: token))
+        }
+        manager.rememberFocus(windows[0].id, in: destination)
+        XCTAssertEqual(manager.resolveWorkspaceFocusToken(in: destination), windows[0].id)
+
+        controller.focusWindowFromBar(handle: windows[1])
+
+        let flight = try XCTUnwrap(swipe.flights[monitor.id])
+        XCTAssertEqual(flight.preparation.source.id, source)
+        XCTAssertEqual(flight.destination.id, destination)
+        XCTAssertTrue(flight.focusedWindow === windows[1])
+        XCTAssertEqual(flight.focusOrigin, .pointerWorkspaceSlide)
+        now += slideDuration(controller) * 2
+        swipe.tick(displayId: monitor.displayId, timestamp: now)
+        await WindowAdmissionTestSupport.drainLayoutRefreshes(controller)
+        XCTAssertEqual(manager.activeWorkspace(on: monitor.id)?.id, destination)
+        XCTAssertEqual(manager.resolveWorkspaceFocusToken(in: destination), windows[1].id)
+    }
+
     func testKeyboardSwitchDoesNothingWithAnimationsOff() throws {
         let (controller, swipe, monitor, source) = try fixture()
         controller.motionPolicy.animationsEnabled = false
@@ -950,9 +1023,25 @@ final class WorkspaceSwipePresentationTests: XCTestCase {
         swipe.warmPreviews()
         XCTAssertNil(swipe.previews[monitor.id])
 
-        controller.settings.slideWorkspaceSwitches = true
+        controller.settings.slideWorkspaceSwitchesFromMenuBar = true
         swipe.warmPreviews()
         XCTAssertNotNil(swipe.previews[monitor.id])
+    }
+
+    func testDisablingMenuBarSlidesKeepsAnActiveShortcutSlide() throws {
+        let (controller, swipe, monitor, source) = try fixture()
+        controller.settings.slideWorkspaceSwitches = true
+        controller.settings.slideWorkspaceSwitchesFromMenuBar = true
+        let destination = try XCTUnwrap(controller.workspaceManager.nextWorkspaceInOrder(
+            on: monitor.id, from: source, wrapAround: false
+        ))
+        defer { swipe.cancelAll(reason: "test-complete") }
+
+        XCTAssertTrue(controller.workspaceNavigationHandler.switchWorkspace(rawWorkspaceID: destination.name))
+        let flight = try XCTUnwrap(swipe.flights[monitor.id])
+        controller.settings.slideWorkspaceSwitchesFromMenuBar = false
+
+        XCTAssertTrue(swipe.flights[monitor.id] === flight)
     }
 
     func testSwipeOnAnotherMonitorRunsAlongsideTheSettlingSwitch() throws {

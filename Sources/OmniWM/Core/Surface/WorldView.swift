@@ -43,7 +43,8 @@ struct WorldView {
               manager.nativeFocusOwner != .ownedSurface,
               manager.systemModalFocusToken == nil,
               let request = controller.intentLedger.activeManagedRequest,
-              request.origin == .viewportSwipe || request.origin == .workspaceSlide,
+              request.origin == .viewportSwipe || request.origin == .workspaceSlide
+                || request.origin == .pointerWorkspaceSlide,
               manager.pendingManagedFocusMatches(
                   token: request.token, workspaceId: request.workspaceId, requestId: request.requestId
               ),

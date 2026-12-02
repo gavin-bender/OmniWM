@@ -29,6 +29,8 @@ extension WorkspaceSwipePresentation {
         let axis: WorkspaceSwipeAxis
         let isNext: Bool
         let captureFree: Bool
+        let focusOrigin: ManagedFocusOrigin
+        let focusedWindow: WindowHandle?
         let inputSign: Double
         let visualSign: CGFloat
         let motion: WorkspaceSwipeMotion
@@ -49,7 +51,13 @@ extension WorkspaceSwipePresentation {
         var chained = false
         var serial = 0
         var isKeyboard = false
-        var queuedShortcut: (target: WorkspaceDescriptor.ID, previous: WorkspaceDescriptor.ID, isNext: Bool?)?
+        var queuedShortcut: (
+            target: WorkspaceDescriptor.ID,
+            previous: WorkspaceDescriptor.ID,
+            isNext: Bool?,
+            focusOrigin: ManagedFocusOrigin,
+            focusedWindow: WindowHandle?
+        )?
         var animatesAfterCommit: Bool { isKeyboard && !captureFree }
         var motionFinished = false
         var deferredFinishReason: String?
@@ -62,13 +70,17 @@ extension WorkspaceSwipePresentation {
             isNext: Bool,
             timestamp: TimeInterval,
             recognitionMovement: SwipeEvent?,
-            directTouch: Bool = false, captureFree: Bool = false
+            directTouch: Bool = false, captureFree: Bool = false,
+            focusOrigin: ManagedFocusOrigin = .workspaceSlide,
+            focusedWindow: WindowHandle? = nil
         ) {
             self.preparation = preparation
             self.destination = destination
             self.axis = axis
             self.isNext = isNext
             self.captureFree = captureFree
+            self.focusOrigin = focusOrigin
+            self.focusedWindow = focusedWindow
             inputSign = cumulative < 0 ? -1 : 1
             if directTouch {
                 visualSign = axis == .vertical ? inputSign : -inputSign

@@ -12,11 +12,27 @@ extension WindowActionHandler {
         affectedWorkspaces: Set<WorkspaceDescriptor.ID> = [],
         focusOrigin: ManagedFocusOrigin = .keyboardOrProgrammatic
     ) -> Bool {
-        guard let controller,
-              let handle = prepareWindowNavigation(token: token, workspaceId: workspaceId)
-        else {
-            return false
+        guard let controller, let handle = controller.workspaceManager.handle(for: token) else { return false }
+        let manager = controller.workspaceManager
+        if focusOrigin == .pointerSelection, affectedWorkspaces.isEmpty,
+           controller.settings.slideWorkspaceSwitchesFromMenuBarUntracked,
+           let monitorId = manager.monitorId(for: workspaceId),
+           let entry = manager.entry(for: handle), entry.workspaceId == workspaceId,
+           entry.layoutReason == .standard,
+           !manager.isWindowSuppressedByMacOS(token),
+           !controller.isManagedWindowSuspendedForNativeFullscreen(token)
+        {
+            let swipe = controller.layoutRefreshController.workspaceSwipe
+            if (manager.activeWorkspace(on: monitorId)?.id != workspaceId
+                || swipe.pendingLiveShortcut(on: monitorId) != nil),
+               swipe.animateSwitch(
+                   to: workspaceId, on: monitorId, isNext: nil, focusOrigin: focusOrigin, focusedWindow: handle
+               )
+            {
+                return true
+            }
         }
+        guard prepareWindowNavigation(handle: handle, workspaceId: workspaceId) else { return false }
         commitWindowNavigation(
             handle: handle, workspaceId: workspaceId,
             affectedWorkspaces: affectedWorkspaces, focusOrigin: focusOrigin, controller: controller
@@ -30,7 +46,7 @@ extension WindowActionHandler {
         guard workspaceManager.entry(for: handle)?.layoutReason == .standard else { return }
         let previousWorkspaceId = workspaceManager.monitorForWorkspace(workspaceId)
             .flatMap { workspaceManager.activeWorkspace(on: $0.id)?.id }
-        guard prepareWindowNavigation(token: handle.id, workspaceId: workspaceId, settlesMotion: true) != nil else {
+        guard prepareWindowNavigation(handle: handle, workspaceId: workspaceId, settlesMotion: true) else {
             return
         }
         controller.layoutRefreshController.requestImmediateRelayout(
@@ -39,28 +55,28 @@ extension WindowActionHandler {
         )
     }
 
-    private func prepareWindowNavigation(
-        token: WindowToken,
+    func prepareWindowNavigation(
+        handle: WindowHandle,
         workspaceId: WorkspaceDescriptor.ID,
-        settlesMotion: Bool = false
-    ) -> WindowHandle? {
+        settlesMotion: Bool = false,
+        activatesWorkspace: Bool = true
+    ) -> Bool {
+        let token = handle.id
         guard let controller,
-              let handle = controller.workspaceManager.handle(for: token),
-              let entry = controller.workspaceManager.entry(for: token),
+              controller.workspaceManager.handle(for: token) === handle,
+              let entry = controller.workspaceManager.entry(for: handle),
               entry.workspaceId == workspaceId,
               let navigationToken = navigationRoot(for: entry, controller: controller),
               !controller.workspaceManager.isWindowSuppressedByMacOS(entry.token)
         else {
-            return nil
+            return false
         }
         let targetLayoutKind = controller.workspaceManager.activeLayoutKind(for: workspaceId)
         if targetLayoutKind == .niri, controller.niriEngine == nil {
-            return nil
+            return false
         }
 
-        let currentWsId = controller.activeWorkspace()?.id
-
-        if workspaceId != currentWsId {
+        if activatesWorkspace, workspaceId != controller.activeWorkspace()?.id {
             let wsName = controller.workspaceManager.descriptor(for: workspaceId)?.name ?? ""
             if let result = controller.workspaceManager.focusWorkspace(named: wsName) {
                 _ = controller.workspaceManager.setInteractionMonitor(result.monitor.id)
@@ -81,7 +97,7 @@ extension WindowActionHandler {
                 )
             }
         case .niri:
-            guard let engine = controller.niriEngine else { return nil }
+            guard let engine = controller.niriEngine else { return false }
             if settlesMotion {
                 settleNavigationMotion(in: workspaceId, controller: controller)
             }
@@ -92,7 +108,7 @@ extension WindowActionHandler {
                 controller: controller
             )
         }
-        return handle
+        return true
     }
 
     private func settleNavigationMotion(in workspaceId: WorkspaceDescriptor.ID, controller: WMController) {

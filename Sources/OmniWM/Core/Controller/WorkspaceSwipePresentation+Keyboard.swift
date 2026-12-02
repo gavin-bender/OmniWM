@@ -18,7 +18,9 @@ extension WorkspaceSwipePresentation {
     func animateSwitch(
         to targetId: WorkspaceDescriptor.ID,
         on monitorId: Monitor.ID,
-        isNext explicitIsNext: Bool?
+        isNext explicitIsNext: Bool?,
+        focusOrigin: ManagedFocusOrigin = .keyboardOrProgrammatic,
+        focusedWindow: WindowHandle? = nil
     ) -> Bool {
         guard let controller, canAnimateSwitch(to: targetId, on: monitorId),
               let monitor = controller.workspaceManager.monitor(byId: monitorId)
@@ -27,9 +29,12 @@ extension WorkspaceSwipePresentation {
         let predecessor = existing.flatMap { $0.committing || $0.motion.target == 1 ? $0 : nil }
         if let predecessor, let pending = pendingLiveShortcut(on: monitorId) {
             // Each set of real windows has one owner through placement. Keep the
-            // latest shortcut and start its slide once that ownership is released.
-            if targetId != pending.target {
-                predecessor.queuedShortcut = (targetId, pending.target, explicitIsNext)
+            // latest request and apply it once that ownership is released.
+            if targetId != pending.target || focusedWindow != nil {
+                predecessor.queuedShortcut = (
+                    targetId, targetId == pending.target ? pending.previous : pending.target,
+                    explicitIsNext, focusOrigin, focusedWindow
+                )
             }
             return true
         }
@@ -41,9 +46,16 @@ extension WorkspaceSwipePresentation {
         guard let sourceId = predecessor?.destination.id
             ?? controller.workspaceManager.activeWorkspaceOrFirst(on: monitorId)?.id,
             sourceId != targetId,
-            let source = predecessor?.destination ?? makeWorkspace(sourceId, monitor: monitor, active: true),
-            let destination = makeWorkspace(targetId, monitor: monitor, active: false)
+            let source = predecessor?.destination ?? makeWorkspace(sourceId, monitor: monitor, active: true)
         else {
+            return predecessor.map { fallBackWithoutAnimation(from: $0) } ?? false
+        }
+        if let focusedWindow, !controller.windowActionHandler.prepareWindowNavigation(
+            handle: focusedWindow, workspaceId: targetId, activatesWorkspace: false
+        ) { return false }
+        guard let destination = makeWorkspace(
+            targetId, monitor: monitor, active: false, focusedWindow: focusedWindow
+        ) else {
             return predecessor.map { fallBackWithoutAnimation(from: $0) } ?? false
         }
         let isNext = explicitIsNext ?? isAfter(targetId, sourceId, on: monitorId)
@@ -62,7 +74,9 @@ extension WorkspaceSwipePresentation {
             axis: controller.workspaceManager.descriptor(for: sourceId)
                 .flatMap { controller.mouseEventHandler.workspaceSwipeAxis(for: $0, on: monitor) }
                 ?? controller.settings.gestures.workspaceSwipeAxis,
-            cumulative: 0, isNext: isNext, timestamp: now, recognitionMovement: nil, captureFree: live
+            cumulative: 0, isNext: isNext, timestamp: now, recognitionMovement: nil, captureFree: live,
+            focusOrigin: focusOrigin == .pointerSelection ? .pointerWorkspaceSlide : .workspaceSlide,
+            focusedWindow: focusedWindow
         )
         flight.isKeyboard = true
         guard participantsAreCurrent(flight) else {

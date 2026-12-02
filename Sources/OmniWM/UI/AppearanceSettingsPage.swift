@@ -109,6 +109,13 @@ struct AppearanceSettingsPage: View {
                     localized: "Animate workspace shortcuts using the same transition as a swipe. Enable Capture-Free Workspace Swipes to move live windows without Screen Recording."
                 )
 
+                Toggle("Slide switches from menu bar clicks", isOn: $settings.slideWorkspaceSwitchesFromMenuBar)
+                    .id("Slide switches from menu bar clicks")
+                    .disabled(!controller.motionPolicy.animationsEnabled)
+                SettingsCaption(
+                    localized: "Animate workspace switches when you click a workspace or app icon in the menu bar."
+                )
+
                 SettingsSliderRow(
                     label: String(localized: "Tiling Animation Speed"),
                     value: Binding(

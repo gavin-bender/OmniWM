@@ -163,6 +163,14 @@ final class SettingsStore {
         }
     }
 
+    var slideWorkspaceSwitchesFromMenuBar = SettingsStore.defaultExport.slideWorkspaceSwitchesFromMenuBar {
+        didSet {
+            guard oldValue != slideWorkspaceSwitchesFromMenuBar else { return }
+            onSlideWorkspaceSwitchesChanged?()
+            scheduleSave()
+        }
+    }
+
     var captureFreeWorkspaceSwipes = SettingsStore.defaultExport.captureFreeWorkspaceSwipes {
         didSet {
             guard oldValue != captureFreeWorkspaceSwipes else { return }
@@ -173,6 +181,10 @@ final class SettingsStore {
 
     var slideWorkspaceSwitchesUntracked: Bool {
         _slideWorkspaceSwitches
+    }
+
+    var slideWorkspaceSwitchesFromMenuBarUntracked: Bool {
+        _slideWorkspaceSwitchesFromMenuBar
     }
 
     var pausePalettePasteDuringSecureInput = SettingsStore.defaultExport.pausePalettePasteDuringSecureInput {
@@ -478,6 +490,7 @@ extension SettingsStore {
         animationsEnabled = export.animationsEnabled
         animationSpeed = export.animationSpeed
         slideWorkspaceSwitches = export.slideWorkspaceSwitches
+        slideWorkspaceSwitchesFromMenuBar = export.slideWorkspaceSwitchesFromMenuBar
         captureFreeWorkspaceSwipes = export.captureFreeWorkspaceSwipes
         pausePalettePasteDuringSecureInput = export.pausePalettePasteDuringSecureInput
         language = export.language

@@ -195,6 +195,12 @@
     "Animate workspace shortcuts using the same transition as a swipe. Enable Capture-Free Workspace Swipes to move live windows without Screen Recording." : {
 
     },
+    "Slide switches from menu bar clicks" : {
+
+    },
+    "Animate workspace switches when you click a workspace or app icon in the menu bar." : {
+
+    },
     "Choose how the palette searches windows, apps, commands, and files." : {
 
     },

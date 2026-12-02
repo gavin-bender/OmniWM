@@ -36,10 +36,17 @@ extension WorkspaceSwipePresentation {
         guard let controller else { return }
         let swipes = controller.settings.gestures.workspaceSwipeEnabled
         let slides = controller.settings.slideWorkspaceSwitchesUntracked
-        for flight in Array(flights.values) where !(flight.isKeyboard ? slides : swipes) {
-            cancel(flight, reason: "disabled", settlingFocus: false)
+        let menuBarSlides = controller.settings.slideWorkspaceSwitchesFromMenuBarUntracked
+        for flight in Array(flights.values) {
+            let enabled = switch (flight.isKeyboard, flight.focusOrigin) {
+            case (false, _): swipes
+            case (true, .pointerWorkspaceSlide): menuBarSlides
+            case (true, _): slides
+            }
+            if !enabled { cancel(flight, reason: "disabled", settlingFocus: false) }
         }
-        guard !allPreviews.isEmpty, !controller.motionPolicy.animationsEnabled || !(swipes || slides) else { return }
+        guard !allPreviews.isEmpty, !controller.motionPolicy.animationsEnabled || !(swipes || slides || menuBarSlides)
+        else { return }
         cancelAll(reason: "disabled")
         for preview in allPreviews {
             preview.release()

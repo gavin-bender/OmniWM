@@ -8,7 +8,9 @@ extension WorkspaceSwipePresentation {
         guard controller?.settings.captureFreeWorkspaceSwipes != true, preparation == nil,
               let controller, controller.hasStartedServices,
               controller.motionPolicy.animationsEnabled,
-              controller.settings.gestures.workspaceSwipeEnabled || controller.settings.slideWorkspaceSwitchesUntracked,
+              controller.settings.gestures.workspaceSwipeEnabled
+              || controller.settings.slideWorkspaceSwitchesUntracked
+              || controller.settings.slideWorkspaceSwitchesFromMenuBarUntracked,
               !controller.isOverviewOpen(),
               let monitor = controller.monitorForInteraction(),
               flights[monitor.id] == nil,
@@ -69,7 +71,11 @@ extension WorkspaceSwipePresentation {
     }
 
     func makeWorkspace(
-        _ id: WorkspaceDescriptor.ID, monitor: Monitor, active: Bool, liveFrames: Bool = true
+        _ id: WorkspaceDescriptor.ID,
+        monitor: Monitor,
+        active: Bool,
+        liveFrames: Bool = true,
+        focusedWindow: WindowHandle? = nil
     ) -> Workspace? {
         guard let controller, let refreshController else { return nil }
         let entries = controller.workspaceManager.entries(in: id).filter {
@@ -98,7 +104,7 @@ extension WorkspaceSwipePresentation {
         let borderToken: WindowToken? = if config.enabled, !controller.settings.captureFreeWorkspaceSwipes,
                                            !immersive {
             active ? controller.surfaceReconciler.appliedScene.border?.token
-                : controller.workspaceManager.resolveWorkspaceFocusToken(in: id)
+                : focusedWindow?.id ?? controller.workspaceManager.resolveWorkspaceFocusToken(in: id)
         } else { nil }
         var items: [WorkspaceSwipePreview.Item] = []
         for entry in entries {
