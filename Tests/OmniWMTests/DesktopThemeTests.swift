@@ -9,7 +9,7 @@ import XCTest
 
 @MainActor
 final class DesktopThemeTests: XCTestCase {
-    func testBundledAndOptionalStyleThemesDefineDistinctLightAndDarkBorderGradients() throws {
+    func testBundledAndOptionalStyleThemesDefineBorderGradientsForBothAppearances() throws {
         let sources = try ShellStyleFixture.themes()
         XCTAssertTrue(sources.contains { $0.profile == ShellDefaults.profile })
         XCTAssertTrue(sources.contains { $0.profile != ShellDefaults.profile })
@@ -31,7 +31,21 @@ final class DesktopThemeTests: XCTestCase {
             let night = BorderConfig.resolvedGradient(gradient, isDark: true)
             XCTAssertNotEqual(day.start, day.end, context)
             XCTAssertNotEqual(night.start, night.end, context)
-            XCTAssertNotEqual(day, night, context)
+            if name == "umich" {
+                for appearance in ["light", "dark"] {
+                    guard case let .array(colors)? = stops[appearance] else {
+                        XCTFail("Missing \(appearance) UMich gradient stops")
+                        continue
+                    }
+                    XCTAssertEqual(colors.compactMap { entry -> String? in
+                        guard case let .string(hex) = entry else { return nil }
+                        return hex
+                    }, ["#FFCB05", "#00274C"], context)
+                }
+                XCTAssertEqual(day, night, context)
+            } else {
+                XCTAssertNotEqual(day, night, context)
+            }
         }
     }
 
@@ -42,8 +56,8 @@ final class DesktopThemeTests: XCTestCase {
         ).filter { $0.pathExtension == "toml" }
         let names = Set(urls.map { $0.deletingPathExtension().lastPathComponent })
         XCTAssertEqual(names, [
-            "catppuccin", "dracula", "everforest", "flexoki", "gavino", "gruvbox", "hackers", "kanagawa",
-            "monolith", "nord", "ristretto", "rose-pine", "solarized", "tokyo-night"
+            "amoled", "catppuccin", "cozy", "dracula", "everforest", "flexoki", "gavino", "gruvbox", "hackers", "kanagawa",
+            "monolith", "nord", "ristretto", "rose-pine", "solarized", "tokyo-night", "umich"
         ])
         for file in urls {
             let name = file.deletingPathExtension().lastPathComponent
@@ -68,14 +82,17 @@ final class DesktopThemeTests: XCTestCase {
         }
     }
 
-    func testOmarchyThemesResolveBothAppearancesFromOnePickerEntry() throws {
+    func testAdaptiveThemesResolveBothAppearancesFromOnePickerEntry() throws {
         let shell = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: shell, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: shell) }
         for (name, light, dark) in [
+            ("amoled", "#000000", "#000000"),
+            ("cozy", "#f8efdf", "#1c1512"),
             ("flexoki", "#fffcf0", "#100f0f"),
             ("ristretto", "#fdf6ee", "#2c2525"),
-            ("solarized", "#fdf6e3", "#002b36")
+            ("solarized", "#fdf6e3", "#002b36"),
+            ("umich", "#faf8f0", "#001a33")
         ] {
             let entries = ShellProfiles.themes(of: ShellConfig.resolve(shellDirectory: shell))
             XCTAssertEqual(entries.filter { $0 == name }, [name])
@@ -109,7 +126,7 @@ final class DesktopThemeTests: XCTestCase {
         XCTAssertEqual(config.themeWallpapers.light?.lastPathComponent, "nord-light.jpg")
         XCTAssertEqual(
             config.previewPalette(named: "gruvbox").themeWallpapers.dark?.lastPathComponent,
-            "gruvbox-dark.jpg"
+            "gruvbox-dune-45-dark.jpg"
         )
         XCTAssertTrue(try ShellProfiles.selectTheme("wallpaper", in: directory))
         XCTAssertNil(DesktopThemeCoordinator.Selection(ShellConfig.resolve(shellDirectory: directory)))

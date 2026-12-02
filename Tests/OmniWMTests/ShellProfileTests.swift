@@ -816,8 +816,8 @@ final class ShellProfileTests: XCTestCase {
             ($0.source.deletingPathExtension().lastPathComponent, $0.source)
         })
         let names = [
-            "catppuccin", "celestial", "dracula", "everforest", "flexoki", "gruvbox", "hackers", "kanagawa", "nocturne", "nord",
-            "ristretto", "rose-pine", "solarized", "tokyo-night", "vitreus", "wayline"
+            "amoled", "catppuccin", "celestial", "cozy", "dracula", "everforest", "flexoki", "gruvbox", "hackers",
+            "kanagawa", "nocturne", "nord", "ristretto", "rose-pine", "solarized", "tokyo-night", "umich", "vitreus", "wayline"
         ]
         for name in names {
             let toml = try TOMLDecoder().decode(
