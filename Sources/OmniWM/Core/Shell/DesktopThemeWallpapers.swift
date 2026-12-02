@@ -5,10 +5,27 @@ import Foundation
 import TOML
 
 struct DesktopThemeWallpapers: Equatable, Sendable {
+    struct Motion: Equatable, Sendable {
+        let url: URL
+        // Normalized image coordinates, measured from the top left.
+        let region: CGRect
+
+        func frame(in image: CGRect) -> CGRect {
+            CGRect(
+                x: image.minX + region.minX * image.width,
+                y: image.maxY - region.maxY * image.height,
+                width: region.width * image.width,
+                height: region.height * image.height
+            )
+        }
+    }
+
     var light: URL?
     var dark: URL?
     private var lightArtist: String?
     private var darkArtist: String?
+    private var lightMotion: Motion?
+    private var darkMotion: Motion?
 
     init(light: URL? = nil, dark: URL? = nil) {
         self.light = light
@@ -18,8 +35,8 @@ struct DesktopThemeWallpapers: Equatable, Sendable {
     init(theme: [String: TOMLNode], source: URL, overrides: Self?, problems: inout [String]) {
         let directory = source.deletingLastPathComponent().resolvingSymlinksInPath()
 
-        func file(_ key: String) -> URL? {
-            guard let node = theme[key] else { return nil }
+        func localFile(_ node: TOMLNode?, key: String) -> URL? {
+            guard let node else { return nil }
             if case let .string(path) = node, !path.isEmpty, !(path as NSString).isAbsolutePath {
                 let url = directory.appendingPathComponent(path).resolvingSymlinksInPath().standardizedFileURL
                 if url.path.hasPrefix(directory.standardizedFileURL.path + "/") {
@@ -45,10 +62,36 @@ struct DesktopThemeWallpapers: Equatable, Sendable {
         let sharedArtist = artist("wallpaperArtist")
         let dayArtist = artist("wallpaperArtistLight") ?? sharedArtist
         let nightArtist = artist("wallpaperArtistDark") ?? sharedArtist
-        light = overrides?.light ?? file("wallpaperLight")
-        dark = overrides?.dark ?? file("wallpaperDark")
+        light = overrides?.light ?? localFile(theme["wallpaperLight"], key: "wallpaperLight")
+        dark = overrides?.dark ?? localFile(theme["wallpaperDark"], key: "wallpaperDark")
         lightArtist = light != nil && overrides?.light == nil ? dayArtist : nil
         darkArtist = dark != nil && overrides?.dark == nil ? nightArtist : nil
+
+        if let node = theme["wallpaperMotion"] {
+            let context = "\(source.lastPathComponent): wallpaperMotion"
+            if case let .table(entries) = node {
+                ShellConfig.unknownKeys(in: entries, known: ["light", "dark"], of: context, &problems)
+                func motion(_ appearance: String) -> Motion? {
+                    guard let node = entries[appearance] else { return nil }
+                    if case let .table(entry) = node,
+                       let url = localFile(entry["video"], key: "wallpaperMotion.\(appearance).video"),
+                       case let .array(values)? = entry["region"], values.count == 4,
+                       let x = ShellConfig.number(values[0]), let y = ShellConfig.number(values[1]),
+                       let width = ShellConfig.number(values[2]), let height = ShellConfig.number(values[3]),
+                       x >= 0, y >= 0, width > 0, height > 0, x + width <= 1, y + height <= 1
+                    {
+                        ShellConfig.unknownKeys(in: entry, known: ["video", "region"], of: "\(context).\(appearance)", &problems)
+                        return Motion(url: url, region: CGRect(x: x, y: y, width: width, height: height))
+                    }
+                    ShellConfig.report("\(context).\(appearance) needs a local video and a normalized image region", &problems)
+                    return nil
+                }
+                if light != nil, overrides?.light == nil { lightMotion = motion("light") }
+                if dark != nil, overrides?.dark == nil { darkMotion = motion("dark") }
+            } else {
+                ShellConfig.report("\(context) must be a table", &problems)
+            }
+        }
     }
 
     func url(isDark: Bool) -> URL? {
@@ -57,6 +100,10 @@ struct DesktopThemeWallpapers: Equatable, Sendable {
 
     func artist(isDark: Bool) -> String? {
         isDark ? darkArtist : lightArtist
+    }
+
+    func motion(isDark: Bool) -> Motion? {
+        isDark ? darkMotion : lightMotion
     }
 
     static func overrides(_ node: TOMLNode?, problems: inout [String]) -> [String: Self] {

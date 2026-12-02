@@ -5,6 +5,14 @@ wallpaperArtist = "OmniWM · generated artwork"
 wallpaperLight = "wallpapers/cozy-light.jpg"
 wallpaperDark = "wallpapers/cozy-dark.jpg"
 
+[wallpaperMotion.light]
+video = "wallpapers/cozy-light-fire.mp4"
+region = [0.761111111, 0.397631134, 0.227777778, 0.308798646]
+
+[wallpaperMotion.dark]
+video = "wallpapers/cozy-dark-fire.mp4"
+region = [0.683333333, 0.376480541, 0.258333333, 0.313028765]
+
 [borderGradient]
 light = ["#AD563A", "#DAA45E"]
 dark = ["#F1BE76", "#BD6450"]

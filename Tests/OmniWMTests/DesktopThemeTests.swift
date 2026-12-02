@@ -208,6 +208,34 @@ final class DesktopThemeTests: XCTestCase {
         XCTAssertTrue(problems.first?.contains("wallpaperArtistLight") == true)
     }
 
+    func testCozyWallpaperMotionMatchesBothImagesAndSkipsCustomizedWallpaper() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        XCTAssertTrue(try ShellProfiles.selectTheme("cozy", desktop: true, in: directory))
+        let wallpaper = ShellConfig.resolve(shellDirectory: directory).themeWallpapers
+        for (isDark, appearance, crop) in [
+            (false, "light", CGRect(x: 2740, y: 694, width: 820, height: 730)),
+            (true, "dark", CGRect(x: 2460, y: 734, width: 930, height: 740))
+        ] {
+            let motion = try XCTUnwrap(wallpaper.motion(isDark: isDark))
+            XCTAssertEqual(motion.url.lastPathComponent, "cozy-\(appearance)-fire.mp4")
+            XCTAssertTrue(FileManager.default.isReadableFile(atPath: motion.url.path))
+            let frame = motion.frame(in: CGRect(x: 0, y: 0, width: 3600, height: 2364))
+            XCTAssertEqual(frame.minX, crop.minX, accuracy: 0.01)
+            XCTAssertEqual(frame.minY, crop.minY, accuracy: 0.01)
+            XCTAssertEqual(frame.width, crop.width, accuracy: 0.01)
+            XCTAssertEqual(frame.height, crop.height, accuracy: 0.01)
+        }
+
+        let keys = ShellProfiles.key("themeWallpapers", of: "default") + ["cozy", "dark"]
+        let path = ShellTOMLText.quoted(directory.appendingPathComponent("my-wallpaper.jpg").path)
+        _ = try ShellProfiles.setTopLevel([(keys, path)], in: directory)
+        let customized = ShellConfig.resolve(shellDirectory: directory).themeWallpapers
+        XCTAssertNil(customized.motion(isDark: true))
+        XCTAssertEqual(customized.motion(isDark: false), wallpaper.motion(isDark: false))
+    }
+
     func testTwoDisplaysAutoWakeReconnectRetryAndRelease() {
         let day = URL(fileURLWithPath: "/day.jpg")
         let night = URL(fileURLWithPath: "/night.jpg")

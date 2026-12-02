@@ -45,6 +45,12 @@ https://creativecommons.org/licenses/by-sa/4.0/
 Both photographs were cropped to 16:10 and color-graded. The dark adaptation
 is distributed under CC BY-SA 4.0.
 
+Cozy fireplace motion — Burning Charcoal Fire, Pixabay (CC0 1.0)
+https://www.pexels.com/video/burning-charcoal-fire-854692/
+https://creativecommons.org/publicdomain/zero/1.0/
+OmniWM trimmed, looped, color-graded, and composited the footage into the two
+Cozy hearth animations.
+
 KDE Plasma wallpapers — Creative Commons Attribution-ShareAlike 4.0 International
 Nord — Mountain, Andy Betts
 https://github.com/KDE/plasma-workspace-wallpapers/tree/333c72796f9d9306f51bfb16088ad4e986e76e45/Mountain

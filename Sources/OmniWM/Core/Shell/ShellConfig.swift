@@ -116,6 +116,7 @@ extension ShellConfig {
         "workspaceBar",
         "wallpaperLight",
         "wallpaperDark",
+        "wallpaperMotion",
         "wallpaperArtist",
         "wallpaperArtistLight",
         "wallpaperArtistDark",

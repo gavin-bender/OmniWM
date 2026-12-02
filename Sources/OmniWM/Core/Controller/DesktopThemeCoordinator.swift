@@ -34,6 +34,8 @@ final class DesktopThemeCoordinator {
     private var lastDark: Bool?
     private var observations = Set<AnyCancellable>()
     private var wallpapers = DisplayWallpapers()
+    private let wallpaperPlayback = DesktopWallpaperPlayback()
+    private var displaysAsleep = false
     private let writes = SelectionWrites()
     private var needsIntegrationRefresh = false
 
@@ -43,13 +45,28 @@ final class DesktopThemeCoordinator {
         for (center, name) in [
             (NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification),
             (NSWorkspace.shared.notificationCenter, NSWorkspace.activeSpaceDidChangeNotification),
-            (NSWorkspace.shared.notificationCenter, NSWorkspace.screensDidWakeNotification),
             (NotificationCenter.default, NSApplication.didChangeScreenParametersNotification)
         ] {
             center.publisher(for: name).sink { [weak self] _ in
                 Task { @MainActor in self?.reconcileDisplays() }
             }.store(in: &observations)
         }
+        let workspace = NSWorkspace.shared.notificationCenter
+        for (name, asleep) in [
+            (NSWorkspace.screensDidSleepNotification, true), (NSWorkspace.screensDidWakeNotification, false)
+        ] {
+            workspace.publisher(for: name).sink { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.displaysAsleep = asleep
+                    if asleep { self.wallpaperPlayback.stop() }
+                    else { self.reconcileDisplays() }
+                }
+            }.store(in: &observations)
+        }
+        workspace.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification).sink { [weak self] _ in
+            Task { @MainActor in self?.refreshWallpaperPlayback() }
+        }.store(in: &observations)
         configurationChanged(controller.workspaceBarManager.commandPaletteConfig)
     }
 
@@ -96,6 +113,7 @@ final class DesktopThemeCoordinator {
         controller.updateDesktopThemeBorder(name: next?.name, gradient: next?.theme.borderGradient)
         if next == nil {
             wallpapers = DisplayWallpapers()
+            wallpaperPlayback.stop()
             controller.updateDesktopThemeQuake(theme: nil)
             controller.clearDesktopThemeApps()
         } else {
@@ -109,6 +127,7 @@ final class DesktopThemeCoordinator {
         guard lastDark != dark else { return }
         lastDark = dark
         applyWallpaper(selection.wallpapers.url(isDark: dark))
+        refreshWallpaperPlayback()
         controller.updateDesktopThemeQuake(theme: selection.theme)
         controller.updateDesktopThemeApps(name: selection.name, theme: selection.theme, isDark: dark)
         controller.updateDesktopThemeSystemColors(theme: selection.theme, isDark: dark)
@@ -134,6 +153,20 @@ final class DesktopThemeCoordinator {
         guard writes.isIdle, let selection else { return }
         appearanceChanged()
         applyWallpaper(selection.wallpapers.url(isDark: AppThemeService.liveSystemIsDark()), checkCurrent: true)
+        refreshWallpaperPlayback()
+    }
+
+    func refreshWallpaperPlayback() {
+        let dark = AppThemeService.liveSystemIsDark()
+        guard let controller, !controller.isLockScreenActive, !displaysAsleep,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              let wallpaper = selection?.wallpapers.url(isDark: dark),
+              let motion = selection?.wallpapers.motion(isDark: dark)
+        else {
+            wallpaperPlayback.stop()
+            return
+        }
+        wallpaperPlayback.show(wallpaper: wallpaper, motion: motion, on: NSScreen.screens)
     }
 
     // An earlier shell write can finish after another theme is picked. Only the final save publishes.

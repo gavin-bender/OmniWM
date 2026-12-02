@@ -38,6 +38,7 @@ final class WMController {
         didSet {
             guard oldValue != isLockScreenActive else { return }
             workspaceBarManager.setShellLocked(isLockScreenActive)
+            desktopThemes.refreshWallpaperPlayback()
             publishPointerEdgeTopology()
             if isLockScreenActive {
                 windowSwitcherControllerStorage?.dismiss()
