@@ -3,6 +3,7 @@
 
 local look = require("../lib/look")
 local audio = require("../lib/audio")
+local fireplace = omniwm.asset("@self/fireplace.metal")
 
 function render(ctx)
     local m = audio.state(ctx)
@@ -30,7 +31,7 @@ end
 function popout(ctx)
     local m = audio.model(ctx)
     m.ambient = function(width)
-        return audio.ambient(ctx, width)
+        return audio.ambient(ctx, width, fireplace)
     end
     return look.audioPanel and look.audioPanel(ctx, m)
         or look.panel(ctx, { w = look.width + 28, audio.content(ctx, nil, m) })

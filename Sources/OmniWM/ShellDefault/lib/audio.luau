@@ -117,7 +117,7 @@ function audio.level(ctx, width: number?, m)
             look.button(m.muteSymbol, m.mute) } }
 end
 
-function audio.ambient(ctx, width: number)
+function audio.ambient(ctx, width: number, fireplace: string)
     local state = ctx.data.ambient
     local active = state and state.sounds or {}
     local choices = {
@@ -167,6 +167,10 @@ function audio.ambient(ctx, width: number)
                     end
                 end },
             look.text{ text = ctx.format.percent(level), size = 12, reserve = ctx.format.percent(1) } }
+    end
+    if active.fireplace ~= nil then
+        rows[#rows + 1] = ui.shader{ key = "ambient-fireplace", source = fireplace, w = width, h = 112,
+            radius = look.radius(8), fill = "#211512", fps = 24 }
     end
     if state and state.failed then
         rows[#rows + 1] = look.text{ text = omniwm.l10n("Couldn’t play ambient sound"), size = 12,

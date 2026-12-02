@@ -130,9 +130,13 @@ final class ShellAudioTests: XCTestCase {
                 name: "volume", shellDirectory: defaults.deletingLastPathComponent(),
                 sourceURL: entry, directories: directories, profile: profile
             ))
+            let package = try XCTUnwrap(source.assetPackages["volume"], profile)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: package.appendingPathComponent("fireplace.metal").path), profile)
             let widget = try ShellRenderedWidget(source: source)
             widget.render(ShellBarData())
-            let commands = widget.renderPopout().map { widget.text.string($0.content.action) }
+            let idle = widget.renderPopout()
+            XCTAssertFalse(idle.contains { $0.kind == .shader }, profile)
+            let commands = idle.map { widget.text.string($0.content.action) }
             XCTAssertTrue(commands.contains("volume ambient spatial on"), profile)
             for sound in ShellAmbientSound.allCases {
                 let command = "volume ambient play \(sound.rawValue)"
@@ -143,7 +147,12 @@ final class ShellAudioTests: XCTestCase {
             widget.set("ambient") {
                 ShellAmbientState(sounds: [.rain: 0.4, .fireplace: 0], spatial: true).write(into: &$0)
             }
+            widget.render(ShellBarData())
+            XCTAssertFalse(widget.tree().contains { $0.kind == .shader }, profile)
             let playing = widget.renderPopout()
+            let fireplace = try XCTUnwrap(playing.first { $0.kind == .shader }, profile)
+            XCTAssertEqual(widget.text.string(fireplace.content.text), "@omni-asset:volume/fireplace.metal", profile)
+            XCTAssertEqual(fireplace.content.rate, 24, profile)
             let playingCommands = playing.map { widget.text.string($0.content.action) }
             XCTAssertTrue(playingCommands.contains("volume ambient spatial off"), profile)
             XCTAssertFalse(playingCommands.contains("volume ambient play rain"), profile)
@@ -165,6 +174,10 @@ final class ShellAudioTests: XCTestCase {
                 XCTAssertEqual(changes, ["volume ambient set \(sound.rawValue) 65"], profile)
                 XCTAssertEqual(changes.first.flatMap(ShellAction.init), .ambient(.setSound(sound, percent: 65)))
             }
+            widget.set("ambient") {
+                ShellAmbientState(sounds: [.rain: 0.4], spatial: true).write(into: &$0)
+            }
+            XCTAssertFalse(widget.renderPopout().contains { $0.kind == .shader }, profile)
         }
         XCTAssertEqual(ShellAction("volume ambient stop"), .ambient(.stop))
         XCTAssertEqual(ShellAction("volume ambient spatial on"), .ambient(.spatial(true)))
