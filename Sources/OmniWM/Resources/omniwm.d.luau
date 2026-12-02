@@ -304,6 +304,12 @@ export type AudioApps = {
     apps: { AudioApp },
 }
 
+export type AmbientAudio = {
+    sounds: { [string]: number },
+    failed: boolean,
+    spatial: boolean,
+}
+
 export type Media = {
     compactTitle: string?,
     musicTitle: string?,
@@ -647,6 +653,7 @@ export type Data = {
     system: System?,
     outputs: { AudioOutput }?,
     audioApps: AudioApps?,
+    ambient: AmbientAudio?,
     media: Media?,
     calendar: Calendar?,
     power: Power?,

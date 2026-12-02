@@ -379,6 +379,9 @@ local function audioPanel(ctx, m)
         end
         rows[#rows + 1] = audioCard(list)
     end
+    if m.ambient then
+        rows[#rows + 1] = audioCard{ m.ambient(AUDIO_CARD) }
+    end
     local apps = { gap = 8 }
     if m.permission then
         apps[#apps + 1] = ui.row{ w = AUDIO_CARD, gap = 8, pad = 4, radius = 10,

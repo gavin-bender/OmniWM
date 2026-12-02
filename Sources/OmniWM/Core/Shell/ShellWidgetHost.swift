@@ -100,6 +100,7 @@ enum ShellAction: Equatable, Sendable {
     case selectFocus(id: String, enabled: Bool)
     case powerMode(ShellPowerMode)
     case volume(ShellVolumeCommand)
+    case ambient(ShellAmbientCommand)
     case microphone(ShellMicrophoneCommand)
     case brightness(ShellBrightnessCommand)
     case awake(ShellAwakeCommand)
@@ -130,7 +131,12 @@ enum ShellAction: Equatable, Sendable {
             guard words.count == 2, words[0] == "mode" else { return nil }
             return ShellPowerMode(rawValue: words[1]).map(ShellAction.powerMode)
         },
-        "volume": { ShellVolumeCommand(words: $0).map(ShellAction.volume) },
+        "volume": { words in
+            if words.first == "ambient" {
+                return ShellAmbientCommand(words: Array(words.dropFirst())).map(ShellAction.ambient)
+            }
+            return ShellVolumeCommand(words: words).map(ShellAction.volume)
+        },
         "microphone": { ShellMicrophoneCommand(words: $0).map(ShellAction.microphone) },
         "brightness": { ShellBrightnessCommand(words: $0).map(ShellAction.brightness) },
         "pomodoro-reminder": { PomodoroReminderCommand(words: $0).map(ShellAction.pomodoroReminder) },

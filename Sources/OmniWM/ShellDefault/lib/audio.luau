@@ -117,6 +117,64 @@ function audio.level(ctx, width: number?, m)
             look.button(m.muteSymbol, m.mute) } }
 end
 
+function audio.ambient(ctx, width: number)
+    local state = ctx.data.ambient
+    local active = state and state.sounds or {}
+    local choices = {
+        { id = "rain", name = omniwm.l10n("Rain"), symbol = "cloud.rain.fill" },
+        { id = "white", name = omniwm.l10n("White Noise"), symbol = "waveform" },
+        { id = "pink", name = omniwm.l10n("Pink Noise"), symbol = "waveform.path" },
+        { id = "brown", name = omniwm.l10n("Brown Noise"), symbol = "waveform.path.ecg" },
+        { id = "fireplace", name = omniwm.l10n("Fireplace"), symbol = "flame.fill" },
+        { id = "car", name = omniwm.l10n("Car Ride"), symbol = "car.side.fill" },
+    }
+    local gap = 6
+    local buttonWidth = (width - gap) / 2
+    local function button(sound)
+        local selected = active[sound.id] ~= nil
+        return ui.row{ key = sound.id, w = buttonWidth, h = 30, pad = 6, gap = 6, radius = look.radius(7),
+            fill = if selected then "accent/0.16" else "elevatedSurface", hover = look.hover,
+            onClick = "volume ambient " .. (if selected then "stop " else "play ") .. sound.id,
+            help = if selected then omniwm.l10n("Stop Ambient Sound") else sound.name,
+            look.glyph{ name = sound.symbol, w = 14, h = 14,
+                color = if selected then "accent" else "secondaryForeground" },
+            look.text{ text = sound.name, size = 12, grow = 1, maxWidth = buttonWidth - 32 } }
+    end
+    local rows = { w = width, gap = gap, center = false, look.heading(omniwm.l10n("Ambient Sounds")) }
+    for index = 1, #choices, 2 do
+        rows[#rows + 1] = ui.row{ w = width, gap = gap, button(choices[index]), button(choices[index + 1]) }
+    end
+    local spatial = state and state.spatial == true
+    rows[#rows + 1] = ui.row{ key = "spatial", w = width, h = 28, pad = 6, gap = 8, radius = look.radius(7),
+        fill = if spatial then "accent/0.16" else "elevatedSurface", hover = look.hover,
+        onClick = if spatial then "volume ambient spatial off" else "volume ambient spatial on",
+        help = omniwm.l10n("Spatial Audio for headphones"),
+        look.glyph{ name = "headphones", w = 16, h = 16, color = if spatial then "accent" else "secondaryForeground" },
+        look.text{ text = omniwm.l10n("Spatial Audio"), size = 12, grow = 1 },
+        look.glyph{ name = if spatial then "checkmark.circle.fill" else "circle", w = 14, h = 14,
+            color = if spatial then "accent" else "secondaryForeground" } }
+    for _, sound in choices do
+        local level = active[sound.id]
+        if level == nil then continue end
+        rows[#rows + 1] = ui.row{ key = sound.id .. "-volume", w = width, gap = 8,
+            look.glyph{ name = sound.symbol, w = 16, h = 16, color = "accent" },
+            look.text{ text = sound.name, size = 12, w = 82, maxWidth = 82 },
+            ui.slider{ value = level, grow = 1, h = 16, color = "accent",
+                help = omniwm.l10n("Ambient Volume") .. " · " .. sound.name,
+                onChange = function(_, event)
+                    if event.value then
+                        omniwm.run(string.format("volume ambient set %s %d", sound.id, math.round(event.value * 100)))
+                    end
+                end },
+            look.text{ text = ctx.format.percent(level), size = 12, reserve = ctx.format.percent(1) } }
+    end
+    if state and state.failed then
+        rows[#rows + 1] = look.text{ text = omniwm.l10n("Couldn’t play ambient sound"), size = 12,
+            color = "warning", maxWidth = width, lines = 2 }
+    end
+    return ui.column(rows)
+end
+
 function audio.content(ctx, width: number?, m)
     width = width or look.width
     m = m or audio.model(ctx)
@@ -133,6 +191,9 @@ function audio.content(ctx, width: number?, m)
     end
     if #outputs > 1 then
         rows[#rows + 1] = look.group(outputs)
+    end
+    if m.ambient then
+        rows[#rows + 1] = look.group{ w = width, m.ambient(inner) }
     end
     if m.permission then
         rows[#rows + 1] = look.group{ w = width, hover = look.hover, onClick = m.permission,

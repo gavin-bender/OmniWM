@@ -1,0 +1,15 @@
+OmniWM ambient sound recordings
+
+Rain Falling On The Greenhouse by WhiteNoiseSleeper
+https://freesound.org/people/WhiteNoiseSleeper/sounds/725603/
+
+Fireplace Burning by AugustSandberg
+https://freesound.org/people/AugustSandberg/sounds/508844/
+
+Car driving in highway with muffled wind, front window open recorded from the inside by Felix Blume
+https://freesound.org/people/felix.blume/sounds/685077/
+
+The recordings are dedicated to the public domain under CC0 1.0.
+https://creativecommons.org/publicdomain/zero/1.0/
+
+OmniWM uses excerpts edited for continuous playback and adjusted in level.

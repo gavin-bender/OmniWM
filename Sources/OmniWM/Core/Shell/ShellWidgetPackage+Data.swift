@@ -126,6 +126,9 @@ extension ShellWidgetPackage {
                 apps.write(into: &writer)
             }
         }
+        if changed & ShellDataKey.ambient.bit != 0 {
+            setValue(instance, .ambient) { next.ambient.write(into: &$0) }
+        }
         if changed & ShellDataKey.media.bit != 0 {
             setValue(instance, .media) { writer in
                 guard let media = next.media else { return writer.null() }

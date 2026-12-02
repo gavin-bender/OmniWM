@@ -29,6 +29,9 @@ end
 
 function popout(ctx)
     local m = audio.model(ctx)
+    m.ambient = function(width)
+        return audio.ambient(ctx, width)
+    end
     return look.audioPanel and look.audioPanel(ctx, m)
         or look.panel(ctx, { w = look.width + 28, audio.content(ctx, nil, m) })
 end

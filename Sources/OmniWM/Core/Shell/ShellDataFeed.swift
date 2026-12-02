@@ -173,6 +173,12 @@ final class ShellDataFeed {
         publish()
     }
 
+    func setAmbient(_ ambient: ShellAmbientState) {
+        guard ambient != data.ambient else { return }
+        data.ambient = ambient
+        publish()
+    }
+
     func start() {
         guard !started else { return }
         started = true

@@ -180,6 +180,9 @@ local function audioPanel(ctx: Context, m)
             ui.text{ text = device.name, font = "Google Sans Flex", size = tokens.body.small, maxWidth = inner - 60,
                 color = device.default and "secondaryContainerForeground" or "foreground" } }
     end
+    if m.ambient then
+        rows[#rows + 1] = m.ambient(inner)
+    end
     if m.permission then
         rows[#rows + 1] = action(omniwm.l10n("Allow System Audio Recording to set app volumes"), m.permission,
             inner, true)

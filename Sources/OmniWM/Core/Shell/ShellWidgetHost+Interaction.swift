@@ -168,6 +168,10 @@ extension ShellWidgetHost {
                 alert.runModal()
             }
         case let .volume(command): ShellAudio.perform(command, appVolumes: resources.appVolumes)
+        case let .ambient(command):
+            guard state.name == "volume" else { return }
+            resources.ambientPlayer.perform(command)
+            feed?.setAmbient(resources.ambientPlayer.state)
         case let .microphone(command): ShellAudio.perform(command)
         case let .brightness(command): resources.devices.brightness.perform(command)
         case .toggleLogoLight: resources.devices.logoLight.toggle()

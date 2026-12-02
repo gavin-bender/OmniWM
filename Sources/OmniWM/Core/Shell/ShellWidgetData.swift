@@ -60,6 +60,7 @@ enum ShellDataKey: String, CaseIterable, Sendable {
     case focusSymbol
     case focusModes
     case logoLight
+    case ambient
 
     private static let order = allCases
     static let table = order.map(\.rawValue).joined(separator: "\n")
@@ -156,6 +157,7 @@ struct ShellWidgetData: Equatable, Sendable {
     var brightness: ShellBrightness?
     var outputs: [ShellAudioOutput]?
     var audioApps: ShellAudioApps?
+    var ambient = ShellAmbientState()
     var media: ShellMedia?
     var calendar: ShellCalendar?
     var reminders: ShellReminders?
@@ -204,6 +206,7 @@ extension ShellWidgetData {
             | Self.changed(.brightness, when: brightness != previous.brightness)
             | Self.changed(.outputs, when: outputs != previous.outputs)
             | Self.changed(.audioApps, when: audioApps != previous.audioApps)
+            | Self.changed(.ambient, when: ambient != previous.ambient)
             | Self.changed(.media, when: media != previous.media)
             | Self.changed(.calendar, when: calendar != previous.calendar)
             | Self.changed(.reminders, when: reminders != previous.reminders)

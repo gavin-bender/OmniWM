@@ -120,4 +120,57 @@ final class ShellAudioTests: XCTestCase {
         XCTAssertFalse(widget.renderPopout().contains { $0.kind == .slider })
         XCTAssertTrue(widget.renderPopout().map { widget.text.string($0.content.action) }.contains("volume output 7"))
     }
+
+    func testAmbientControlsInDefaultAndStyledVolumePopouts() throws {
+        let defaults = ShellStyleFixture.defaults
+        let entry = defaults.appendingPathComponent("widgets/volume/init.luau")
+        for profile in ["default", "celestial", "nocturne", "wayline"] {
+            let directories = profile == "default" ? [defaults] : try [ShellStyleFixture.source(profile), defaults]
+            let source = try ShellWidgetSourceLoader.build(.init(
+                name: "volume", shellDirectory: defaults.deletingLastPathComponent(),
+                sourceURL: entry, directories: directories, profile: profile
+            ))
+            let widget = try ShellRenderedWidget(source: source)
+            widget.render(ShellBarData())
+            let commands = widget.renderPopout().map { widget.text.string($0.content.action) }
+            XCTAssertTrue(commands.contains("volume ambient spatial on"), profile)
+            for sound in ShellAmbientSound.allCases {
+                let command = "volume ambient play \(sound.rawValue)"
+                XCTAssertTrue(commands.contains(command), profile)
+                XCTAssertEqual(ShellAction(command), .ambient(.play(sound)))
+            }
+
+            widget.set("ambient") {
+                ShellAmbientState(sounds: [.rain: 0.4, .fireplace: 0], spatial: true).write(into: &$0)
+            }
+            let playing = widget.renderPopout()
+            let playingCommands = playing.map { widget.text.string($0.content.action) }
+            XCTAssertTrue(playingCommands.contains("volume ambient spatial off"), profile)
+            XCTAssertFalse(playingCommands.contains("volume ambient play rain"), profile)
+            XCTAssertFalse(playingCommands.contains("volume ambient play fireplace"), profile)
+            XCTAssertTrue(playingCommands.contains("volume ambient play car"), profile)
+            XCTAssertTrue(playingCommands.contains("volume ambient stop rain"), profile)
+            XCTAssertTrue(playingCommands.contains("volume ambient stop fireplace"), profile)
+            XCTAssertEqual(ShellAction("volume ambient stop rain"), .ambient(.stopSound(.rain)))
+            let symbols = playing.filter { $0.kind == .symbol }.map { widget.text.string($0.content.text) }
+            XCTAssertEqual(symbols.filter { $0 == "cloud.rain.fill" }.count, 2, profile)
+            XCTAssertEqual(symbols.filter { $0 == "flame.fill" }.count, 2, profile)
+            let sliders = playing.filter { $0.kind == .slider }
+            XCTAssertEqual(sliders.count, 2, profile)
+            var event = ShellEvent(button: .left)
+            event.value = 0.65
+            event.phase = .changed
+            for (slider, sound) in zip(sliders, [ShellAmbientSound.rain, .fireplace]) {
+                let changes = widget.invoke(slider.content.action, view: OMNI_VIEW_POPOUT, event: event)
+                XCTAssertEqual(changes, ["volume ambient set \(sound.rawValue) 65"], profile)
+                XCTAssertEqual(changes.first.flatMap(ShellAction.init), .ambient(.setSound(sound, percent: 65)))
+            }
+        }
+        XCTAssertEqual(ShellAction("volume ambient stop"), .ambient(.stop))
+        XCTAssertEqual(ShellAction("volume ambient spatial on"), .ambient(.spatial(true)))
+        XCTAssertEqual(ShellAction("volume ambient spatial off"), .ambient(.spatial(false)))
+        XCTAssertEqual(ShellAction("volume ambient set 65"), .ambient(.set(percent: 65)))
+        XCTAssertNil(ShellAction("volume ambient play missing"))
+        XCTAssertNil(ShellAction("volume ambient set rain nan"))
+    }
 }

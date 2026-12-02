@@ -85,6 +85,7 @@ extension ShellWidgetHost {
         removeBarShaders()
         if let focusedSurface { releaseShellFocus(from: focusedSurface, restore: true) }
         stopConfiguration()
+        resources.ambientPlayer.stop()
         feed?.stop()
         feed = nil
         latestData.publish(ShellWidgetData())
@@ -382,6 +383,10 @@ extension ShellWidgetHost {
 
     private func updateFeed() {
         defer { publishDemand() }
+        if widgets["volume"] == nil {
+            resources.ambientPlayer.stop()
+            feed?.setAmbient(resources.ambientPlayer.state)
+        }
         if widgets.isEmpty {
             feed?.stop()
             feed = nil
@@ -402,6 +407,7 @@ extension ShellWidgetHost {
             self.feed = feed
             feed.setWorld(world())
             feed.setVars(vars())
+            feed.setAmbient(resources.ambientPlayer.state)
             feed.setWeatherLocation(config.weather)
             feed.setPaused(isPaused)
             feed.start()

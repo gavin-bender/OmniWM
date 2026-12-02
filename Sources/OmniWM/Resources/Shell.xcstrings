@@ -1,6 +1,17 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Ambient Sounds" : { "extractionState" : "manual" },
+    "Ambient Volume" : { "extractionState" : "manual" },
+    "Brown Noise" : { "extractionState" : "manual" },
+    "Car Ride" : { "extractionState" : "manual" },
+    "Couldn’t play ambient sound" : { "extractionState" : "manual" },
+    "Fireplace" : { "extractionState" : "manual" },
+    "Pink Noise" : { "extractionState" : "manual" },
+    "Spatial Audio" : { "extractionState" : "manual" },
+    "Spatial Audio for headphones" : { "extractionState" : "manual" },
+    "Stop Ambient Sound" : { "extractionState" : "manual" },
+    "White Noise" : { "extractionState" : "manual" },
     "Focus Settings…" : { "extractionState" : "manual" },
     "%@ at %@" : {
       "extractionState" : "manual",

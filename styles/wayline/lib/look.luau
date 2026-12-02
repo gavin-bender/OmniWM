@@ -1165,6 +1165,9 @@ return require("./skin")({
             end
             body[#body + 1] = ui.column(devices)
         end
+        if m.ambient then
+            body[#body + 1] = audioCard{ m.ambient(AUDIO_CARD) }
+        end
         local apps = {}
         if m.permission then
             apps[#apps + 1] = ui.row{ w = AUDIO_CARD, h = 44, gap = 10, radius = 7, hover = HOVER,
