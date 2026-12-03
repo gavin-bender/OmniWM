@@ -1412,6 +1412,42 @@ final class ShellBundledWidgetTests: XCTestCase {
         }
     }
 
+    func testBatteryWiFiGaugeUsesCenteredNetworkIconsAndKeepsTheSignalDots() throws {
+        let base = try fullData().filter { !["battery", "power", "wifi", "connection"].contains($0.0) }
+        var paths: [String: String] = [:]
+        for ssid in ["eduroam", "MWireless", "627-TKD house", "bigshot3", "Bigshot"] {
+            var data = base
+            data.append(("battery", value { $0.number(60) }))
+            data.append(("wifi", value {
+                ShellWiFi(power: true, connected: true, ssid: ssid, rssi: -66).write(into: &$0)
+            }))
+            try renderStyle("default", widget: "battery-wifi", data: data, inspect: { view, nodes, text in
+                guard view == OMNI_VIEW_BAR else { return }
+                let icons = nodes.filter {
+                    $0.kind == ElementKind.path.rawValue && $0.width < 22
+                }
+                XCTAssertEqual(icons.count, 1, ssid)
+                let icon = try XCTUnwrap(icons.first, ssid)
+                XCTAssertEqual(icon.width, 22 * 0.46, accuracy: 0.001, ssid)
+                XCTAssertEqual(icon.height, icon.width, accuracy: 0.001, ssid)
+                XCTAssertEqual(icon.dx, 0, ssid)
+                XCTAssertEqual(icon.dy, 0, ssid)
+                let path = text.string(icon.text)
+                XCTAssertNotNil(ShellPath.parse(path), ssid)
+                paths[ssid] = path
+
+                let lit = UInt16(ShellRole.foreground.rawValue + 1) | 0xFF00
+                let dots = nodes.filter { $0.kind == ElementKind.box.rawValue && abs($0.width - 2.2) < 0.001 }
+                XCTAssertEqual(dots.count, 4, ssid)
+                XCTAssertEqual(dots.filter { $0.fill_role == lit }.count, 3, ssid)
+                XCTAssertTrue(dots.allSatisfy { $0.dy < 0 }, ssid)
+                XCTAssertFalse(nodes.contains { text.string($0.text) == "wifi" }, ssid)
+            })
+        }
+        XCTAssertEqual(Set(paths.values).count, 4)
+        XCTAssertEqual(paths["bigshot3"], paths["Bigshot"])
+    }
+
     func testDefaultPopoutsUseOneNativeGlassSurfaceWithFullAndMissingData() throws {
         let full = try fullData { $0.style.height = 32 }
         let variants = [full, full.filter { (Self.essentials + ["hiddenBar"]).contains($0.0) }]

@@ -4,6 +4,33 @@ local look = require("../lib/look")
 local battery = require("../lib/battery")
 local wifi = require("../lib/wifi")
 
+local home = { path = "M3 10L12 2L21 10V21H3Z M9 21V14H15V21" }
+local networkIcons = {
+    eduroam = { path = "M2 9L12 4L22 9L12 14Z M6 11V16Q12 21 18 16V11 M22 9V15" },
+    mwireless = {
+        path = "M2 4H8L12 10L16 4H22V7H20V17H22V20H15V17H17V10L12 16L7 10V17H9V20H2V17H4V7H2Z",
+        filled = true,
+    },
+    ["627-tkd house"] = {
+        path = "M12 2C12 6 17 7 17 12A5 5 0 0 1 7 12C7 10 8 8 10 7C9 10 13 10 12 2Z M4 17L20 22 M20 17L4 22",
+    },
+    bigshot3 = home,
+    bigshot = home,
+}
+
+local function networkIcon(size, network)
+    local symbol = if wifi.symbol then wifi.symbol(network)
+        elseif network.wired then "network" elseif not network.power then "wifi.slash" else nil
+    local color = if network.wired or network.connected then "foreground" else "secondaryForeground"
+    local icon = not symbol and network.connected and network.ssid and networkIcons[string.lower(network.ssid)]
+    if icon then
+        return ui.path{ w = size, h = size, viewBox = { 0, 0, 24, 24 }, d = icon.path,
+            fill = if icon.filled then color else nil,
+            border = if icon.filled then nil else color, borderWidth = if icon.filled then nil else size / 10 }
+    end
+    return look.glyph{ name = symbol or "wifi", size = size, color = color }
+end
+
 -- Leave the top quarter of the charge ring open for the four signal dots.
 local function point(angle)
     local radians = math.rad(angle)
@@ -37,8 +64,7 @@ local function gauge(size, charge, network)
                 dx = (x - 12) * size / 24, dy = (y - 12) * size / 24,
                 fill = if i <= lit then "foreground" else "foreground/0.2" }
         end
-        stack[#stack + 1] = look.glyph{ name = if network.wired then "network" elseif network.power then "wifi" else "wifi.slash",
-            size = size * 0.46, color = if network.wired or network.connected then "foreground" else "secondaryForeground" }
+        stack[#stack + 1] = networkIcon(size * 0.46, network)
     elseif charge then
         stack[#stack + 1] = look.glyph{ name = charge.symbol, size = size * 0.46 }
     end
