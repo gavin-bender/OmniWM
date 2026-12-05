@@ -49,6 +49,7 @@ final class LiveWorkspaceSlide {
 
     init(
         members: [Member], viewport: CGRect, dockDisplay: CGRect? = nil,
+        keyboardOffset: CGVector? = nil, nativeParks: NativeParkedWindows? = nil,
         hostedManager: ShellAppWindowManager? = nil, hostedMembers: [HostedMember] = [],
         writeDockPosition: @escaping PositionWriter = { member, frame, verify in
             // AppKit can animate AX position writes for enhanced-UI apps. The
@@ -64,7 +65,8 @@ final class LiveWorkspaceSlide {
         self.members = members
         self.viewport = viewport
         if let dockDisplay {
-            dockSlide = DockWorkspaceSlide(members: members, display: dockDisplay, writePosition: writeDockPosition)
+            dockSlide = DockWorkspaceSlide(members: members, display: dockDisplay, keyboardOffset: keyboardOffset,
+                                          nativeParks: nativeParks, writePosition: writeDockPosition)
         }
         let dock = dockSlide
         accessibilityMembers = members.filter { dock?.handles($0) != true }
@@ -292,6 +294,7 @@ extension WorkspaceSwipePresentation {
         for member in members { retiredSlideWindows[member.token] = nil }
         flight.liveSlide = LiveWorkspaceSlide(
             members: members, viewport: flight.preparation.frame, dockDisplay: flight.axis == .vertical ? monitor.frame : nil,
+            keyboardOffset: flight.isKeyboard ? flight.offset(destination: true) : nil, nativeParks: controller.axManager.nativeParks,
             hostedManager: controller.shellAppWindowManager, hostedMembers: hosted
         )
         flight.liveSlide?.railManager = controller.tabRailManager
@@ -413,17 +416,24 @@ private final class DockWorkspaceSlide {
     private var landing: DockSlideLanding?
 
     private let display: CGRect
+    private weak var nativeParks: NativeParkedWindows?
+    private var hiddenOutgoing: Set<WindowToken> = []
+    private var physicalCandidates: Set<UInt32> = []
+    private var physicallyMoved: Set<UInt32> = []
+    private var awaitingFirstPhysicalFrame = false
     private var needsStaging = true
-    private var stagedIncoming: [LiveWorkspaceSlide.Member] = []
     private var pendingStages: [UInt32: (targetX: CGFloat, deadline: ContinuousClock.Instant)] = [:]
-    var isStaging: Bool { !pendingStages.isEmpty }
+    var isStaging: Bool { !pendingStages.isEmpty || awaitingFirstPhysicalFrame }
 
     private let writePosition: LiveWorkspaceSlide.PositionWriter
 
-    init?(members: [LiveWorkspaceSlide.Member], display: CGRect, writePosition: @escaping LiveWorkspaceSlide.PositionWriter) {
+    init?(members: [LiveWorkspaceSlide.Member], display: CGRect, keyboardOffset: CGVector?,
+          nativeParks: NativeParkedWindows?, writePosition: @escaping LiveWorkspaceSlide.PositionWriter) {
+        self.nativeParks = nativeParks
         self.writePosition = writePosition
         self.display = ScreenCoordinateSpace.toWindowServer(rect: display)
         guard !members.isEmpty, omniwm_dock_slide_available() else { return nil }
+        let otherDisplays = NSScreen.screens.map(\.frame).filter { $0 != display }
         for member in members {
             let id = UInt32(member.window.windowId)
             var base = CGRect.zero
@@ -435,6 +445,16 @@ private final class DockWorkspaceSlide {
                   omniwm_dock_slide_at_position(matrix, base.origin) else { continue }
             self.members.append(member)
             bases[id] = base
+            // A physical move can change the native Space if the window crosses
+            // another display. Keep the drawing-only path for those configurations.
+            if let keyboardOffset {
+                let sign: CGFloat = member.incoming ? 1 : -1
+                let away = member.layout.offsetBy(dx: sign * keyboardOffset.dx, dy: sign * keyboardOffset.dy)
+                let travel = member.layout.union(away)
+                if !otherDisplays.contains(where: { !travel.intersection($0).isEmpty }) {
+                    physicalCandidates.insert(id)
+                }
+            }
         }
         guard !self.members.isEmpty else { return nil }
     }
@@ -445,22 +465,67 @@ private final class DockWorkspaceSlide {
 
     func presentedFrame(for window: UInt32) -> CGRect? {
         guard var frame = bases[window] else { return nil }
+        if hiddenOutgoing.contains(where: { $0.windowId == Int(window) }) { return .null }
         if let position = positions[window] { frame.origin = position }
         return ScreenCoordinateSpace.toAppKit(rect: frame)
     }
 
     func update(source: CGVector, destination: CGVector) -> Bool {
-        if needsStaging {
+        awaitingFirstPhysicalFrame = false
+        let firstFrame = needsStaging
+        if firstFrame {
             needsStaging = false
-            guard stageIncoming(members, incomingDY: destination.dy - source.dy) else { return false }
+            let transformMembers = members.filter { !physicalCandidates.contains(UInt32($0.window.windowId)) }
+            guard stageIncoming(transformMembers, incomingDY: destination.dy - source.dy) else { return false }
         }
         var moves: [OmniWMDockSlideMove] = []
         for member in members {
             let id = UInt32(member.window.windowId)
+            if hiddenOutgoing.contains(member.token) { continue }
             guard var base = bases[id] else { return false }
             var currentBase = CGRect.zero
             var currentMatrix = CGAffineTransform.identity
             guard omniwm_dock_slide_geometry(id, &currentBase, &currentMatrix) else { return false }
+            let offset = member.incoming ? destination : source
+            let frame = ScreenCoordinateSpace.toWindowServer(rect: member.layout.offsetBy(dx: offset.dx, dy: offset.dy))
+            let target = CGPoint(x: frame.minX.rounded(), y: frame.minY.rounded())
+            // Apps can pull an offscreen title bar back onto the display. Retire
+            // the outgoing surface as soon as its last visible frame has passed.
+            if !member.incoming, physicalCandidates.contains(id),
+               CGRect(origin: target, size: currentBase.size).intersection(display).isEmpty, let nativeParks {
+                nativeParks.hide(member.token)
+                if nativeParks.owns(member.token) {
+                    hiddenOutgoing.insert(member.token)
+                    // The active workspace changes after the spring ends. Park now
+                    // so any intervening app reordering cannot expose the title bar.
+                    physicallyMoved.insert(id)
+                    let park = CGRect(origin: member.parkOrigin, size: member.original.size)
+                    _ = omniwm_dock_slide_move_window(id, ScreenCoordinateSpace.toWindowServer(rect: park).origin)
+                    continue
+                }
+            }
+            if physicalCandidates.contains(id) {
+                guard currentBase.size == base.size,
+                      omniwm_dock_slide_at_position(currentMatrix, currentBase.origin) else { return false }
+                if currentBase.origin == target {
+                    bases[id] = currentBase
+                    continue
+                }
+                // WINDOW_MOVE takes an absolute origin. A delayed publication or
+                // an app constraining the previous move does not change this target.
+                physicallyMoved.insert(id)
+                if omniwm_dock_slide_move_window(id, target) {
+                    awaitingFirstPhysicalFrame = awaitingFirstPhysicalFrame || (firstFrame && member.incoming)
+                    bases[id] = CGRect(origin: target, size: base.size)
+                    continue
+                }
+                guard omniwm_dock_slide_geometry(id, &currentBase, &currentMatrix),
+                      currentBase.size == base.size,
+                      omniwm_dock_slide_at_position(currentMatrix, currentBase.origin) else { return false }
+                physicalCandidates.remove(id)
+                bases[id] = currentBase
+                base = currentBase
+            }
             if let stage = pendingStages[id] {
                 // AX can acknowledge its move a frame before WindowServer changes the
                 // base. Keep this surface offscreen while the other windows start moving.
@@ -487,9 +552,6 @@ private final class DockWorkspaceSlide {
             guard atBase || positions[id].map({ omniwm_dock_slide_at_position(currentMatrix, $0) }) == true else {
                 return false
             }
-            let offset = member.incoming ? destination : source
-            let frame = ScreenCoordinateSpace.toWindowServer(rect: member.layout.offsetBy(dx: offset.dx, dy: offset.dy))
-            let target = CGPoint(x: frame.minX.rounded(), y: frame.minY.rounded())
             let previous = atBase ? base.origin : (positions[id] ?? base.origin)
             guard target != previous else { continue }
             // The toggle service briefly clears a translation when updating it. Stop
@@ -530,7 +592,7 @@ private final class DockWorkspaceSlide {
             var matrix = CGAffineTransform.identity
             guard omniwm_dock_slide_geometry(id, &observed, &matrix), observed == base,
                   omniwm_dock_slide_at_position(matrix, hidden) else { return false }
-            stagedIncoming.append(member)
+            physicallyMoved.insert(id)
             positions[id] = hidden
             guard writePosition(member, target, false) else { return false }
             pendingStages[id] = (targetX, ContinuousClock.now + WorkspaceSwipePresentation.handoffTimeout)
@@ -558,13 +620,21 @@ private final class DockWorkspaceSlide {
         landing?.stop()
         landing = nil
         if !keepingIncomingPlacement {
-            for member in stagedIncoming {
+            for member in members where physicallyMoved.contains(UInt32(member.window.windowId)) {
+                let id = UInt32(member.window.windowId)
+                if physicalCandidates.contains(id) {
+                    // The client can still report its pre-slide origin through AX
+                    // and coalesce a restore to that origin. Undo the compositor move too.
+                    _ = omniwm_dock_slide_move_window(id, ScreenCoordinateSpace.toWindowServer(rect: member.original).origin)
+                }
                 if !writePosition(member, member.original, true) { unparked.append(member) }
             }
         }
-        stagedIncoming.removeAll()
         let unresolved = ownedWindows.filter { !omniwm_dock_slide_restore_translation($0) }
         ownedWindows.removeAll()
+        if !keepingIncomingPlacement {
+            for token in hiddenOutgoing { nativeParks?.reveal(token) }
+        }
         return unresolved
     }
 }

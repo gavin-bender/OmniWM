@@ -44,15 +44,19 @@ extension LayoutRefreshController {
         if animationTick, let liveOrigin = controller.axManager.skyLightLivePosition(for: entry.windowId) {
             frame.origin = liveOrigin
         }
+        // A slide can leave the physical window at the display edge. Keep its
+        // workspace position for parking and subsequent restoration.
+        let sourceFrame = reason == .workspaceInactive ? workspaceSwipe.sourceFrameForParking(entry, on: monitor.id) : nil
+        let placementFrame = CGRect(origin: sourceFrame?.origin ?? frame.origin, size: frame.size)
         let hiddenState = updatedHiddenState(
             for: entry,
-            frame: frame,
+            frame: placementFrame,
             monitor: monitor,
             policy: .init(side: side, reason: reason, preserveWorkspaceInactive: preserveWorkspaceInactive)
         )
 
         guard let origin = liveFrameHideOrigin(
-            for: frame,
+            for: placementFrame,
             monitor: monitor,
             side: side,
             reason: reason,

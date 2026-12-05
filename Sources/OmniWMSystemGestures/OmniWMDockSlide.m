@@ -113,6 +113,26 @@ bool omniwm_dock_order_parked_window(uint32_t window, bool visible) {
     return accepted;
 }
 
+// WINDOW_MOVE updates the physical origin in a single compositor operation. An
+// accepted request can precede WindowServer publication, so callers verify geometry.
+static bool moveWindow(uint32_t window, CGPoint target, int timeoutMs) {
+    if (!isfinite(target.x) || !isfinite(target.y) || target.x < INT32_MIN || target.x > INT32_MAX
+        || target.y < INT32_MIN || target.y > INT32_MAX) return false;
+    struct __attribute__((packed)) { uint16_t length; uint8_t opcode; uint32_t wid; int32_t x, y; }
+        request = {13, 6, window, (int32_t)lround(target.x), (int32_t)lround(target.y)};
+    int fd = queueRequest(&request, sizeof(request));
+    if (fd < 0) return false;
+    struct pollfd p = {.fd = fd, .events = POLLIN};
+    uint8_t ack;
+    bool dispatched = poll(&p, 1, timeoutMs) > 0 && read(fd, &ack, 1) == 1 && (ack == 0 || ack == 3);
+    close(fd);
+    return dispatched;
+}
+
+bool omniwm_dock_slide_move_window(uint32_t window, CGPoint target) {
+    return moveWindow(window, target, 16);
+}
+
 // A column scroll only changes X. Leave scaling effects, resizes and vertical
 // placement to their owners. The Dock may move the window even when the separate
 // Space reassociation fails, so verify the drawing origin for every submission.
@@ -128,15 +148,7 @@ bool omniwm_dock_scroll_window(uint32_t window, CGRect target) {
         || !isfinite(base.origin.y) || base.origin.y < INT32_MIN || base.origin.y > INT32_MAX) return false;
     if (omniwm_dock_slide_at_position(matrix, target.origin)) return true;
 
-    struct __attribute__((packed)) { uint16_t length; uint8_t opcode; uint32_t wid; int32_t x, y; }
-        request = {13, 6, window, (int32_t)lround(target.origin.x), (int32_t)lround(base.origin.y)};
-    int fd = queueRequest(&request, sizeof(request));
-    if (fd < 0) return false;
-    struct pollfd p = {.fd = fd, .events = POLLIN};
-    uint8_t ack;
-    bool dispatched = poll(&p, 1, 2) > 0 && read(fd, &ack, 1) == 1 && (ack == 0 || ack == 3);
-    close(fd);
-    if (!dispatched) return false;
+    if (!moveWindow(window, CGPointMake(target.origin.x, base.origin.y), 2)) return false;
     return omniwm_dock_slide_geometry(window, &base, &matrix)
         && omniwm_dock_slide_at_position(matrix, target.origin);
 }

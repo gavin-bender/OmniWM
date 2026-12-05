@@ -130,6 +130,12 @@ extension WorkspaceSwipePresentation {
         return Workspace(id: id, items: items, immersive: immersive)
     }
 
+    func sourceFrameForParking(_ entry: WindowState, on monitorId: Monitor.ID) -> CGRect? {
+        guard let flight = flights[monitorId], flight.isKeyboard, flight.captureFree, flight.committing,
+              flight.preparation.source.id == entry.workspaceId else { return nil }
+        return flight.preparation.source.items.first { $0.token == entry.token }?.frame
+    }
+
     func participantsAreCurrent(_ flight: Flight) -> Bool {
         guard let controller,
               let monitor = controller.workspaceManager.monitor(byId: flight.preparation.monitor.id),
