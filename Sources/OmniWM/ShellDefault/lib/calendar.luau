@@ -3,6 +3,8 @@
 
 local look = require("./look")
 local actions = require("./actions")
+local weekView = require("./calendar-week")
+local panelColumn = require("./panel-column")
 
 local calendar = {}
 local SOON = 12 * 3600
@@ -179,7 +181,34 @@ function calendar.content(ctx, width: number?, m)
     return ui.column(rows)
 end
 
+local function activeWeek(ctx)
+    local data = ctx.data.calendar
+    return data and data.access == "full" and data.week and data
+end
+
+function calendar.popoutWidth(ctx)
+    return if activeWeek(ctx) then weekView.width(ctx) else look.width
+end
+
+function calendar.popoutContent(ctx)
+    local data = activeWeek(ctx)
+    if data then
+        return weekView.content(ctx, data, weekView.width(ctx))
+    end
+    return calendar.content(ctx)
+end
+
+function calendar.wrapPopout(ctx, rows)
+    if not activeWeek(ctx) then return look.panel(ctx, rows) end
+    rows.pad, rows.gap, rows.radius, rows.center = 12, 7, look.radius(14), false
+    rows.fill, rows.border, rows.borderWidth = "background", "border", 1
+    return panelColumn(rows)
+end
+
 function calendar.popout(ctx)
+    if activeWeek(ctx) then
+        return calendar.wrapPopout(ctx, { calendar.popoutContent(ctx) })
+    end
     local m = calendar.model(ctx)
     return m and look.calendarPanel and look.calendarPanel(ctx, m) or look.panel(ctx, { calendar.content(ctx, nil, m) })
 end

@@ -40,14 +40,30 @@ enum ShellCalendarCommand: Equatable, Sendable {
     case settings
     case open(event: String?)
     case month(delta: Int)
+    case week(delta: Int)
     case day(String)
     case fitTitle(event: String, width: Int)
+    case fitWeekTitle(event: String, width: Int)
+    case pickWeekSymbol(event: String)
+    case edit(ShellCalendarEdit)
+
+    init?(editJSON: Substring) {
+        guard let edit = try? JSONDecoder().decode(ShellCalendarEdit.self, from: Data(editJSON.utf8)),
+              !edit.request.isEmpty, edit.request.utf8.count <= 80
+        else { return nil }
+        self = .edit(edit)
+    }
 
     init?(words: [String]) {
         switch words {
         case let words where words.count == 3 && words[0] == "fit-title":
             guard let width = Int(words[1]), (1 ... 128).contains(width) else { return nil }
             self = .fitTitle(event: words[2], width: width)
+        case let words where words.count == 3 && words[0] == "fit-week-title":
+            guard let width = Int(words[1]), (1 ... 128).contains(width) else { return nil }
+            self = .fitWeekTitle(event: words[2], width: width)
+        case let words where words.count == 2 && words[0] == "pick-week-symbol":
+            self = .pickWeekSymbol(event: words[1])
         case ["authorize"]: self = .authorize
         case ["settings"]: self = .settings
         case ["open"]: self = .open(event: nil)
@@ -55,6 +71,9 @@ enum ShellCalendarCommand: Equatable, Sendable {
         case ["month", "next"]: self = .month(delta: 1)
         case ["month", "previous"]: self = .month(delta: -1)
         case ["month", "today"]: self = .month(delta: 0)
+        case ["week", "next"]: self = .week(delta: 1)
+        case ["week", "previous"]: self = .week(delta: -1)
+        case ["week", "today"]: self = .week(delta: 0)
         case let words where words.count == 2 && words[0] == "day" && ShellCalendarDay(words[1]) != nil:
             self = .day(words[1])
         default: return nil
@@ -74,6 +93,10 @@ struct ShellCalendarEvent: Equatable, Sendable {
     let location: String?
     let time: String
     let day: String
+    var calendarID: String?
+    var canEdit = false
+    var recurring = false
+    var compactSymbol: String?
 }
 
 struct ShellCalendarMonth: Equatable, Sendable {
@@ -93,9 +116,11 @@ struct ShellCalendar: Equatable, Sendable {
     var month: ShellCalendarMonth?
     var selectedDay: String?
     var reminders: ShellReminders?
+    var week: ShellCalendarWeek?
+    var editResult: ShellCalendarEditResult?
 
     func write(into writer: inout ShellValueWriter) {
-        writer.map(5)
+        writer.map(7)
         writer.key("access")
         writer.string(access)
         writer.key("events")
@@ -105,6 +130,10 @@ struct ShellCalendar: Equatable, Sendable {
         selectedDay.map { writer.string($0) } ?? writer.null()
         writer.key("reminders")
         reminders.map { $0.write(into: &writer) } ?? writer.null()
+        writer.key("week")
+        week.map { $0.write(into: &writer) } ?? writer.null()
+        writer.key("editResult")
+        editResult.map { $0.write(into: &writer) } ?? writer.null()
         writer.key("month")
         guard let month else { return writer.null() }
         writer.map(8)
@@ -130,10 +159,12 @@ struct ShellCalendar: Equatable, Sendable {
 }
 
 extension ShellCalendarEvent {
-    fileprivate func write(into writer: inout ShellValueWriter) {
-        writer.map(11)
+    func write(into writer: inout ShellValueWriter) {
+        writer.map(15)
         writer.key("compactTitle")
         compactTitle.map { writer.string($0) } ?? writer.null()
+        writer.key("compactSymbol")
+        compactSymbol.map { writer.string($0) } ?? writer.null()
         writer.key("id")
         writer.string(id)
         writer.key("title")
@@ -154,6 +185,12 @@ extension ShellCalendarEvent {
         writer.string(time)
         writer.key("day")
         writer.string(day)
+        writer.key("calendarID")
+        calendarID.map { writer.string($0) } ?? writer.null()
+        writer.key("canEdit")
+        writer.bool(canEdit)
+        writer.key("recurring")
+        writer.bool(recurring)
     }
 }
 

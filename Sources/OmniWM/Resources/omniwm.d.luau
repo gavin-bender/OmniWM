@@ -334,6 +334,7 @@ export type Media = {
 
 export type CalendarEvent = {
     compactTitle: string?,
+    compactSymbol: string?,
     id: string,
     title: string,
     calendar: string,
@@ -344,6 +345,9 @@ export type CalendarEvent = {
     location: string?,
     time: string,
     day: string,
+    calendarID: string?,
+    canEdit: boolean?,
+    recurring: boolean?,
 }
 
 export type CalendarMonth = {
@@ -363,6 +367,23 @@ export type Calendar = {
     month: CalendarMonth?,
     selectedDay: string?,
     reminders: Reminders?,
+    week: CalendarWeek?,
+    editResult: { request: string, error: string?, undo: string? }?,
+}
+
+export type CalendarWeek = {
+    title: string,
+    zone: string,
+    hours: { string },
+    days: { {
+        date: string, number: number, weekday: string, label: string, start: number, today: boolean,
+        events: { {
+            event: CalendarEvent, startMinute: number, endMinute: number,
+            startDay: string, endDay: string, startTime: string, endTime: string,
+        } },
+    } },
+    destinations: { { id: string, title: string, color: string } },
+    defaultDestination: string?,
 }
 
 export type Awake = {
@@ -950,7 +971,8 @@ export type Props = {
     preview: boolean?,
     drag: boolean?,
     drop: boolean?,
-    scroll: boolean?,
+    -- A number enables scrolling and sets the initial offset in points.
+    scroll: (boolean | number)?,
     marquee: boolean?,
     maxWidth: number?,
     [number]: Element,

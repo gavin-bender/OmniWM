@@ -184,7 +184,16 @@ extension ShellWidgetHost {
         case .stopRingtone: resources.ringtonePlayer.stop()
         case let .ringtone(tone): resources.ringtonePlayer.play(tone)
         case let .media(command): resources.media?.perform(command)
-        case let .calendar(command): resources.calendar?.perform(command)
+        case let .calendar(command):
+            if case .edit = command {
+                guard ["clock", "calendar"].contains(state.name) else { return }
+                let openPopout = popout?.widget == state.name && popout?.key.monitor == origin.monitor
+                let openDrawer = drawer?.sections.contains {
+                    $0.widget == state.name && $0.key.monitor == origin.monitor
+                } == true
+                guard openPopout || openDrawer else { return }
+            }
+            resources.calendar?.perform(command)
         case let .reminders(command): resources.calendar?.perform(command)
         case let .notifications(command):
             switch command {

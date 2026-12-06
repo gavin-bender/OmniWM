@@ -412,6 +412,7 @@ extension MouseEventHandler {
             shellHost.drawer?.dismissOnOutsidePress(at: point)
             shellHost.dismissIslandDrawerOnOutsidePress(at: point)
         }
+        if controller?.workspaceBarManager.shellHost?.handleDirectTouch(snapshot) == true { return }
         if handleDirectTouchDrag(snapshot) { return }
         guard shouldProcessGestureFrame(snapshot) else { return }
         if shouldBlockOwnWindowGestureInput(at: snapshot.location) {

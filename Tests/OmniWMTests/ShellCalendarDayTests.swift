@@ -187,6 +187,33 @@ final class ShellCalendarDayTests: XCTestCase {
         controller.setListening(false)
     }
 
+    func testWeekTitleCanSummarizeAnEventOutsideTheUpcomingAgenda() async {
+        let lastWeek = Calendar.autoupdatingCurrent.date(byAdding: .day, value: -7, to: .now)!
+        let item = event("Quarterly engineering planning and staffing review", start: lastWeek)
+        let store = Store(events: [item])
+        var widths: [Int] = []
+        let controller = CalendarController(reader: CalendarReader(operations: store.operations)) { title, width in
+            XCTAssertEqual(title, item.title)
+            widths.append(width)
+            return "Staffing"
+        }
+        controller.perform(.week(delta: -1))
+        let initial = await waitFor(controller) { $0.week?.events.contains { $0.id == item.id } == true }
+        XCTAssertTrue(initial.events.isEmpty)
+        let command = ShellCalendarCommand.fitWeekTitle(event: item.id, width: 45)
+        let labeled = await waitFor(controller, action: {
+            controller.perform(command)
+            controller.perform(command)
+        }) { $0.week?.events.first(where: { $0.id == item.id })?.compactTitle == "Staffing" }
+        XCTAssertEqual(widths, [45])
+        XCTAssertEqual(labeled.week?.events.first(where: { $0.id == item.id })?.title, item.title)
+        let refreshed = await waitFor(controller, action: { controller.perform(.month(delta: 1)) }) {
+            $0.month != labeled.month
+        }
+        XCTAssertEqual(refreshed.week?.events.first(where: { $0.id == item.id })?.compactTitle, "Staffing")
+        controller.setListening(false)
+    }
+
     func testDaySnapshotSurfacesTheExistingReminderActionError() async {
         let store = Store(saveError: .readOnly)
         let controller = CalendarController(reader: CalendarReader(operations: store.operations))

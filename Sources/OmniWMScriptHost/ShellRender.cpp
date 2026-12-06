@@ -1820,6 +1820,10 @@ void readField(lua_State *L, int atom, omni_wire_node &node, omni_instance *inst
     case AtomScroll:
         if (lua_toboolean(L, -1)) {
             node.flags |= OMNI_NODE_SCROLL;
+            if (lua_type(L, -1) == LUA_TNUMBER) {
+                // Linear groups carry the initial scroll offset in their first parameter.
+                node.params[0] = inputNumber(L, -1, "scroll", 0, 100000);
+            }
         }
         break;
     case AtomMarquee:

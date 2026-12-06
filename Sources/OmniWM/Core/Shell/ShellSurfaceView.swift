@@ -114,6 +114,7 @@ final class ShellSurfaceView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard surface?.directTouch == nil else { return }
         traceInput(event) {
             let option = event.modifierFlags.contains(.option)
             if event.modifierFlags.contains(.control),
@@ -152,6 +153,7 @@ final class ShellSurfaceView: NSView {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        guard surface?.directTouch == nil else { return }
         traceInput(event) { scroll(event) }
     }
 
@@ -199,6 +201,7 @@ final class ShellSurfaceView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        guard surface?.directTouch == nil else { return }
         traceInput(event) {
             let point = location(of: event)
             if surface?.dragResources(with: event, at: point) == true { return }
@@ -224,6 +227,7 @@ final class ShellSurfaceView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        guard surface?.directTouch == nil else { return }
         traceInput(event) {
             surface?.resourceDragTracker?.cancel()
             if surface?.endDrag(at: screenLocation(of: event)) == true {

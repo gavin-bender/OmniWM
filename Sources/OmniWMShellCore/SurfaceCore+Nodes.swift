@@ -55,7 +55,7 @@ extension SurfaceCore {
         paint[slotIndex] = node.paint
         content[slotIndex] = node.content
         frame[slotIndex] = Rect(x: .nan, y: .nan, width: .nan, height: .nan)
-        scrollOffset[slotIndex] = 0
+        scrollOffset[slotIndex] = node.content.scrolls && node.kind == .group ? node.content.params.x : 0
         scrollLimit[slotIndex] = 0
         flags[slotIndex] = flagAlive | flagMeasureDirty | flagLayoutDirty
         firstChild[slotIndex] = -1
@@ -65,7 +65,11 @@ extension SurfaceCore {
         let previousHandle = previousSlot >= 0 ? handle(previousSlot) : .none
         patches.ops.append(.insert(handle(slot), parent: parentHandle, kind: node.kind, after: previousHandle))
         if node.content.scrolls {
-            patches.ops.append(.setScroll(handle(slot), offset: 0, vertical: node.layout.axis == .column))
+            patches.ops.append(.setScroll(
+                handle(slot),
+                offset: scrollOffset[slotIndex],
+                vertical: node.layout.axis == .column
+            ))
         }
         emitContent(
             slot: slot,
@@ -150,8 +154,9 @@ extension SurfaceCore {
         let new = node.content
         paintChanged = paintChanged || old.marquee != new.marquee
         if old.scrolls != new.scrolls {
-            scrollOffset[slotIndex] = 0
-            patches.ops.append(.setScroll(handle(slot), offset: 0, vertical: node.layout.axis == .column))
+            let offset = new.scrolls && node.kind == .group ? new.params.x : 0
+            scrollOffset[slotIndex] = offset
+            patches.ops.append(.setScroll(handle(slot), offset: offset, vertical: node.layout.axis == .column))
         }
         let textChanged = old.text != new.text || old.style != new.style || old.color != new.color
             || old.maxWidth != new.maxWidth || old.lines != new.lines || old.iconSource != new.iconSource

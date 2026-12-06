@@ -171,6 +171,7 @@ final class MouseEventHandler {
     }
 
     func suspendMultitouchForSleep() {
+        controller?.workspaceBarManager.shellHost?.cancelDirectTouch()
         cancelDirectTouchDrag()
         multitouchSource?.suspendForSleep()
     }
@@ -180,6 +181,7 @@ final class MouseEventHandler {
     }
 
     func resetForMultitouchSourceReplacement() {
+        controller?.workspaceBarManager.shellHost?.cancelDirectTouch()
         cancelDirectTouchDrag()
         controller?.layoutRefreshController.workspaceSwipe.cancelAll(reason: "source-replaced")
         resetGestureState()

@@ -400,127 +400,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يعرض OmniWM أحداثك القادمة في أدوات الواجهة."
+            "value" : "يعرض OmniWM تقويمك ويحفظ التغييرات التي تجريها على الأحداث في أدواته."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OmniWM viser dine kommende begivenheder i shell-widgets."
+            "value" : "OmniWM viser din kalender og gemmer de ændringer, du foretager i begivenheder i sine widgets."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OmniWM zeigt deine anstehenden Ereignisse in Shell-Widgets an."
+            "value" : "OmniWM zeigt deinen Kalender an und speichert die Änderungen, die du in seinen Widgets an deinen Terminen vornimmst."
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Το OmniWM εμφανίζει τα επερχόμενα γεγονότα σας στα widget του shell."
+            "value" : "Το OmniWM εμφανίζει το ημερολόγιό σας και αποθηκεύει τις αλλαγές που κάνετε στα συμβάντα μέσω των widget του."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OmniWM shows your upcoming events in shell widgets."
+            "value" : "OmniWM shows your calendar and saves the event changes you make in its widgets."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OmniWM muestra tus próximos eventos en los widgets del shell."
+            "value" : "OmniWM muestra tu calendario y guarda los cambios que haces en los eventos desde sus widgets."
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OmniWM näyttää tulevat tapahtumasi shell-widgeteissä."
+            "value" : "OmniWM näyttää kalenterisi ja tallentaa widgeteissä tekemäsi muutokset tapahtumiin."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OmniWM affiche vos prochains événements dans les widgets du shell."
+            "value" : "OmniWM affiche votre calendrier et enregistre les modifications apportées aux événements depuis ses widgets."
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OmniWM מציג את האירועים הקרובים שלך בווידג׳טים של ה-shell."
+            "value" : "OmniWM מציג את לוח השנה שלך ושומר את השינויים שביצעת באירועים דרך הווידג׳טים שלו."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OmniWM शेल विजेट में आपके आने वाले इवेंट दिखाता है।"
+            "value" : "OmniWM आपका कैलेंडर दिखाता है और इसके विजेट में इवेंट में किए गए बदलाव सहेजता है।"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OmniWM mostra i tuoi prossimi eventi nei widget della shell."
+            "value" : "OmniWM mostra il tuo calendario e salva le modifiche agli eventi che apporti nei suoi widget."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OmniWM は、シェルウィジェットに今後の予定を表示します。"
+            "value" : "OmniWM はカレンダーを表示し、ウィジェットで行った予定の変更を保存します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OmniWM은 셸 위젯에 다가오는 일정을 표시합니다."
+            "value" : "OmniWM은 캘린더를 표시하고 위젯에서 변경한 일정을 저장합니다."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OmniWM viser de kommende hendelsene dine i shell-widgeter."
+            "value" : "OmniWM viser kalenderen din og lagrer endringer du gjør i hendelser fra widgetene."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OmniWM toont je komende activiteiten in shell-widgets."
+            "value" : "OmniWM toont je agenda en slaat de wijzigingen op die je via de widgets in afspraken aanbrengt."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OmniWM wyświetla nadchodzące wydarzenia w widżetach powłoki."
+            "value" : "OmniWM wyświetla Twój kalendarz i zapisuje zmiany w wydarzeniach wprowadzone w widżetach."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OmniWM показывает предстоящие события в виджетах оболочки."
+            "value" : "OmniWM показывает ваш календарь и сохраняет изменения событий, внесённые через виджеты."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OmniWM prikazuje vaše predstojeće događaje u vidžetima okruženja."
+            "value" : "OmniWM prikazuje vaš kalendar i čuva izmene događaja koje unesete u vidžetima."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OmniWM visar dina kommande händelser i shell-widgetar."
+            "value" : "OmniWM visar din kalender och sparar de ändringar du gör i händelser via widgetarna."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OmniWM показує ваші найближчі події у віджетах оболонки."
+            "value" : "OmniWM показує ваш календар і зберігає зміни подій, які ви вносите у віджетах."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OmniWM 会在 Shell 小组件中显示你即将到来的日程。"
+            "value" : "OmniWM 会显示你的日历，并保存你在小组件中对日程所做的更改。"
           }
         }
       }

@@ -15,13 +15,27 @@ final class CalendarController {
     ]
 
     private let summarizeEvent: @MainActor (String, Int) async -> String?
+    private let chooseEventSymbol: @MainActor (String) async -> String?
     private struct TitleRequest {
         let title: String
         let width: Int
         let task: Task<Void, Never>
     }
 
+    private struct WeekCardRequest: Equatable {
+        struct Key: Hashable {
+            let id: String
+            let isSymbol: Bool
+        }
+
+        let key: Key
+        let title: String
+        let width: Int?
+    }
+
     private var titleRequests: [String: TitleRequest] = [:]
+    private var weekCardRequests: [WeekCardRequest.Key: WeekCardRequest] = [:]
+    private var weekCardWork: (request: WeekCardRequest, task: Task<Void, Never>)?
     private let reader: CalendarReader
     private var listening = false
     private var remindersListening = false
@@ -29,6 +43,8 @@ final class CalendarController {
     private var remindersTask: Task<Void, Never>?
     private var remindersActionError: String?
     private var monthOffset = 0
+    private var weekOffset = 0
+    private var editResult: ShellCalendarEditResult?
     private var version = 0
     private var observers: [NSObjectProtocol] = []
     private var links: [String: URL] = [:]
@@ -40,8 +56,10 @@ final class CalendarController {
 
     init(
         reader: CalendarReader = CalendarReader(),
+        chooseEventSymbol: @escaping @MainActor (String) async -> String? = MediaBarTitle.chooseCalendarSymbol,
         summarizeEvent: @escaping @MainActor (String, Int) async -> String? = MediaBarTitle.summarizeEvent
     ) {
+        self.chooseEventSymbol = chooseEventSymbol
         self.summarizeEvent = summarizeEvent
         self.reader = reader
     }
@@ -52,6 +70,8 @@ final class CalendarController {
         if !listening {
             version += 1
             monthOffset = 0
+            weekOffset = 0
+            editResult = nil
             links = [:]
             publish(nil)
         }
@@ -149,6 +169,10 @@ final class CalendarController {
         switch command {
         case let .fitTitle(id, width):
             fitTitle(id, width: width)
+        case let .fitWeekTitle(id, width):
+            requestWeekCardContent(id, width: width)
+        case let .pickWeekSymbol(id):
+            requestWeekCardContent(id, width: nil)
         case .authorize:
             Task { [reader] in
                 await reader.requestAccess()
@@ -168,11 +192,21 @@ final class CalendarController {
             monthOffset = delta == 0 ? 0 : monthOffset + delta
             if delta == 0 { selectedDay = nil }
             refresh()
+        case let .week(delta):
+            weekOffset = delta == 0 ? 0 : weekOffset + delta
+            refresh()
         case let .day(day):
             guard ShellCalendarDay(day) != nil else { return }
             selectedDay = day
             monthOffset = 0
             refresh()
+        case let .edit(edit):
+            Task {
+                let result = await reader.performEdit(edit)
+                guard listening else { return }
+                editResult = result
+                refresh()
+            }
         }
     }
 
@@ -193,15 +227,58 @@ final class CalendarController {
         titleRequests[id] = TitleRequest(title: event.title, width: width, task: task)
     }
 
+    private func requestWeekCardContent(_ id: String, width: Int?) {
+        guard let event = calendar?.week?.events.first(where: { $0.id == id }), !event.title.isEmpty else { return }
+        if width == nil, event.compactSymbol != nil { return }
+        let key = WeekCardRequest.Key(id: id, isSymbol: width == nil)
+        if let pending = weekCardRequests[key], pending.title == event.title,
+           (pending.width ?? 0) <= (width ?? 0)
+        { return }
+        weekCardRequests[key] = WeekCardRequest(key: key, title: event.title, width: width)
+        if let work = weekCardWork, work.request.key == key { work.task.cancel() }
+        startWeekCardRequest()
+    }
+
+    private func startWeekCardRequest() {
+        guard weekCardWork == nil, let request = weekCardRequests.values.first else { return }
+        let task = Task { [weak self, summarizeEvent, chooseEventSymbol] in
+            let value = if let width = request.width {
+                await summarizeEvent(request.title, width)
+            } else {
+                await chooseEventSymbol(request.title)
+            }
+            guard let self else { return }
+            weekCardWork = nil
+            if !Task.isCancelled { finishWeekCardRequest(request, value: value) }
+            startWeekCardRequest()
+        }
+        weekCardWork = (request, task)
+    }
+
+    private func finishWeekCardRequest(_ request: WeekCardRequest, value: String?) {
+        guard weekCardRequests[request.key] == request else { return }
+        weekCardRequests[request.key] = nil
+        guard let value, var snapshot = calendar,
+              var event = snapshot.week?.events.first(where: { $0.id == request.key.id && $0.title == request.title })
+        else { return }
+        if request.key.isSymbol { event.compactSymbol = value } else { event.compactTitle = value }
+        snapshot.week?.applyCardContent([event.id: event])
+        publish(snapshot)
+    }
+
     private func refresh() {
         guard listening else { return }
         version += 1
         let version = version
         let offset = monthOffset
+        let weekOffset = weekOffset
         let selectedDay = selectedDay
         Task { [reader] in
-            var reading = await reader.read(monthOffset: offset, now: Date(), selectedDay: selectedDay)
+            var reading = await reader.read(
+                monthOffset: offset, now: Date(), selectedDay: selectedDay, weekOffset: weekOffset
+            )
             guard version == self.version, self.listening else { return }
+            reading.calendar.editResult = editResult
             if reading.calendar.reminders?.error == nil { reading.calendar.reminders?.error = remindersActionError }
             self.links = reading.links
             let previous = Dictionary((calendar?.events ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -210,6 +287,11 @@ final class CalendarController {
                 if let cached = previous[event.id], cached.title == event.title {
                     reading.calendar.events[index].compactTitle = cached.compactTitle
                 }
+            }
+            if let oldWeek = calendar?.week {
+                let labeled = oldWeek.events.filter { $0.compactTitle != nil || $0.compactSymbol != nil }
+                let content = Dictionary(labeled.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                reading.calendar.week?.applyCardContent(content)
             }
             self.publish(reading.calendar)
         }
@@ -220,6 +302,15 @@ final class CalendarController {
         for (id, request) in titleRequests where calendar?.events.contains(where: { $0.id == id && $0.title == request.title }) != true {
             request.task.cancel()
             titleRequests[id] = nil
+        }
+        if !weekCardRequests.isEmpty {
+            let events = calendar?.week.map { week in
+                Dictionary(week.events.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+            } ?? [:]
+            weekCardRequests = weekCardRequests.filter { events[$0.key.id] == $0.value.title }
+        }
+        if let work = weekCardWork, weekCardRequests[work.request.key] != work.request {
+            work.task.cancel()
         }
         self.calendar = calendar
         onChange?(calendar)
@@ -235,8 +326,9 @@ actor CalendarReader {
     private static let agendaDays = 7
     private static let agendaLimit = 100
 
-    private let store = EKEventStore()
+    let store = EKEventStore()
     private let operations: Operations?
+    var lastWeekMove: WeekMove?
 
     init(operations: Operations? = nil) {
         self.operations = operations
@@ -384,7 +476,8 @@ actor CalendarReader {
     }
 
     func read(
-        monthOffset: Int, now: Date, calendar: Calendar = .autoupdatingCurrent, selectedDay: String? = nil
+        monthOffset: Int, now: Date, calendar: Calendar = .autoupdatingCurrent, selectedDay: String? = nil,
+        weekOffset: Int = 0
     ) async -> Reading {
         let status = operations?.eventAccess() ?? EKEventStore.authorizationStatus(for: .event)
         let day = selectedDay.flatMap(ShellCalendarDay.init)?.date(in: calendar)
@@ -403,6 +496,10 @@ actor CalendarReader {
             if let day, let interval = calendar.dateInterval(of: .day, for: day) {
                 (result.events, links) = eventValues(in: interval, calendar: calendar)
             } else { (result.events, links) = agenda(from: today, now: now, calendar: calendar) }
+        }
+        if let week = week(offset: weekOffset, now: now, calendar: calendar, accessible: status == .fullAccess) {
+            result.week = week.value
+            links.merge(week.links, uniquingKeysWith: { first, _ in first })
         }
         if let day { result.reminders = await readReminders(on: day, calendar: calendar) }
         result.month = Self.month(month, now: now, marked: marked, calendar: calendar)
@@ -437,7 +534,7 @@ actor CalendarReader {
         )
     }
 
-    private func eventValues(
+    func eventValues(
         in interval: DateInterval, calendar: Calendar, now: Date? = nil, limit: Int = .max
     ) -> (events: [ShellCalendarEvent], links: [String: URL]) {
         let threshold = now?.timeIntervalSince1970 ?? -.infinity
@@ -450,16 +547,18 @@ actor CalendarReader {
         let time = DateFormatter()
         time.timeStyle = .short
         time.dateStyle = .none
+        time.timeZone = calendar.timeZone
         let dayLabel = DateFormatter()
         dayLabel.dateStyle = .medium
         dayLabel.timeStyle = .none
         dayLabel.doesRelativeDateFormatting = true
+        dayLabel.timeZone = calendar.timeZone
         var events: [ShellCalendarEvent] = []
         var links: [String: URL] = [:]
         for event in self.events(from: interval.start, to: interval.end)
             .lazy.filter({ $0.endDate.timeIntervalSince1970 > threshold }).prefix(limit)
         {
-            let id = "\(event.calendarItemIdentifier)@\(Int(event.startDate.timeIntervalSince1970))"
+            let id = Self.identifier(of: event)
             links[id] = Self.link(to: event)
             events.append(ShellCalendarEvent(
                 id: id,
@@ -471,7 +570,10 @@ actor CalendarReader {
                 allDay: event.isAllDay,
                 location: event.location.flatMap { $0.isEmpty ? nil : $0 },
                 time: event.isAllDay ? "" : time.string(from: event.startDate),
-                day: dayLabel.string(from: event.startDate)
+                day: dayLabel.string(from: event.startDate),
+                calendarID: event.calendar.calendarIdentifier,
+                canEdit: Self.canEdit(event),
+                recurring: event.hasRecurrenceRules || event.isDetached
             ))
         }
         return (events, links)
@@ -500,7 +602,7 @@ actor CalendarReader {
         )
     }
 
-    private func events(from start: Date, to end: Date) -> [EKEvent] {
+    func events(from start: Date, to end: Date) -> [EKEvent] {
         let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil)
         return store.events(matching: predicate)
             .filter { event in
@@ -510,7 +612,7 @@ actor CalendarReader {
             .sorted { $0.startDate < $1.startDate }
     }
 
-    private nonisolated static func hex(_ color: CGColor?) -> String {
+    nonisolated static func hex(_ color: CGColor?) -> String {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let color = color?.converted(to: space, intent: .defaultIntent, options: nil),
               let components = color.components, components.count >= 3

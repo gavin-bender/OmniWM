@@ -31,7 +31,7 @@
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>OmniWM shows your Bluetooth devices and their battery levels in shell widgets.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>OmniWM shows your upcoming events in shell widgets.</string>
+	<string>OmniWM shows your calendar and saves the event changes you make in its widgets.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>OmniWM shows and updates reminders in shell widgets and schedules iCloud reminders for Pomodoro alerts.</string>
 	<key>NSHighResolutionCapable</key>

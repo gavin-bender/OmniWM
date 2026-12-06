@@ -220,15 +220,16 @@ function popout(ctx)
         rows[#rows + 1] = actions.row("gearshape", omniwm.l10n("Focus Settings…"), "focus settings", look.width, true)
         return look.panel(ctx, rows)
     end
-    local rows = { calendar.content(ctx) }
+    local width = calendar.popoutWidth(ctx)
+    local rows = { calendar.popoutContent(ctx) }
     if not ctx.data.bar.style.vertical then
         local hidden = eventsHidden(ctx)
         rows[#rows + 1] = actions.row(if hidden then "eye" else "eye.slash",
             if hidden then omniwm.l10n("Show upcoming events") else omniwm.l10n("Hide upcoming events"),
-            toggleEvents, look.width, true)
+            toggleEvents, width, true)
     end
     rows[#rows + 1] = actions.row(ctx.data.focusSymbol or "moon.fill", omniwm.l10n("Focus"), function(ctx)
         ctx.state.choosingFocus = true
-    end, look.width, true)
-    return look.panel(ctx, rows)
+    end, width, true)
+    return calendar.wrapPopout(ctx, rows)
 end

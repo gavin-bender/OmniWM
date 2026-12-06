@@ -100,6 +100,8 @@ final class ShellWidgetSurface {
     var hoverTimer: DispatchWorkItem?
     var pointerGesture: ShellPointerGesture?
     var gestureCapture: ShellPointerCapture?
+    var consumesScrollMomentum = false
+    var directTouch: ShellDirectTouch?
     var presenceRecipes: [UInt32: ShellPresenceRecipe] = [:]
     var gestureTrackRecipes: [UInt32: ShellGestureTrackRecipe] = [:]
     var gestureTracking: ShellTrackedGesture?

@@ -190,18 +190,22 @@ extension ShellWidgetSurface {
         timestamp: TimeInterval = CACurrentMediaTime()
     ) -> Bool {
         let momentum = momentum || event.momentum != .none
-        if !momentum, scrollGesture(at: point, event: event, timestamp: timestamp) { return true }
-        let target = element(at: point) { $0.scrollAction != 0 }
-        if target.slot < 0 {
-            if momentum,
-               element(
-                   at: point,
-                   matching: { ($0.gestureAction != 0 || $0.gestureTrack != 0) && $0.gesture.source != .pointer }
-               ).slot >= 0
-            {
+        if !momentum {
+            if event.phase == .began || event.phase == .cancelled || event.phase == nil {
+                consumesScrollMomentum = false
+            }
+            if scrollGesture(at: point, event: event, timestamp: timestamp) {
+                if event.phase == .ended || pointerGesture?.selected != nil { consumesScrollMomentum = true }
                 return true
             }
-            return scrollContent(at: point, by: delta)
+        }
+        let target = element(at: point) { $0.scrollAction != 0 }
+        let claimedMomentum = momentum && consumesScrollMomentum
+        if event.momentum == .ended { consumesScrollMomentum = false }
+        if target.slot < 0 {
+            if claimedMomentum { return true }
+            if scrollContent(at: point, by: delta) { return true }
+            return momentum && hasScrollGesture(at: point)
         }
         let content = layout.core.content(of: target)
         guard !momentum || content.scrollMomentum else { return true }
@@ -286,9 +290,11 @@ extension ShellWidgetSurface {
         var commands: [ShellLayerCommand] = [
             .scroll(slot: container.slot, origin: Self.scrollOrigin(offset, vertical: vertical))
         ]
+        updateHoverIntent(at: pointer)
         updateHover(into: &commands, reapply: false)
         scene.submit(commands, animated: false)
         layoutTextInputs()
+        updateTooltip(at: pointer)
         onMove?()
     }
 

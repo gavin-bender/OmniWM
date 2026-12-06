@@ -85,6 +85,8 @@ extension ShellWidgetSurface {
     }
 
     func cancelInput(hover: Bool = true) {
+        directTouch = nil
+        consumesScrollMomentum = false
         resourceDragTracker?.cancel()
         let point = pointer ?? pressCapture?.origin ?? .zero
         if let capture = pressCapture { cancelSlider(capture: capture) }

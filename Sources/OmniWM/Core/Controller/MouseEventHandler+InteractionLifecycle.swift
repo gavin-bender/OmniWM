@@ -70,6 +70,7 @@ extension MouseEventHandler {
     }
 
     func handleInputSuppressionBegan() {
+        controller?.workspaceBarManager.shellHost?.cancelDirectTouch()
         state.tabbedTitleDrag = nil
         tabDropFeedback.hide()
         state.latestFocusFollowsMouseSample = nil

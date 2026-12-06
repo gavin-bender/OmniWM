@@ -161,6 +161,11 @@ enum ShellAction: Equatable, Sendable {
     ]
 
     init?(_ text: String) {
+        if text.hasPrefix("calendar edit ") {
+            guard let command = ShellCalendarCommand(editJSON: text.dropFirst("calendar edit ".count)) else { return nil }
+            self = .calendar(command)
+            return
+        }
         let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
         if words.count == 3, words[0] == "shell", words[1] == "settings",
            let destination = ShellWidgetSettingsDestination(rawValue: words[2]) {
@@ -402,6 +407,7 @@ final class ShellWidgetHost {
     var islandLevel = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
     var placedSlots: [Monitor.ID: [WorkspaceBarShellWidget]] = [:]
     var popout: ShellPopout?
+    var directTouch: DirectTouch?
     var hiddenBarMenu: ShellHiddenBarMenu?
     var hiddenBarMenuHosts: Set<String> = []
     var onHiddenBarMenuClose: (@MainActor () -> Void)?
