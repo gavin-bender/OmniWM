@@ -378,6 +378,38 @@ final class ShellBundledWidgetTests: XCTestCase {
         }
     }
 
+    func testProductivityTracksDailyEmailProgressAndOpensInboxZero() throws {
+        let widget = try ShellRenderedWidget("productivity")
+        let bundle = "com.getinboxzero.desktop"
+        let firstDay = 1_796_295_600.0
+        let nextDay = firstDay + 86_400
+        for (badge, day, progress, unread) in [
+            ("", firstDay, "0 / 0 done", "0 unread"),
+            ("6", firstDay, "0 / 6 done", "6 unread"),
+            ("5", firstDay, "1 / 6 done", "5 unread"),
+            ("7", firstDay, "1 / 8 done", "7 unread"),
+            ("!", firstDay, "Unread count unavailable", nil),
+            (nil, firstDay, "Unread count unavailable", nil),
+            ("", firstDay, "8 / 8 done", "0 unread"),
+            ("0", firstDay, "8 / 8 done", "0 unread"),
+            ("2", nextDay, "0 / 2 done", "2 unread")
+        ] {
+            let badges: [String: ShellServiceValue] = badge.map { [bundle: .text($0)] } ?? [:]
+            widget.set("badges") { ShellServiceValue.object(badges).write(to: &$0) }
+            widget.set("seconds") { $0.number(day) }
+            let nodes = widget.renderPopout()
+            let labels = nodes.map { widget.text.string($0.content.text) }
+            XCTAssertTrue(labels.contains("Today’s Emails"))
+            XCTAssertTrue(labels.contains(progress))
+            if let unread { XCTAssertTrue(labels.contains(unread)) }
+            let button = try XCTUnwrap(nodes.first { widget.text.string($0.content.help) == "Open Mail Client" }, progress)
+            let action = widget.text.string(button.content.action)
+            XCTAssertEqual(ShellAction(action), .notifications(.open(bundle: bundle)))
+            let refresh = try XCTUnwrap(nodes.first { widget.text.string($0.content.help) == "Refresh email count" })
+            XCTAssertEqual(ShellAction(widget.text.string(refresh.content.action)), .refreshBadges)
+        }
+    }
+
     func testProductivityStartPauseResumeAndModeSwitch() throws {
         let widget = try ShellRenderedWidget("productivity")
         let bar = ShellBarData()

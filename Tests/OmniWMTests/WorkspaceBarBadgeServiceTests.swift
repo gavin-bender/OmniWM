@@ -151,7 +151,8 @@ final class WorkspaceBarBadgeServiceTests: XCTestCase {
             )
         )
         await harness.waitForSleeps(3)
-        XCTAssertTrue(service.labels.isEmpty)
+        XCTAssertEqual(service.labels, ["com.example.second": ""])
+        XCTAssertNil(service.label(for: "com.example.second"))
     }
 
     @MainActor

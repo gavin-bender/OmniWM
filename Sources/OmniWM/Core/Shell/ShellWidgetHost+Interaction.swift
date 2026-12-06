@@ -195,6 +195,7 @@ extension ShellWidgetHost {
             }
             resources.calendar?.perform(command)
         case let .reminders(command): resources.calendar?.perform(command)
+        case .refreshBadges: onBadgeRefresh?()
         case let .notifications(command):
             switch command {
             case .refresh:

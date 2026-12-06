@@ -142,6 +142,7 @@ extension WorkspaceBarManager {
         observeShellHost(host)
         shellHost = host
         host.onBadgesDemandChange = { [weak self] in self?.setShellBadgeDemand($0) }
+        host.onBadgeRefresh = { [weak self] in self?.notificationBadges.readNow() }
         notificationBadges.onLabelsChange = { [weak self] in
             guard let self else { return }
             if notificationBadges.mode != .off { shellHost?.updateBars() }

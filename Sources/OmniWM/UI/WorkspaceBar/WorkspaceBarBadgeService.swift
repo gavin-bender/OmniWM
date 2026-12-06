@@ -59,8 +59,8 @@ final class WorkspaceBarBadgeService {
     }
 
     func label(for bundleID: String?) -> String? {
-        guard mode != .off, let bundleID else { return nil }
-        return labels[bundleID.lowercased()]
+        guard mode != .off, let bundleID, let label = labels[bundleID.lowercased()], !label.isEmpty else { return nil }
+        return label
     }
 
     func configure(
@@ -135,7 +135,7 @@ final class WorkspaceBarBadgeService {
         }
     }
 
-    private func readNow() {
+    func readNow() {
         timerTask?.cancel()
         timerTask = nil
         guard !bundleIDs.isEmpty, readTask == nil else { return }
@@ -161,11 +161,7 @@ final class WorkspaceBarBadgeService {
             updated.removeValue(forKey: bundleID)
         }
         for (bundleID, label) in result.labels where bundleIDs.contains(bundleID) {
-            if label.isEmpty {
-                updated.removeValue(forKey: bundleID)
-            } else {
-                updated[bundleID] = label
-            }
+            updated[bundleID] = label
         }
         if updated != labels { labels = updated }
         scheduleRead()

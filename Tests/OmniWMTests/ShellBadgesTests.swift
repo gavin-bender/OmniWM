@@ -7,13 +7,16 @@ import XCTest
 
 @MainActor
 final class ShellBadgesTests: XCTestCase {
-    func testIslandDemandReadsManagedAppsWithTheBarDisabled() async throws {
+    func testIslandDemandReadsManagedAppsAndInboxZeroWithTheBarDisabled() async throws {
         let published = expectation(description: "Managed badge labels published")
         let service = WorkspaceBarBadgeService(
             notificationCenter: NotificationCenter(),
             read: { targets, _ in
-                XCTAssertEqual(targets, ["com.example.mail", "com.example.notes"])
-                return DockBadgeReadResult(labels: ["com.example.mail": "9", "com.example.notes": "!"], dockPID: 42)
+                XCTAssertEqual(targets, ["com.example.mail", "com.example.notes", "com.getinboxzero.desktop"])
+                return DockBadgeReadResult(
+                    labels: ["com.example.mail": "9", "com.example.notes": "!", "com.getinboxzero.desktop": "12"],
+                    dockPID: 42
+                )
             },
             sleep: { _ in published.fulfill()
                 throw CancellationError()
@@ -36,7 +39,7 @@ final class ShellBadgesTests: XCTestCase {
         XCTAssertTrue(manager.barsByMonitor.isEmpty)
         XCTAssertEqual(service.mode, .off)
         XCTAssertNil(service.label(for: "com.example.mail"))
-        XCTAssertEqual(feed.current.badges, ["com.example.mail": "9", "com.example.notes": "!"])
+        XCTAssertEqual(feed.current.badges, ["com.example.mail": "9", "com.example.notes": "!", "com.getinboxzero.desktop": "12"])
     }
 
     func testBarPresentationAndShellReaderDemandStayIndependent() {
@@ -94,19 +97,19 @@ final class ShellBadgesTests: XCTestCase {
             manager.cleanup()
         }
         manager.setShellBadgeDemand(true)
-        XCTAssertEqual(service.bundleIDs, ["com.example.mail", "com.example.notes"])
+        XCTAssertEqual(service.bundleIDs, ["com.example.mail", "com.example.notes", "com.getinboxzero.desktop"])
         manager.cleanup(keepingShell: true)
         XCTAssertTrue(manager.shellBadgeDemand)
-        XCTAssertEqual(service.bundleIDs, ["com.example.mail", "com.example.notes"])
+        XCTAssertEqual(service.bundleIDs, ["com.example.mail", "com.example.notes", "com.getinboxzero.desktop"])
         controller.workspaceManager.removeWindowsForApp(pid: 85002)
         manager.updateNotificationBadgeTargets([])
-        XCTAssertEqual(service.bundleIDs, ["com.example.mail"])
+        XCTAssertEqual(service.bundleIDs, ["com.example.mail", "com.getinboxzero.desktop"])
         controller.hasStartedServices = false
         manager.syncNotificationBadges()
         XCTAssertTrue(service.bundleIDs.isEmpty)
         controller.hasStartedServices = true
         manager.syncNotificationBadges()
-        XCTAssertEqual(service.bundleIDs, ["com.example.mail"])
+        XCTAssertEqual(service.bundleIDs, ["com.example.mail", "com.getinboxzero.desktop"])
         manager.cleanup()
         XCTAssertFalse(manager.shellBadgeDemand)
         XCTAssertTrue(service.bundleIDs.isEmpty)

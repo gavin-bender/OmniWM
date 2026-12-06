@@ -92,13 +92,13 @@ final class DockBadgeReaderTests: XCTestCase {
         for label in [nil, ""] as [String?] {
             fixture.state.withLock { $0.labels[10_002] = label }
             let result = await reader.read(bundleIDs: ["app.one"], generation: 1)
-            XCTAssertEqual(result.clearedBundleIDs, ["app.one"])
-            XCTAssertTrue(result.labels.isEmpty)
+            XCTAssertTrue(result.clearedBundleIDs.isEmpty)
+            XCTAssertEqual(result.labels, ["app.one": ""])
         }
         fixture.state.withLock { $0.errors["10002:AXStatusLabel"] = .attributeUnsupported }
         let unsupported = await reader.read(bundleIDs: ["app.one"], generation: 1)
 
-        XCTAssertEqual(unsupported.clearedBundleIDs, ["app.one"])
+        XCTAssertEqual(unsupported.labels, ["app.one": ""])
         XCTAssertEqual(fixture.calls(kAXChildrenAttribute, pid: 10_000), 1)
     }
 

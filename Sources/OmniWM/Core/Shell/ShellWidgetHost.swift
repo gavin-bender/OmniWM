@@ -111,6 +111,7 @@ enum ShellAction: Equatable, Sendable {
     case calendar(ShellCalendarCommand)
     case reminders(ShellRemindersCommand)
     case notifications(ShellNotificationsCommand)
+    case refreshBadges
     case inputSource(ShellInputSourceCommand)
     case wifi(ShellWiFiCommand)
     case bluetooth(ShellBluetoothCommand)
@@ -149,6 +150,7 @@ enum ShellAction: Equatable, Sendable {
         "calendar": { ShellCalendarCommand(words: $0).map(ShellAction.calendar) },
         "reminders": { ShellRemindersCommand(words: $0).map(ShellAction.reminders) },
         "notifications": { ShellNotificationsCommand(words: $0).map(ShellAction.notifications) },
+        "badges": { $0 == ["refresh"] ? .refreshBadges : nil },
         "input-source": { ShellInputSourceCommand(words: $0).map(ShellAction.inputSource) },
         "wifi": { ShellWiFiCommand(words: $0).map(ShellAction.wifi) },
         "bluetooth": { ShellBluetoothCommand(words: $0).map(ShellAction.bluetooth) },
@@ -417,6 +419,7 @@ final class ShellWidgetHost {
     var closingDrawer: ShellEdgeDrawer?
     var drawerKeys: [String: ShellBarKey] = [:]
     var onBadgesDemandChange: (@MainActor (Bool) -> Void)?
+    var onBadgeRefresh: (@MainActor () -> Void)?
     var onConfigChange: (@MainActor (ShellConfig) -> Void)?
     var onPaletteChange: (@MainActor (ShellTheme) -> Void)?
     var onWidgetSettings: (@MainActor (String, ShellWidgetSettingsDestination) -> Void)?

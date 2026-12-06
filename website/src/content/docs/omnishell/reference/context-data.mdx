@@ -103,7 +103,7 @@ ui.text{ text = ctx.format.bytes(ctx.data.system and ctx.data.system.memory.used
 | `calendar` | Upcoming events and a month to draw, or the selected day’s events and reminders |
 | `notifications` | Retained notifications, app metadata, loading/error state, and native action status |
 | `reminders` | Access state, incomplete reminders, total count and read/action errors |
-| `badges` | Dock badge labels keyed by lowercase bundle ID for apps with managed windows; available to bars, islands and popouts |
+| `badges` | Dock badge labels for managed apps and Inbox Zero, keyed by lowercase bundle ID and available to bars, islands and popouts. An empty string means the observed Dock item has no badge. A missing key means no reading is available. |
 | `weather` | Current conditions with humidity, sunrise and sunset, 24 hours and 7 days |
 | `user` | Your name and account picture |
 | `appearance` | `"light"` or `"dark"`, following macOS |

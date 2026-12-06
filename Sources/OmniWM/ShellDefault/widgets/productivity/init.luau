@@ -6,6 +6,7 @@ local look = require("../lib/look")
 local stats = require("../lib/stats")
 local notion = require("@self/notion")
 local timer = require("@self/timer")
+local mailbox = "com.getinboxzero.desktop"
 local motion = { duration = 0.24, curve = "easeInOut" }
 local appear = { opacity = 0, scale = 0.97, dy = 3, animate = 0.20 }
 local exit = { opacity = 0, scale = 0.97, dy = -2, animate = 0.14 }
@@ -29,6 +30,23 @@ end
 
 local function clock(seconds)
     return string.format("%d:%02d", seconds // 60, seconds % 60)
+end
+
+local function emailProgress(ctx, timestamp)
+    local badge = ctx.select("badges", mailbox)
+    local unread = if badge == "" then 0
+        elseif type(badge) == "string" and #badge <= 9 and string.match(badge, "^%d+$") then tonumber(badge) else nil
+    if not unread then return nil, nil end
+
+    local today = os.date("%Y-%m-%d", timestamp or os.time())
+    local saved = omniwm.store.get("emailProgress")
+    local sameDay = saved and saved.day == today
+    -- The Dock gives us unread totals, so each observed drop counts toward today's progress.
+    local done = if sameDay then saved.done + math.max(0, saved.unread - unread) else 0
+    if not sameDay or saved.unread ~= unread then
+        omniwm.store.set("emailProgress", { day = today, unread = unread, done = done })
+    end
+    return unread, done
 end
 
 function trigger(ctx, event)
@@ -57,6 +75,7 @@ local function roundDots(round, scale)
 end
 
 function render(ctx)
+    emailProgress(ctx)
     local rows = notion.snapshot(ctx)
     local done, count = totals(rows)
     local record, seconds = timer.read(ctx)
@@ -91,17 +110,31 @@ function render(ctx)
     return look.bar(ctx, props)
 end
 
+local function progressBar(done, count)
+    return animated("progress", ui.stack{ w = 284, h = 4, radius = 2, fill = "border",
+        if done > 0 then ui.box{ align = "leading", w = 284 * done / count, h = 4, radius = 2,
+            fill = "accent", animate = motion } else nil })
+end
+
+local function checkbox(checked)
+    return animated(tostring(checked), look.glyph{ name = if checked then "checkmark.square.fill" else "square",
+        color = if checked then "accent" else "secondaryForeground", size = 14 })
+end
+
+local function refreshButton(help, action)
+    return ui.box{ pad = 4, radius = 5, hover = look.hover, help = help, onClick = action,
+        look.glyph{ name = "arrow.clockwise", size = 12 } }
+end
+
 local function tasks(ctx)
     local rows, message, busy, destination = notion.snapshot(ctx)
     local done, count = totals(rows)
     local list = { gap = 4, center = false,
         ui.row{ w = 284, gap = 8, look.text{ text = omniwm.l10n("Today in Notion"), size = 14, weight = "semibold" },
             ui.box{ grow = 1 }, rows and look.text{ text = omniwm.l10n("%lld of %lld done", done, count), size = 11 } or ui.box{ w = 0 },
-            ui.box{ pad = 4, radius = 5, hover = look.hover, help = omniwm.l10n("Refresh checklist"), onClick = notion.refresh,
-                look.glyph{ name = "arrow.clockwise", size = 12 } } } }
+            refreshButton(omniwm.l10n("Refresh checklist"), notion.refresh) } }
     if count > 0 then
-        table.insert(list, animated("progress", ui.stack{ w = 284, h = 4, radius = 2, fill = "border",
-            ui.box{ align = "leading", w = 284 * done / count, h = 4, radius = 2, fill = "accent", animate = motion } }))
+        table.insert(list, progressBar(done, count))
         local pages = math.ceil(count / 5)
         local page = math.clamp(ctx.state.taskPage or 1, 1, pages)
         for index = 5 * page - 4, math.min(5 * page, count) do
@@ -109,7 +142,7 @@ local function tasks(ctx)
             table.insert(list, animated(task.id, ui.row{ gap = 7, h = 22, hover = look.hover, radius = 4,
                 help = task.title, opacity = if busy then 0.65 else 1,
                 onClick = function(next) notion.toggle(next, task) end,
-                animated(tostring(task.checked), look.glyph{ name = if task.checked then "checkmark.square.fill" else "square", color = if task.checked then "accent" else "secondaryForeground", size = 14 }),
+                checkbox(task.checked),
                 look.text{ text = task.title, maxWidth = 254, size = 13, role = if task.checked then "secondary" else nil } }))
         end
         if pages > 1 then
@@ -262,7 +295,26 @@ local function radio(ctx)
     return station
 end
 
+local function email(ctx)
+    local unread, done = emailProgress(ctx, ctx.data.seconds)
+    local known = unread ~= nil
+    local open = omniwm.l10n("Open Mail Client")
+    local status = if known then omniwm.l10n("%lld / %lld done", done, done + unread)
+        else omniwm.l10n("Unread count unavailable")
+    local rows = { gap = 4, center = false,
+        ui.row{ w = 284, gap = 8,
+            look.text{ text = omniwm.l10n("Today’s Emails"), size = 14, weight = "semibold" },
+            ui.box{ grow = 1 }, look.text{ text = status, size = 11 },
+            refreshButton(omniwm.l10n("Refresh email count"), "badges refresh") } }
+    if known then table.insert(rows, progressBar(done, done + unread)) end
+    table.insert(rows, ui.row{ w = 284, gap = 7, h = 22, hover = look.hover, radius = 4, help = open,
+        onClick = "notifications open " .. mailbox, checkbox(unread == 0), look.text{ text = open, size = 13 },
+        ui.box{ grow = 1 },
+        if known then look.text{ text = omniwm.l10n("%lld unread", unread), size = 11, role = "secondary" } else nil })
+    return animated("email", ui.column(rows))
+end
+
 function popout(ctx)
     return animated("panel", look.panel(ctx, { w = 318, pad = 17, gap = 12, fill = "background/0.90", enter = { opacity = 0, dy = -4, scale = 0.98 },
-        animated("title", look.heading(omniwm.l10n("Productivity"))), tasks(ctx), timerControls(ctx), radio(ctx) }))
+        animated("title", look.heading(omniwm.l10n("Productivity"))), email(ctx), tasks(ctx), timerControls(ctx), radio(ctx) }))
 end

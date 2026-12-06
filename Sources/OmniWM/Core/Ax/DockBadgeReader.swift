@@ -108,15 +108,12 @@ actor DockBadgeReader {
             do {
                 let value = try attribute("AXStatusLabel", of: element)
                 guard let value else {
-                    result.clearedBundleIDs.insert(bundleID)
+                    // The Dock tile exists and has no badge. A missing tile has no reading.
+                    result.labels[bundleID] = ""
                     continue
                 }
                 guard let label = value as? String else { continue }
-                if label.isEmpty {
-                    result.clearedBundleIDs.insert(bundleID)
-                } else {
-                    result.labels[bundleID] = label
-                }
+                result.labels[bundleID] = label
             } catch ReadError.ax(.invalidUIElement) {
                 elements.removeValue(forKey: bundleID)
                 invalidBundleIDs.insert(bundleID)

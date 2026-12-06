@@ -49,7 +49,8 @@ extension WorkspaceBarManager {
 
     func managedBadgeTargets() -> Set<String> {
         guard let controller, controller.hasStartedServices, shellBadgeDemand else { return [] }
-        var targets: Set<String> = []
+        // Productivity also reads Inbox Zero when its window is outside the managed set.
+        var targets: Set<String> = ["com.getinboxzero.desktop"]
         var resolvedPIDs: Set<pid_t> = []
         for entry in controller.workspaceManager.windowQueries.allEntries() {
             if let bundleID = entry.managedReplacementMetadata?.bundleId {
