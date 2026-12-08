@@ -364,10 +364,11 @@ local function addCard(ctx, cards, entry, day, frame, bounds, gesture)
     end
 end
 
-local function overlayCards(props, cards)
+local function overlayCards(props, cards, foreground)
     for _, card in ipairs(cards) do props[#props + 1] = card end
     table.sort(cards.raised, function(a, b) return a.order < b.order end)
     for _, layer in cards.raised do props[#props + 1] = layer.card end
+    props[#props + 1] = foreground
     return ui.stack(props)
 end
 
@@ -477,14 +478,6 @@ local function lane(ctx, model, day, index, metrics, cards, bounds)
     if drag and drag.day == day.date then
         layers[#layers + 1] = preview(drag, metrics)
     end
-    if day.today then
-        local localTime = os.date("*t", ctx.data.seconds)
-        local minute = localTime.hour * 60 + localTime.min
-        if minute >= metrics.start and minute < metrics.finish then
-            layers[#layers + 1] = ui.box{ w = cell, h = 1, fill = "accent", align = "topLeading", decorative = true,
-                dy = (minute - metrics.start) * HOUR / 60 }
-        end
-    end
     return ui.stack(layers)
 end
 
@@ -517,6 +510,7 @@ local function grid(ctx, model, width)
                 align = "topTrailing", dy = 3, dx = -4 } }
     end
     local rows = { w = width, gap = 0, ui.column(marks) }
+    local nowLine
     for index, day in model.days do
         headers[#headers + 1] = ui.column{ key = day.date, w = metrics.cell, h = HEADER_HEIGHT, gap = 0, center = true,
             fill = if day.today then "accent/0.21" else "foreground/0.04",
@@ -541,12 +535,21 @@ local function grid(ctx, model, width)
         end
         allDays[#allDays + 1] = ui.stack(allDay)
         rows[#rows + 1] = lane(ctx, model, day, index, metrics, timedCards, timelineBounds)
+        if day.today then
+            local localTime = os.date("*t", ctx.data.seconds)
+            local minute = localTime.hour * 60 + localTime.min
+            if minute >= metrics.start and minute < metrics.finish then
+                nowLine = ui.box{ key = "week-now-line", w = metrics.cell, h = 1, fill = "accent",
+                    align = "topLeading", decorative = true, dx = LABEL + (index - 1) * metrics.cell,
+                    dy = (minute - metrics.start) * HOUR / 60 }
+            end
+        end
     end
     flushCardContent(fit)
     local body = ui.column{ w = width, gap = 0, center = false, ui.row(headers), ui.row(allDays),
         ui.column{ key = "week-scroll", w = width, h = TIMELINE, scroll = DEFAULT_HOUR * HOUR,
             onScroll = if ctx.state.weekDrag or ctx.state.weekEditor then function() end else nil,
-            overlayCards({ w = width, h = DAY_HEIGHT, ui.row(rows) }, timedCards) } }
+            overlayCards({ w = width, h = DAY_HEIGHT, ui.row(rows) }, timedCards, nowLine) } }
     local swipeEnabled = not ctx.state.weekDrag and not ctx.state.weekEditor and not ctx.state.weekPending
     return overlayCards({ key = "week-grid", w = width, h = GRID_HEIGHT, radius = look.radius(8),
         gesture = if swipeEnabled then SWIPE else nil, onGesture = if swipeEnabled then swipeWeek else nil,
@@ -650,11 +653,8 @@ function weekView.content(ctx, data, width)
     refreshResult(ctx, data.editResult)
     local model = data.week
     local rows = { w = width, gap = 7, center = false, nav(ctx, model, width) }
-    local timeline = grid(ctx, model, width)
-    if ctx.state.weekEditor then
-        timeline = ui.stack{ w = width, h = GRID_HEIGHT, timeline, editor(ctx, model, width) }
-    end
-    rows[#rows + 1] = timeline
+    rows[#rows + 1] = ui.stack{ key = "week-timeline", w = width, h = GRID_HEIGHT,
+        grid(ctx, model, width), if ctx.state.weekEditor then editor(ctx, model, width) else nil }
     local error = ctx.state.weekError
     if not ctx.state.weekEditor and (error or ctx.state.weekUndo) then
         rows[#rows + 1] = ui.row{ w = width, gap = 6,

@@ -132,7 +132,7 @@ final class CalendarControllerTests: XCTestCase {
         XCTAssertEqual(edit.destination, "work")
     }
 
-    func testWeekGridScrollsInContentPointsAndExpandsTheHoveredTitle() throws {
+    func testWeekGridRetainsItsLayersWhileScrollingHoveringAndOpeningDetails() throws {
         let event = ShellCalendarEvent(
             id: "long", title: "Planning the next flight software integration and reviewing the test results",
             compactTitle: "Dev", calendar: "Work", color: "#FF9500", start: 0, end: 3600, allDay: false,
@@ -152,11 +152,13 @@ final class CalendarControllerTests: XCTestCase {
             startTime: "11:15", endTime: "11:45"
         )
         let day = ShellCalendarWeek.Day(
-            date: "2026-12-04", number: 4, weekday: "Fri", label: "Friday, Dec 4", start: 0, today: false,
+            date: "2026-12-04", number: 4, weekday: "Fri", label: "Friday, Dec 4", start: 0, today: true,
             events: [entry, overlap]
         )
         let week = ShellCalendarWeek(title: "Nov 30 – Dec 6", zone: "EST", hours: [], days: [day])
         let widget = try ShellRenderedWidget("calendar")
+        let now = try XCTUnwrap(Calendar.current.date(bySettingHour: 11, minute: 30, second: 0, of: Date()))
+        widget.set("seconds") { $0.number(now.timeIntervalSince1970) }
         widget.set("calendar") { ShellCalendar(access: "full", week: week).write(into: &$0) }
         widget.render(ShellBarData())
         widget.layoutPopout()
@@ -166,6 +168,7 @@ final class CalendarControllerTests: XCTestCase {
         let bodyKey = "body-" + cardKey
         let card = try XCTUnwrap(surface.layout.handle(forKey: cardKey))
         let body = try XCTUnwrap(surface.layout.handle(forKey: bodyKey))
+        let nowLine = try XCTUnwrap(surface.layout.handle(forKey: "week-now-line"))
         let frame = CGRect(surface.layout.core.absoluteFrame(of: card))
         XCTAssertEqual(surface.layout.core.scrollOffset(of: scroll), 324)
         let momentum = ShellEvent(button: .none, dy: -100, precise: true, kind: .scroll, momentum: .changed)
@@ -178,7 +181,7 @@ final class CalendarControllerTests: XCTestCase {
         let neighborFrame = CGRect(surface.layout.core.absoluteFrame(of: neighbor))
 
         func visibleCardOrder() -> [ElementHandle] {
-            surface.layout.core.elements { $0.hoverAction != 0 }.filter { $0 == card || $0 == neighbor }
+            surface.layout.core.elements { _ in true }.filter { $0 == nowLine || $0 == card || $0 == neighbor }
         }
 
         func showsTitle(_ title: String) -> Bool {
@@ -186,6 +189,9 @@ final class CalendarControllerTests: XCTestCase {
         }
 
         XCTAssertTrue(showsTitle("Dev"))
+        XCTAssertEqual(visibleCardOrder(), [nowLine, neighbor, card])
+        let lineFrame = CGRect(surface.layout.core.absoluteFrame(of: nowLine))
+        XCTAssertEqual(surface.element(at: CGPoint(x: frame.midX, y: lineFrame.midY)) { $0.hoverAction != 0 }, card)
         let action = surface.layout.core.content(of: card).hoverAction
         XCTAssertNotEqual(action, 0)
         widget.invoke(action, view: OMNI_VIEW_POPOUT, event: ShellEvent(phase: .began, kind: .hover))
@@ -199,13 +205,13 @@ final class CalendarControllerTests: XCTestCase {
         XCTAssertEqual(CGRect(surface.layout.core.absoluteFrame(of: card)).width, frame.width)
         XCTAssertEqual(CGRect(surface.layout.core.absoluteFrame(of: neighbor)), neighborFrame)
         XCTAssertEqual(surface.layout.core.scrollOffset(of: scroll), 332.25)
-        XCTAssertEqual(visibleCardOrder(), [card, neighbor])
+        XCTAssertEqual(visibleCardOrder(), [nowLine, card, neighbor])
         XCTAssertEqual(surface.layout.core.content(of: neighbor).hoverDelay, 0)
 
         widget.invoke(surface.layout.core.content(of: card).hoverAction,
                       view: OMNI_VIEW_POPOUT, event: ShellEvent(phase: .ended, kind: .hover))
         widget.layoutPopout()
-        XCTAssertEqual(visibleCardOrder(), [card, neighbor])
+        XCTAssertEqual(visibleCardOrder(), [nowLine, card, neighbor])
         XCTAssertTrue(showsTitle("Dev"))
         XCTAssertEqual(surface.layout.handle(forKey: bodyKey), body)
         XCTAssertEqual(CGRect(surface.layout.core.absoluteFrame(of: body)).width, frame.width)
@@ -214,10 +220,25 @@ final class CalendarControllerTests: XCTestCase {
                       view: OMNI_VIEW_POPOUT, event: ShellEvent(phase: .began, kind: .hover))
         widget.layoutPopout()
         let expandedNeighbor = CGRect(surface.layout.core.absoluteFrame(of: neighborBody))
-        XCTAssertEqual(visibleCardOrder(), [neighbor, card])
+        XCTAssertEqual(visibleCardOrder(), [nowLine, neighbor, card])
         XCTAssertGreaterThan(expandedNeighbor.width, neighborFrame.width)
         XCTAssertEqual(expandedNeighbor.midX, neighborFrame.midX, accuracy: 0.01)
         XCTAssertEqual(CGRect(surface.layout.core.absoluteFrame(of: neighbor)), neighborFrame)
+        XCTAssertEqual(surface.layout.core.scrollOffset(of: scroll), 332.25)
+
+        widget.invoke(surface.layout.core.content(of: neighbor).action, view: OMNI_VIEW_POPOUT)
+        widget.layoutPopout()
+        let close = try XCTUnwrap(surface.layout.core.elements { widget.text.string($0.help) == "Close" }.first)
+        XCTAssertEqual(surface.layout.handle(forKey: "week-scroll"), scroll)
+        XCTAssertEqual(surface.layout.handle(forKey: bodyKey), body)
+        XCTAssertEqual(surface.layout.handle(forKey: "body-" + neighborKey), neighborBody)
+        XCTAssertEqual(surface.layout.handle(forKey: "week-now-line"), nowLine)
+        XCTAssertEqual(surface.layout.core.scrollOffset(of: scroll), 332.25)
+
+        widget.invoke(surface.layout.core.content(of: close).action, view: OMNI_VIEW_POPOUT)
+        widget.layoutPopout()
+        XCTAssertEqual(surface.layout.handle(forKey: bodyKey), body)
+        XCTAssertEqual(surface.layout.handle(forKey: "body-" + neighborKey), neighborBody)
         XCTAssertEqual(surface.layout.core.scrollOffset(of: scroll), 332.25)
     }
 
