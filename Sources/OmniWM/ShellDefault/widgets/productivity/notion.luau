@@ -101,6 +101,24 @@ local function field(properties, kind, preferred)
     return found
 end
 
+local completionPriority = { done = 1, complete = 2, completed = 2, finished = 2, submitted = 2 }
+
+local function completionID(options, groupIDs)
+    local names = {}
+    for _, option in options or {} do
+        names[option.id] = option.name:match("^%s*(.-)%s*$"):lower()
+    end
+    local selected, priority = nil, math.huge
+    for _, id in groupIDs do
+        local name = names[id]
+        if name and name ~= "cancelled" and name ~= "canceled" then
+            local rank = completionPriority[name] or 3
+            if rank < priority then selected, priority = id, rank end
+        end
+    end
+    return selected
+end
+
 local function readCalendar(id, databaseID, viewID)
     local function readSource(sourceID, view)
         send(id, "GET", "data_sources/" .. sourceID, nil, function(schema)
@@ -122,11 +140,11 @@ local function readCalendar(id, databaseID, viewID)
             local kind = props[progress].type
             local doneIDs, doneID, openID = {}, nil, nil
             if kind == "status" then
-                local groups = props[progress].status.groups
-                for _, group in groups or {} do
+                local status = props[progress].status
+                for _, group in status.groups or {} do
                     if group.name == "Complete" then
                         for _, option in group.option_ids do doneIDs[option] = true end
-                        doneID = group.option_ids[1]
+                        doneID = completionID(status.options, group.option_ids)
                     elseif group.name == "To-do" then openID = group.option_ids[1] end
                 end
                 if not doneID or not openID then

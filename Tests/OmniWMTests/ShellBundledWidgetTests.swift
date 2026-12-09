@@ -859,12 +859,16 @@ final class ShellBundledWidgetTests: XCTestCase {
             assert(last.url:find("/views/" .. viewID, 1, true))
             pending({ok = true, json = { data_source_id = id, configuration = {date_property_id = "when"} }})
             assert(last.url:find("/data_sources/" .. id, 1, true))
-            pending({ok = true, json = {properties = {
+            local schema = {properties = {
                 Name = {type = "title"}, Date = {type = "date", id = "other"}, Due = {type = "date", id = "when"},
-                Stage = {type = "status", status = {groups = {
-                    {name = "To-do", option_ids = {"todo"}}, {name = "Complete", option_ids = {"finished"}}
-                }}}
-            }}})
+                Stage = {type = "status", status = {
+                    options = {{id = "cancelled", name = "Cancelled"}, {id = "reflecting", name = "Reflecting"},
+                        {id = "finished", name = "Done"}, {id = "todo", name = "Not started"}},
+                    groups = {{name = "To-do", option_ids = {"todo"}},
+                        {name = "Complete", option_ids = {"cancelled", "reflecting", "finished"}}}
+                }}
+            }}
+            pending({ok = true, json = schema})
             assert(last.method == "POST" and json.decode(last.body).filter["and"][1].property == "Due")
             local function card(day, status)
                 return {id = id, properties = {Name = {title = {{plain_text = "Calendar card"}}},
@@ -882,6 +886,16 @@ final class ShellBundledWidgetTests: XCTestCase {
             pending({ok = true, json = {}})
             checklist.toggle(ctx, rows[1])
             assert(json.decode(last.body).properties.Stage.status.id == "staged")
+            pending({ok = true, json = {}})
+
+            local status = schema.properties.Stage.status
+            table.insert(status.options, {id = "canceled", name = "Canceled"})
+            status.groups[2].option_ids = {"cancelled", "canceled"}
+            checklist.refresh(ctx)
+            pending({ok = true, json = {data_source_id = id}})
+            last = nil
+            pending({ok = true, json = schema})
+            assert(last == nil and select(4, checklist.snapshot(ctx)) == "notion")
             return ui.text{ text = "Synced" }
         end
         """
