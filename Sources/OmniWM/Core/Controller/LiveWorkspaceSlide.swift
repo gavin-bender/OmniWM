@@ -533,6 +533,7 @@ private final class DockWorkspaceSlide {
             guard stageIncoming(transformMembers, incomingDY: destination.dy - source.dy) else { return false }
         }
         var physicalMoves: [OmniWMPhysicalSlideMove] = []
+        var parking: Set<UInt32> = []
         var moves: [OmniWMDockSlideMove] = []
         var returningWindows: [WindowToken] = []
         // Absolute moves don't depend on the previous frame. Only read back a
@@ -565,6 +566,7 @@ private final class DockWorkspaceSlide {
                 if nativeParks.owns(member.token) {
                     heldOffscreen.insert(member.token)
                     revealOrigins[id] = []
+                    parking.insert(id)
                     // The active workspace changes after the spring ends. Park now
                     // so any intervening app reordering cannot expose the title bar.
                     physicallyMoved.insert(id)
@@ -657,7 +659,9 @@ private final class DockWorkspaceSlide {
                 retryMoves.remove(id)
                 if bases[id]?.origin != move.target { correctedOrigins[id] = nil }
                 bases[id]?.origin = move.target
-                guard revealOrigins[id] != nil, let size = bases[id]?.size else { continue }
+                // A parking origin is never evidence of a reversal, even when
+                // the ordered-out window still intersects the viewport.
+                guard !parking.contains(id), revealOrigins[id] != nil, let size = bases[id]?.size else { continue }
                 let overlap = CGRect(origin: move.target, size: size).intersection(viewport)
                 if overlap.width > FrameTolerance.frameWrite, overlap.height > FrameTolerance.frameWrite,
                    revealOrigins[id]?.last != move.target {

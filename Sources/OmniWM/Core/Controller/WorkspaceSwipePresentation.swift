@@ -636,7 +636,9 @@ extension WorkspaceSwipePresentation {
               flight.liveSlide?.isHoldingOffscreen(target) != true,
               let item = flight.destination.items.first(where: { $0.token == target }),
               let entry = controller.workspaceManager.entry(for: item.handle),
-              entry.axRef == nil || flight.liveSlide?.membersByWindowId[target.windowId]?.token == target,
+              // Raising an external app can block for several display periods
+              // at finger release. The ordinary landing handoff focuses it.
+              entry.axRef == nil,
               controller.nativeWindowHasFocus(source)
         else { return }
         flight.earlyFocus = (source, target, controller.intentLedger.newestFocusIntentId())
