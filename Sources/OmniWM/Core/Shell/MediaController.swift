@@ -8,6 +8,7 @@ import Synchronization
 enum ShellMediaCommand: Equatable, Sendable {
     case play
     case pause
+    case stop
     case toggle
     case next
     case previous
@@ -20,6 +21,7 @@ enum ShellMediaCommand: Equatable, Sendable {
         switch words {
         case ["play"]: self = .play
         case ["pause"]: self = .pause
+        case ["stop"]: self = .stop
         case ["toggle"]: self = .toggle
         case ["next"]: self = .next
         case ["previous"]: self = .previous
@@ -37,6 +39,7 @@ enum ShellMediaCommand: Equatable, Sendable {
         switch self {
         case .play: "play"
         case .pause: "pause"
+        case .stop: "stop"
         case .toggle: "toggle"
         case .next: "next"
         case .previous: "previous"
@@ -54,7 +57,8 @@ enum ShellMediaCommand: Equatable, Sendable {
              .toggle: 16
         case .next: 17
         case .previous: 18
-        case .seek,
+        case .stop,
+             .seek,
              .shuffle,
              .repeat,
              .open: nil
@@ -250,7 +254,13 @@ final class MediaController {
         }
     }
 
+    private struct DismissedTrack {
+        let track: TitleKey
+        var awaitingStop: Bool
+    }
+
     private let summarize: @MainActor (String) async -> String?
+    private var dismissedTrack: DismissedTrack?
     private var summarySource: TitleKey?
     private var savedTitle: String?
     private var artwork: (id: String, image: CGImage, track: TitleKey?)?
@@ -298,6 +308,15 @@ final class MediaController {
                 NSRunningApplication(processIdentifier: pid)?.activate()
             }
             return
+        }
+        if command == .stop, media == nil { return }
+        defer {
+            if command == .stop, let media {
+                dismissedTrack = DismissedTrack(track: TitleKey(media), awaitingStop: media.playing)
+                pendingClear?.cancel()
+                pendingClear = nil
+                publish(nil)
+            }
         }
         if let input, let line = command.adapterLine {
             do {
@@ -384,6 +403,7 @@ final class MediaController {
             artwork = (id, image, artwork?.id == id ? artwork?.track : nil)
         }
         guard var media = line.media, !media.title.isEmpty else {
+            dismissedTrack?.awaitingStop = false
             // Coalesce a brief empty snapshot between a pause and its replacement metadata.
             if self.media != nil, pendingClear == nil {
                 pendingClear = Task { [weak self] in
@@ -395,12 +415,21 @@ final class MediaController {
             }
             return
         }
+        let track = TitleKey(media)
+        if let dismissedTrack {
+            // A player can keep reporting the dismissed item after stopping.
+            guard media.playing else {
+                self.dismissedTrack?.awaitingStop = false
+                return
+            }
+            guard track != dismissedTrack.track || !dismissedTrack.awaitingStop else { return }
+            self.dismissedTrack = nil
+        }
         pendingClear?.cancel()
         pendingClear = nil
         let application = NSRunningApplication(processIdentifier: media.pid)
         media.app = application?.localizedName ?? ""
         media.bundle = application?.bundleIdentifier ?? ""
-        let track = TitleKey(media)
         if let cached = artwork,
            line.artworkId.map({ $0 == cached.id }) ?? (cached.track == track) {
             artwork?.track = track

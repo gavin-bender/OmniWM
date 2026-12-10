@@ -237,7 +237,7 @@ local function pin(c, place)
         ui.box({ w = 16 * cu, h = 16 * cu, radius = 8 * cu, fill = palette.alpha("ink", 0.08 / 0.7),
             hover = palette.alpha("ink", 0.22) }),
         kit.stroke(glyph, kit.circle(10 * cu, 8 * cu, 2.6 * cu) .. stem, palette.roles.ink, 1.2 * cu),
-    }, 282 * cu, 21 * cu))
+    }, 253 * cu, 21 * cu))
 end
 
 local function grip(c, place, hot: boolean)
@@ -298,6 +298,8 @@ local function card(ctx, g, place)
         body[#body + 1] = pin(c, place)
         body[#body + 1] = grip(c, place, state.mediaCardHeld == true or state.mediaCardHot == true)
     end
+    body[#body + 1] = kit.closeButton(c, { key = "media-card-close", x = 279 * cu, y = 21 * cu,
+        onClick = "media stop", help = omniwm.l10n("Close") })
     if #bursts > 0 then body[#body + 1] = sparks(c, g, place, bursts) end
     return ui.stack({
         key = "media-card", align = "topLeading", dx = place.x, dy = place.y, w = place.w, h = place.h,

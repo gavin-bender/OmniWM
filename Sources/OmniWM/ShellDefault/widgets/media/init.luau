@@ -57,6 +57,9 @@ end
 
 function popout(ctx)
     local m = media.model(ctx)
+    if not m then
+        return ui.box{ w = 0, h = 0 }
+    end
     return look.mediaPanel and look.mediaPanel(ctx, m)
         or look.panel(ctx, { w = look.width + 28, look.heading(omniwm.l10n("Media")), media.content(ctx, false, nil, m) })
 end

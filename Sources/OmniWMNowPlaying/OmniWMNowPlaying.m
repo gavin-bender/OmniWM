@@ -33,6 +33,8 @@ static OmniSendCommand sendCommand;
 static OmniSetElapsed setElapsed;
 static dispatch_queue_t queue;
 static NSString *lastLine;
+static int lastPID;
+static NSString *lastTitle;
 static uint64_t lastArtwork;
 static NSMutableData *input;
 
@@ -114,6 +116,8 @@ static void emit(void) {
                         payload[fields[key]] = value;
                     }
                 }
+                lastPID = pid;
+                lastTitle = [payload[@"title"] isKindOfClass:[NSString class]] ? payload[@"title"] : nil;
                 id timestamp = info[@"kMRMediaRemoteNowPlayingInfoTimestamp"];
                 if ([timestamp isKindOfClass:[NSDate class]]) {
                     payload[@"sampledAt"] = @([(NSDate *)timestamp timeIntervalSince1970]);
@@ -135,7 +139,32 @@ static void emit(void) {
     });
 }
 
+static void stop_playback(void) {
+    int pid = lastPID;
+    NSString *title = lastTitle;
+    sendCommand(3, NULL);
+    if (pid <= 0 || title.length == 0) { return; }
+    // Some players handle Pause but ignore Stop. Only pause if the same item is still playing.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 350 * NSEC_PER_MSEC), queue, ^{
+        getPID(queue, ^(int currentPID) {
+            if (pid != currentPID) { return; }
+            getInfo(queue, ^(CFDictionaryRef raw) {
+                NSDictionary *info = (__bridge NSDictionary *)raw;
+                if (![title isEqual:info[@"kMRMediaRemoteNowPlayingInfoTitle"]]) { return; }
+                read_playback(^(Boolean playing, Boolean stopped) {
+                    (void)stopped;
+                    if (playing) { sendCommand(1, NULL); }
+                });
+            });
+        });
+    });
+}
+
 static void perform(NSString *line) {
+    if ([line isEqualToString:@"stop"]) {
+        stop_playback();
+        return;
+    }
     NSArray<NSString *> *words = [line componentsSeparatedByString:@" "];
     NSDictionary<NSString *, NSNumber *> *commands = @{
         @"play" : @0, @"pause" : @1, @"toggle" : @2, @"next" : @4, @"previous" : @5, @"shuffle" : @6, @"repeat" : @7

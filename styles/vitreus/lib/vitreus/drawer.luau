@@ -272,7 +272,9 @@ local function prepare(ctx, g)
             local home = homeGeometry(ctx, g, id)
             local module = drawers[id]
             if home and module.sections then cards.add(ctx, id, module.sections(ctx, home)) end
-            if home and id == "player" then cards.add(ctx, id, { require("./mediacard").section(ctx, g, home) }) end
+            if home and id == "player" and (ctx.data.media or not cards.out(ctx, "player-album")) then
+                cards.add(ctx, id, { require("./mediacard").section(ctx, g, home) })
+            end
         end
     end
     local pages = 0

@@ -44,6 +44,7 @@ final class MediaControllerTests: XCTestCase {
         XCTAssertEqual(ShellAction("media toggle"), .media(.toggle))
         XCTAssertEqual(ShellAction("media seek 12.5"), .media(.seek(seconds: 12.5)))
         XCTAssertEqual(ShellAction("media open"), .media(.open))
+        XCTAssertEqual(ShellAction("media stop"), .media(.stop))
         XCTAssertNil(ShellAction("media seek -1"))
         XCTAssertNil(ShellAction("media louder"))
         XCTAssertEqual(ShellMediaCommand.next.adapterLine, "next")
@@ -220,6 +221,33 @@ final class MediaControllerTests: XCTestCase {
         XCTAssertNil(controller.media)
     }
 
+    func testStopDismissesQueuedAndPausedSnapshotsUntilPlaybackResumes() async {
+        let controller = controller(#"""
+        $| = 1;
+        my $item = '"title":"Song","pid":1';
+        print qq({$item,"elapsed":30,"playing":true}\n);
+        while (<STDIN>) {
+            if ($_ eq "stop\n") {
+                print qq({$item,"elapsed":31,"playing":true}\n{$item,"elapsed":31,"playing":false}\n);
+            } elsif ($_ eq "play\n") {
+                print qq({$item,"elapsed":0,"playing":true}\n);
+            }
+        }
+        """#)
+        let changes = record(controller)
+        controller.setListening(true)
+        defer { controller.setListening(false) }
+        await wait(in: changes) { $0.last??.elapsed == 30 }
+
+        controller.perform(.stop)
+        XCTAssertNil(controller.media)
+        controller.perform(.play)
+        await wait(in: changes) { $0.last??.elapsed == 0 }
+
+        XCTAssertEqual(changes.values.map { $0?.elapsed }, [30, nil, 0])
+        XCTAssertEqual(controller.media?.playing, true)
+    }
+
     func testTheAdapterRunsOnlyWhileListenedToAndReceivesCommands() async throws {
         let controller = controller(#"""
         $| = 1;
@@ -314,7 +342,7 @@ final class MediaControllerTests: XCTestCase {
         XCTAssertTrue(widget.strings().contains("Song"))
         let nodes = widget.renderPopout()
         let actions = Set(nodes.map { widget.text.string($0.content.action) })
-        XCTAssertTrue(actions.isSuperset(of: ["media previous", "media toggle", "media next", "media open"]))
+        XCTAssertTrue(actions.isSuperset(of: ["media previous", "media toggle", "media next", "media open", "media stop"]))
         XCTAssertTrue(widget.strings(OMNI_VIEW_POPOUT).contains("0:30"))
         let slider = try XCTUnwrap(nodes.first { $0.kind == .slider }?.content.action)
         var event = ShellEvent(button: .left)
@@ -327,6 +355,8 @@ final class MediaControllerTests: XCTestCase {
         widget.set("media") { $0.null() }
         widget.render(ShellBarData())
         XCTAssertEqual(widget.surface.size, .zero)
+        widget.layoutPopout()
+        XCTAssertEqual(widget.surface.naturalSize, .zero)
     }
 
     func testTheMediaPopoutSpreadsItsTimesAcrossTheSlider() throws {

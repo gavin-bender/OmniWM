@@ -167,6 +167,34 @@ final class ShellVitreusMediaCardTests: XCTestCase {
 }
 
 extension ShellVitreusMediaCardTests {
+    func testTheCloseButtonStopsMediaFromTheDockedAndFloatingCard() throws {
+        func closeActions(_ fixture: Fixture) throws -> [String] {
+            let button = try frame(fixture, "media-card-close")
+            let point = CGPoint(x: button.midX, y: button.midY)
+            let index = fixture.widget.actions.count
+            fixture.widget.surface.press(at: point)
+            fixture.widget.surface.release(at: point)
+            return fixture.widget.actions.dropFirst(index).filter { $0 & OMNI_ACTION_HANDLER == 0 }
+                .map { fixture.widget.text.string($0) }
+        }
+
+        for layout in ["island", "ftop"] {
+            let fixture = try fixture()
+            VitreusFixture.settings(fixture.widget, ["pieces": .strings(["workspaces", "title"]), "layout": .string(layout)])
+            show(fixture)
+            fixture.widget.surface.finishSettle()
+            XCTAssertEqual(try closeActions(fixture), ["media stop"], layout)
+            try float(fixture, by: CGVector(dx: 300, dy: 400))
+            XCTAssertEqual(try closeActions(fixture), ["media stop"], layout)
+
+            fixture.widget.set("media") { $0.null() }
+            show(fixture)
+            fixture.widget.surface.finishSettle()
+            XCTAssertFalse(has(fixture, "media-card"), layout)
+            XCTAssertFalse(has(fixture, "media-card-glass"), layout)
+        }
+    }
+
     func testTheDockedCardFloatsOnlyOncePulledSixteenUnitsOutOfThePlayerDrawer() throws {
         let fixture = try fixture()
         let cu = Self.cu

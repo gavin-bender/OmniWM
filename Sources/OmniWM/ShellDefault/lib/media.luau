@@ -151,15 +151,18 @@ function media.content(ctx, compact: boolean?, width: number?, m)
         return look.group{ w = width,
             look.text{ text = omniwm.l10n("Nothing is playing"), size = 13, color = "secondaryForeground" } }
     end
+    local titleWidth = inner - 112
     local rows = { w = width, gap = 12,
         ui.row{ w = inner, gap = 12,
             cover(m, 64),
-            ui.column{ gap = 3, center = false,
-                look.text{ text = media.fittingTitle(ctx, m.title, m.musicTitle, inner - 76, 14, "semibold"),
-                    size = 14, weight = "semibold", maxWidth = inner - 76, lines = 2, help = m.title },
-                look.text{ text = m.artist, size = 13, color = "secondaryForeground", maxWidth = inner - 76 },
+            ui.column{ w = titleWidth, gap = 3, center = false,
+                look.text{ text = media.fittingTitle(ctx, m.title, m.musicTitle, titleWidth, 14, "semibold"),
+                    size = 14, weight = "semibold", maxWidth = titleWidth, lines = 2, help = m.title },
+                look.text{ text = m.artist, size = 13, color = "secondaryForeground", maxWidth = titleWidth },
                 if not compact then look.text{ text = m.album, size = 11, color = "secondaryForeground",
-                    maxWidth = inner - 76 } else nil } } }
+                    maxWidth = titleWidth } else nil },
+            ui.column{ w = 24, h = 64, center = false,
+                look.button("xmark", "media stop", { key = "media-close", w = 24, h = 24, help = omniwm.l10n("Close") }) } } }
     if not compact and m.duration then
         rows[#rows + 1] = ui.column{ gap = 4,
             ui.slider{ value = m.fraction, w = inner, h = 12, onChange = m.seek },
