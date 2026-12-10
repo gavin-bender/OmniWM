@@ -65,16 +65,19 @@ extension WorkspaceSwipePresentation {
     }
 
     func present(_ flight: Flight, at timestamp: TimeInterval) {
-        flight.progress = flight.motion.progress(at: timestamp)
+        flight.progress = flight.presentedProgress(at: timestamp)
         flight.carried = flight.carry?(timestamp) ?? .zero
         if flight.carried == .zero { flight.carry = nil }
         if let slide = flight.liveSlide {
             if flight.phase == .settling {
                 flight.progress = flight.motion.isComplete(at: timestamp)
-                    ? (flight.motion.target ?? flight.progress) : min(1, max(0, flight.progress))
+                    ? (flight.motion.target ?? flight.progress) : flight.progress.clamped(to: flight.motion.settlingBounds)
             }
+            let wasStaging = slide.isStaging
             if !slide.update(source: flight.offset(destination: false), destination: flight.offset(destination: true)) {
                 liveRendererInterrupted(flight, reason: "live-slide-update-failed")
+            } else if !flight.isKeyboard, wasStaging, !slide.isStaging {
+                revealIncomingWindows(for: flight)
             } else if !slide.followsDisplayLink, flight.motion.target == nil {
                 controller?.surfaceReconciler.noteBorderChanged()
             }
@@ -90,9 +93,16 @@ extension WorkspaceSwipePresentation {
     func trace(_ action: String, progress: Double = 0, for presentedFlight: Flight? = nil) {
         guard TrackpadScrollTrace.shared.isActive else { return }
         let flight = presentedFlight ?? self.flight
+        let renderer: String
+        if let slide = flight?.liveSlide, !slide.outlinedTokens.isEmpty {
+            renderer = slide.followsDisplayLink ? "dock+outlines" : "outlines"
+        } else if flight?.liveSlide?.followsDisplayLink == true {
+            renderer = "dock"
+        } else {
+            renderer = controller?.settings.captureFreeWorkspaceSwipes == true ? "accessibility" : "preview"
+        }
         TrackpadScrollTrace.record(.workspacePresentation(
-            renderer: flight?.liveSlide?.followsDisplayLink == true ? "dock" :
-                (controller?.settings.captureFreeWorkspaceSwipes == true ? "accessibility" : "preview"),
+            renderer: renderer,
             action: action,
             progress: progress,
             velocity: flight?.motion.velocity(at: mediaTimeProvider()),

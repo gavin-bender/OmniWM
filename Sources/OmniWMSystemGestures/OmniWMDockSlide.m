@@ -60,26 +60,36 @@ bool omniwm_dock_slide_available(void) {
     return ok;
 }
 
-bool omniwm_dock_slide_geometry(uint32_t wid, CGRect *base, CGAffineTransform *transform) {
-    static int (*connection)(void);
-    static CGError (*bounds)(int, uint32_t, CGRect *);
-    static CGError (*matrix)(int, uint32_t, CGAffineTransform *);
+static int (*slideConnection)(void);
+static CGError (*slideBounds)(int, uint32_t, CGRect *);
+static CGError (*slideMatrix)(int, uint32_t, CGAffineTransform *);
+
+static void resolveSlideGeometry(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         void *lib = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY);
         if (lib) {
-            connection = dlsym(lib, "SLSMainConnectionID");
-            bounds = dlsym(lib, "SLSGetWindowBounds");
-            matrix = dlsym(lib, "SLSGetWindowTransform");
+            slideConnection = dlsym(lib, "SLSMainConnectionID");
+            slideBounds = dlsym(lib, "SLSGetWindowBounds");
+            slideMatrix = dlsym(lib, "SLSGetWindowTransform");
         }
     });
-    if (!connection || !bounds || !matrix) return false;
-    int cid = connection();
+}
+
+bool omniwm_dock_slide_transform(uint32_t wid, CGAffineTransform *transform) {
+    resolveSlideGeometry();
+    return slideConnection && slideMatrix && !slideMatrix(slideConnection(), wid, transform);
+}
+
+bool omniwm_dock_slide_geometry(uint32_t wid, CGRect *base, CGAffineTransform *transform) {
+    resolveSlideGeometry();
+    if (!slideConnection || !slideBounds || !slideMatrix) return false;
+    int cid = slideConnection();
     // Bounds and transform are separate WindowServer reads. A move between them
     // can make a normal window appear translated by its entire parking distance.
     for (int attempt = 0; attempt < 3; ++attempt) {
         CGRect after;
-        if (bounds(cid, wid, base) || matrix(cid, wid, transform) || bounds(cid, wid, &after)) return false;
+        if (slideBounds(cid, wid, base) || slideMatrix(cid, wid, transform) || slideBounds(cid, wid, &after)) return false;
         if (CGRectEqualToRect(*base, after)) return true;
     }
     return false;
@@ -115,12 +125,16 @@ bool omniwm_dock_order_parked_window(uint32_t window, bool visible) {
 
 // WINDOW_MOVE updates the physical origin in a single compositor operation. An
 // accepted request can precede WindowServer publication, so callers verify geometry.
-static bool moveWindow(uint32_t window, CGPoint target, int timeoutMs) {
+static int queueWindowMove(uint32_t window, CGPoint target) {
     if (!isfinite(target.x) || !isfinite(target.y) || target.x < INT32_MIN || target.x > INT32_MAX
-        || target.y < INT32_MIN || target.y > INT32_MAX) return false;
+        || target.y < INT32_MIN || target.y > INT32_MAX) return -1;
     struct __attribute__((packed)) { uint16_t length; uint8_t opcode; uint32_t wid; int32_t x, y; }
         request = {13, 6, window, (int32_t)lround(target.x), (int32_t)lround(target.y)};
-    int fd = queueRequest(&request, sizeof(request));
+    return queueRequest(&request, sizeof(request));
+}
+
+static bool moveWindow(uint32_t window, CGPoint target, int timeoutMs) {
+    int fd = queueWindowMove(window, target);
     if (fd < 0) return false;
     struct pollfd p = {.fd = fd, .events = POLLIN};
     uint8_t ack;
@@ -131,6 +145,39 @@ static bool moveWindow(uint32_t window, CGPoint target, int timeoutMs) {
 
 bool omniwm_dock_slide_move_window(uint32_t window, CGPoint target) {
     return moveWindow(window, target, 16);
+}
+
+// Queue every absolute move before waiting, so windows in a frame can move together.
+// A stalled reply shares the frame deadline with every other pending move.
+void omniwm_dock_slide_move_windows(OmniWMPhysicalSlideMove *moves, size_t count) {
+    if (!count) return;
+    struct pollfd *fds = calloc(count, sizeof(*fds));
+    size_t pending = 0;
+    for (size_t i = 0; i < count; ++i) {
+        moves[i].accepted = false;
+        if (!fds) continue;
+        fds[i].fd = queueWindowMove(moves[i].window, moves[i].target);
+        fds[i].events = POLLIN;
+        if (fds[i].fd >= 0) ++pending;
+    }
+    const uint64_t deadline = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 16000000;
+    while (pending) {
+        uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        int timeout = now < deadline ? (int)((deadline - now + 999999) / 1000000) : 0;
+        if (poll(fds, (nfds_t)count, timeout) <= 0) break;
+        for (size_t i = 0; i < count; ++i) {
+            if (!fds[i].revents) continue;
+            uint8_t ack;
+            moves[i].accepted = read(fds[i].fd, &ack, 1) == 1 && (ack == 0 || ack == 3);
+            close(fds[i].fd);
+            fds[i].fd = -1;
+            --pending;
+        }
+    }
+    for (size_t i = 0; fds && i < count; ++i) {
+        if (fds[i].fd >= 0) close(fds[i].fd);
+    }
+    free(fds);
 }
 
 // A column scroll only changes X. Leave scaling effects, resizes and vertical

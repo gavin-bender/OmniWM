@@ -99,6 +99,16 @@ extension WorkspaceSwipePresentation {
             frames = [:]
         }
         let live = active && liveFrames
+        let liveBounds = live && controller.settings.captureFreeWorkspaceSwipes
+            ? SkyLight.shared.getWindowBounds(entries.compactMap { $0.axRef.map { UInt32($0.windowId) } }) : [:]
+        func currentFrame(_ entry: WindowState) -> CGRect? {
+            if let check = pendingPhysicalRestores[entry.token], check.workspace == entry.workspaceId,
+               !check.member.incoming, entry.axRef == check.member.window { return check.member.original }
+            if let bounds = liveBounds[UInt32(entry.windowId)], !bounds.isEmpty {
+                return ScreenCoordinateSpace.toAppKit(rect: bounds)
+            }
+            return controller.liveFrame(for: entry)
+        }
         let config = controller.resolvedBorderConfig()
         let immersive = controller.immersiveWorkspaceIds.contains(id)
         let borderToken: WindowToken? = if config.enabled, !controller.settings.captureFreeWorkspaceSwipes,
@@ -111,10 +121,10 @@ extension WorkspaceSwipePresentation {
             guard let handle = controller.workspaceManager.handle(for: entry.token) else { return nil }
             let frame: CGRect?
             if entry.mode == .floating {
-                frame = live ? controller.liveFrame(for: entry)
+                frame = live ? currentFrame(entry)
                     : controller.workspaceManager.resolvedFloatingFrame(for: entry.token, preferredMonitor: monitor)
             } else if let projected = frames[entry.token] {
-                frame = live ? (controller.liveFrame(for: entry) ?? projected) : projected
+                frame = live ? (currentFrame(entry) ?? projected) : projected
             } else {
                 continue
             }
@@ -131,7 +141,7 @@ extension WorkspaceSwipePresentation {
     }
 
     func sourceFrameForParking(_ entry: WindowState, on monitorId: Monitor.ID) -> CGRect? {
-        guard let flight = flights[monitorId], flight.isKeyboard, flight.captureFree, flight.committing,
+        guard let flight = flights[monitorId], flight.captureFree, flight.committing,
               flight.preparation.source.id == entry.workspaceId else { return nil }
         return flight.preparation.source.items.first { $0.token == entry.token }?.frame
     }

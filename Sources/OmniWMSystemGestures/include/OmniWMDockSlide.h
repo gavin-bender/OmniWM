@@ -12,10 +12,18 @@ typedef struct {
     bool resetFirst, apply;
 } OmniWMDockSlideMove;
 
+typedef struct {
+    uint32_t window;
+    CGPoint target;
+    bool accepted;
+} OmniWMPhysicalSlideMove;
+
+void omniwm_dock_slide_move_windows(OmniWMPhysicalSlideMove *_Nonnull moves, size_t count);
 bool omniwm_dock_slide_available(void);
 bool omniwm_dock_order_parked_window(uint32_t window, bool visible);
 bool omniwm_dock_slide_move_window(uint32_t window, CGPoint target);
 bool omniwm_dock_scroll_window(uint32_t window, CGRect target);
+bool omniwm_dock_slide_transform(uint32_t window, CGAffineTransform *_Nonnull transform);
 bool omniwm_dock_slide_geometry(uint32_t window, CGRect *_Nonnull base, CGAffineTransform *_Nonnull transform);
 bool omniwm_dock_slide_at_position(CGAffineTransform transform, CGPoint position);
 bool omniwm_dock_slide_submit(const OmniWMDockSlideMove *_Nonnull moves, size_t count);

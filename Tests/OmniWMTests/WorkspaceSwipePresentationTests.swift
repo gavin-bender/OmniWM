@@ -330,14 +330,20 @@ final class WorkspaceSwipePresentationTests: XCTestCase {
         let (controller, swipe, monitor, source) = try fixture(mediaTimeProvider: { now })
         controller.settings.captureFreeWorkspaceSwipes = true
         let manager = controller.workspaceManager
+        controller.settings.workspaces.configurations = [
+            WorkspaceConfiguration(name: "1", layoutType: .dwindle),
+            WorkspaceConfiguration(name: "2", layoutType: .niri),
+            WorkspaceConfiguration(name: "3", layoutType: .dwindle)
+        ]
+        manager.applySettings()
         let second = try XCTUnwrap(manager.workspaceId(for: "2", createIfMissing: false))
         let third = try XCTUnwrap(manager.workspaceId(for: "3", createIfMissing: true))
         manager.assignWorkspaceToMonitor(third, monitorId: monitor.id)
 
-        func flick(_ units: Double) {
+        func flick(_ units: Double, directTouch: Bool) {
             _ = swipe.prepare(monitorId: monitor.id, timestamp: now)
             now += 0.01
-            XCTAssertTrue(swipe.begin(axis: .vertical, cumulative: units / 10, timestamp: now, directTouch: true))
+            XCTAssertTrue(swipe.begin(axis: .vertical, cumulative: units / 10, timestamp: now, directTouch: directTouch))
             now += 0.02
             XCTAssertTrue(swipe.update(cumulative: units, timestamp: now))
             now += 0.01
@@ -350,9 +356,9 @@ final class WorkspaceSwipePresentationTests: XCTestCase {
             axis: .vertical, displacement: 1, naturalDirection: controller.settings.gestures.invertDirection
         ) == true ? 250 : -250
         XCTAssertEqual(manager.activeWorkspace(on: monitor.id)?.id, source)
-        for _ in 0..<64 {
+        for turn in 0..<64 {
             for (movement, expected) in [(forward, second), (forward, third), (-forward, second), (-forward, source)] {
-                flick(movement)
+                flick(movement, directTouch: !turn.isMultiple(of: 2))
                 XCTAssertEqual(manager.activeWorkspace(on: monitor.id)?.id, expected)
                 XCTAssertNil(swipe.flights[monitor.id])
             }
@@ -399,7 +405,29 @@ final class WorkspaceSwipePresentationTests: XCTestCase {
         }
     }
 
-    func testRepeatedContactCanResumeLiveTrackingDuringSameDrag() throws {
+    func testOverdragKeepsItsPositionWhenTheFingersLift() throws {
+        for cumulative in [480.0, -150.0] {
+            var now = 1.0
+            let (controller, swipe, monitor, _) = try fixture(mediaTimeProvider: { now })
+            controller.settings.captureFreeWorkspaceSwipes = true
+            _ = swipe.prepare(monitorId: monitor.id, timestamp: now)
+            XCTAssertTrue(swipe.begin(axis: .vertical, cumulative: 20, timestamp: 1.01))
+            XCTAssertTrue(swipe.update(cumulative: cumulative, timestamp: 1.1))
+            let flight = try XCTUnwrap(swipe.flight)
+            let dragged = flight.progress
+            XCTAssertFalse((0...1).contains(dragged))
+            now = 1.4
+            XCTAssertTrue(swipe.release(timestamp: now, allowFlick: true))
+            swipe.tick(displayId: monitor.displayId, timestamp: now)
+            XCTAssertEqual(flight.progress, dragged, accuracy: 0.00001)
+            swipe.tick(displayId: monitor.displayId, timestamp: now + 0.02)
+            let target = try XCTUnwrap(flight.motion.target)
+            XCTAssertLessThan(abs(flight.progress - target), abs(dragged - target))
+            swipe.cancelAll(reason: "test")
+        }
+    }
+
+    func testTrackpadReversesImmediatelyAfterPreviousPlacementFinishes() throws {
         let (controller, swipe, monitor, _) = try fixture()
         controller.settings.captureFreeWorkspaceSwipes = true
         _ = swipe.prepare(monitorId: monitor.id, timestamp: 1)
@@ -409,8 +437,8 @@ final class WorkspaceSwipePresentationTests: XCTestCase {
         swipe.didSubmitPlacement()
         _ = swipe.prepare(monitorId: monitor.id, timestamp: 1.30)
         XCTAssertTrue(swipe.begin(axis: .vertical, cumulative: -15, timestamp: 1.32))
-        XCTAssertNil(swipe.flight)
-        XCTAssertTrue(swipe.update(cumulative: -120, timestamp: 1.52))
+        XCTAssertEqual(try XCTUnwrap(swipe.flight).progress, 0.05, accuracy: 0.00001)
+        XCTAssertTrue(swipe.update(cumulative: -120, timestamp: 1.34))
         XCTAssertEqual(try XCTUnwrap(swipe.flight).progress, 0.4, accuracy: 0.00001)
     }
 

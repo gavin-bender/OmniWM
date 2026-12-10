@@ -8,7 +8,8 @@ import OmniWMIPC
 extension WMController {
     func handleSessionStateChanged(surfaceScope: SessionSurfaceInvalidationScope) {
         axManager.nativeParks.restoreVisible { token in
-            workspaceManager.hiddenState(for: token) == nil
+            workspaceManager.hiddenState(for: token) == nil &&
+                !layoutRefreshController.workspaceSwipe.flights.values.contains { $0.liveSlide?.isHoldingOffscreen(token) == true }
         }
         pruneEdgePictures()
         intentLedger.cancelConfirmedWorkerRaise(unlessFocused: workspaceManager.nativeManagedFocusToken)

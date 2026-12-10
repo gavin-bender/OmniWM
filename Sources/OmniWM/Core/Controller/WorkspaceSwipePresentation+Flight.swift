@@ -40,6 +40,24 @@ extension WorkspaceSwipePresentation {
             phase == .committing || phase == .waitingForPlacement
         }
 
+        let directTouch: Bool
+        private var trackpadStart: (time: TimeInterval, progress: Double)?
+
+        @MainActor func beginLiveTracking(at time: TimeInterval) {
+            guard !isKeyboard, !directTouch, liveSlide?.tracksDisplayFrames == true else { return }
+            trackpadStart = (time, motion.progress(at: time))
+        }
+
+        func presentedProgress(at time: TimeInterval) -> Double {
+            let value = motion.progress(at: time)
+            guard let start = trackpadStart else { return value }
+            // Recognition has already consumed some finger travel. Introduce that
+            // distance over the first few frames while following new movement.
+            let remaining = max(0, min(1, 1 - (time - start.time) / 0.06))
+            if remaining == 0 { trackpadStart = nil }
+            return value - start.progress * remaining * remaining
+        }
+
         var liveSlide: LiveWorkspaceSlide?
         var borderTargets: (outgoing: WindowToken?, incoming: WindowToken)?
         var earlyFocus: (source: WindowToken, target: WindowToken, intent: IntentID?)?
@@ -74,6 +92,7 @@ extension WorkspaceSwipePresentation {
             focusOrigin: ManagedFocusOrigin = .workspaceSlide,
             focusedWindow: WindowHandle? = nil
         ) {
+            self.directTouch = directTouch
             self.preparation = preparation
             self.destination = destination
             self.axis = axis

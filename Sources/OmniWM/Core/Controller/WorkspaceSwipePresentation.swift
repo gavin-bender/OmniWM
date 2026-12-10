@@ -11,6 +11,7 @@ final class WorkspaceSwipePresentation {
     private(set) var flights: [Monitor.ID: Flight] = [:]
     private weak var gestureFlight: Flight?
     var pendingSlideResets: [WindowToken: AXWindowRef] = [:]
+    var pendingPhysicalRestores: [WindowToken: (member: LiveWorkspaceSlide.Member, workspace: WorkspaceDescriptor.ID)] = [:]
     var retiredSlideWindows: [WindowToken: AXWindowRef] = [:]
     var slideAuditTask: Task<Void, Never>?
     private var captureFreeContact: (flight: Flight, animateAfter: TimeInterval)?
@@ -61,7 +62,7 @@ final class WorkspaceSwipePresentation {
     private func hasDisplayWork(_ flight: Flight, _ displayId: CGDirectDisplayID) -> Bool {
         flight.preparation.monitor.displayId == displayId
             && (!flight.committing || flight.animatesAfterCommit && !flight.motionFinished)
-            && (flight.motion.target != nil || flight.carry != nil || flight.liveSlide?.followsDisplayLink == true)
+            && (flight.motion.target != nil || flight.carry != nil || flight.liveSlide?.tracksDisplayFrames == true)
     }
 
     func prepare(monitorId: Monitor.ID, timestamp: TimeInterval) -> Bool {
@@ -131,7 +132,10 @@ final class WorkspaceSwipePresentation {
             let monitorId = preparation.monitor.id
             // Start an isolated drag immediately. For overlapping swipes, wait for the
             // preceding placement to finish, then join the gesture at its current position.
-            let animateAfter = lastLiveRelease[monitorId].map { $0 + Self.repeatedSwipeInterval } ?? timestamp
+            // Trackpad input can resume as soon as the preceding flight releases its windows.
+            let animateAfter = directTouch
+                ? lastLiveRelease[monitorId].map { $0 + Self.repeatedSwipeInterval } ?? timestamp
+                : timestamp
             captureFreeContact = (flight, animateAfter)
             _ = update(cumulative: cumulative, timestamp: timestamp)
             return true
@@ -187,6 +191,11 @@ final class WorkspaceSwipePresentation {
             return true
         }
         guard let flight, !flight.committing, flight.motion.target == nil else { return false }
+        // Display-paced slides validate membership on the next tick before touching windows.
+        if flight.liveSlide?.tracksDisplayFrames == true {
+            flight.motion.update(cumulativeUnits: cumulative * flight.inputSign, timestamp: timestamp)
+            return true
+        }
         guard participantsAreCurrent(flight), controller?.motionPolicy.animationsEnabled == true else {
             if flight.liveSlide != nil, controller?.motionPolicy.animationsEnabled == true {
                 flight.motion.update(cumulativeUnits: cumulative * flight.inputSign, timestamp: timestamp)
@@ -197,7 +206,7 @@ final class WorkspaceSwipePresentation {
             return true
         }
         flight.motion.update(cumulativeUnits: cumulative * flight.inputSign, timestamp: timestamp)
-        if flight.liveSlide?.followsDisplayLink != true { present(flight, at: mediaTimeProvider()) }
+        present(flight, at: mediaTimeProvider())
         return true
     }
 
@@ -581,6 +590,7 @@ extension WorkspaceSwipePresentation {
               controller.workspaceManager.workspace(for: source) == flight.preparation.source.id,
               let target = flight.focusedWindow?.id
               ?? controller.workspaceManager.resolveWorkspaceFocusToken(in: flight.destination.id),
+              flight.liveSlide?.outlinedTokens.contains(target) != true,
               let item = flight.destination.items.first(where: { $0.token == target }),
               let entry = controller.workspaceManager.entry(for: item.handle),
               controller.nativeWindowHasFocus(source)
@@ -639,7 +649,8 @@ extension WorkspaceSwipePresentation {
     // WindowServer reports this intentional move through the normal park-repair path.
     func isPresentingIncomingWindow(_ token: WindowToken) -> Bool {
         flights.values.contains { flight in
-            !flight.committing && flight.liveSlide?.members.contains { $0.incoming && $0.token == token } == true
+            guard !flight.committing, let member = flight.liveSlide?.membersByWindowId[token.windowId] else { return false }
+            return member.incoming && member.token == token
         }
     }
 

@@ -47,6 +47,9 @@ final class WorkspaceSwipeMotion {
         }, endingAt: lastTimestamp)
     }
 
+    // Keep any rubber-band distance already under the fingers when the spring takes over.
+    var settlingBounds: ClosedRange<Double> { min(0, trackedProgress)...max(1, trackedProgress) }
+
     func progress(at timestamp: TimeInterval) -> Double {
         guard let spring, timestamp.isFinite else { return trackedProgress }
         return spring.value(at: timestamp).clamped(to: Self.progressBounds)
