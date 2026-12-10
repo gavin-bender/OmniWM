@@ -441,7 +441,7 @@ extension WorkspaceSwipePreview {
 }
 
 @MainActor
-final class WorkspaceSwipePreviewPanel: NSPanel {
+private final class WorkspaceSwipePreviewPanel: NSPanel {
     init(frame: CGRect) {
         super.init(
             contentRect: frame,

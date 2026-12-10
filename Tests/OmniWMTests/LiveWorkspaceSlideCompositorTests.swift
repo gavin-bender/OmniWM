@@ -34,7 +34,7 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         })
         let slide = LiveWorkspaceSlide(members: [member], viewport: display, dockDisplay: display,
                                        destinationOffset: CGVector(dx: 0, dy: 20), physicalMoves: transport)
-        XCTAssertTrue(slide.outlinedTokens.isEmpty)
+        XCTAssertEqual(slide.members.map(\.token), [member.token])
         for dy: CGFloat in [10, -5, 15] {
             XCTAssertTrue(slide.update(source: .init(dx: 0, dy: dy), destination: .zero))
             XCTAssertFalse(slide.ownsTranslation(for: id))
@@ -45,7 +45,7 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         XCTAssertEqual(SkyLight.shared.currentWindowBounds(UInt32(id)), ScreenCoordinateSpace.toWindowServer(rect: member.original))
     }
 
-    func testPartialGestureWithUnavailableCompositorLeavesRealWindowUntouched() throws {
+    func testPartialGestureWithUnavailableCompositorKeepsWindowAndCreatesNoOverlay() throws {
         _ = NSApplication.shared
         let display = try XCTUnwrap(NSScreen.main).frame
         let frame = CGRect(x: display.midX, y: display.maxY - 180, width: 240, height: 160)
@@ -59,16 +59,18 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
             window: .init(element: AXUIElementCreateApplication(getpid()), windowId: id),
             layout: panel.frame, original: panel.frame, parkOrigin: frame.origin, minimumHeight: 1, incoming: false
         )
+        let visible = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
         let slide = LiveWorkspaceSlide(members: [member], viewport: display, dockDisplay: display,
                                        physicalMoves: .init(available: { false }))
-        XCTAssertTrue(slide.tracksDisplayFrames)
-        XCTAssertEqual(slide.outlinedTokens, [member.token])
+        XCTAssertFalse(slide.followsDisplayLink)
+        XCTAssertTrue(slide.members.isEmpty)
         XCTAssertNil(slide.membersByWindowId[id])
         for dy: CGFloat in [0, 10, 45, 90, 40, 0] {
             XCTAssertTrue(slide.update(source: .init(dx: 0, dy: dy), destination: .zero))
             XCTAssertEqual(panel.frame, member.original)
+            XCTAssertEqual(Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber)), visible)
         }
-        _ = slide.restore(keepingIncomingPlacement: false) { _ in XCTFail("Outline acquired window placement") }
+        _ = slide.restore(keepingIncomingPlacement: false) { _ in XCTFail("Unclaimed window was moved") }
     }
 
     func testPhysicalMovesAcrossManyWindowsShareEachFrame() async throws {

@@ -44,7 +44,7 @@ extension WorkspaceSwipePresentation {
         private var trackpadStart: (time: TimeInterval, progress: Double)?
 
         @MainActor func beginLiveTracking(at time: TimeInterval) {
-            guard !isKeyboard, !directTouch, liveSlide?.tracksDisplayFrames == true else { return }
+            guard !isKeyboard, !directTouch, liveSlide?.followsDisplayLink == true else { return }
             trackpadStart = (time, motion.progress(at: time))
         }
 

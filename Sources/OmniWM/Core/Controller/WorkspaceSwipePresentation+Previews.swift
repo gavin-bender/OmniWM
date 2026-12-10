@@ -94,12 +94,10 @@ extension WorkspaceSwipePresentation {
         guard TrackpadScrollTrace.shared.isActive else { return }
         let flight = presentedFlight ?? self.flight
         let renderer: String
-        if let slide = flight?.liveSlide, !slide.outlinedTokens.isEmpty {
-            renderer = slide.followsDisplayLink ? "dock+outlines" : "outlines"
-        } else if flight?.liveSlide?.followsDisplayLink == true {
-            renderer = "dock"
+        if let slide = flight?.liveSlide {
+            renderer = slide.followsDisplayLink ? "dock" : (flight?.isKeyboard == true ? "accessibility" : "hosted")
         } else {
-            renderer = controller?.settings.captureFreeWorkspaceSwipes == true ? "accessibility" : "preview"
+            renderer = controller?.settings.captureFreeWorkspaceSwipes == true ? "none" : "preview"
         }
         TrackpadScrollTrace.record(.workspacePresentation(
             renderer: renderer,

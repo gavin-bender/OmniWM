@@ -62,7 +62,7 @@ final class WorkspaceSwipePresentation {
     private func hasDisplayWork(_ flight: Flight, _ displayId: CGDirectDisplayID) -> Bool {
         flight.preparation.monitor.displayId == displayId
             && (!flight.committing || flight.animatesAfterCommit && !flight.motionFinished)
-            && (flight.motion.target != nil || flight.carry != nil || flight.liveSlide?.tracksDisplayFrames == true)
+            && (flight.motion.target != nil || flight.carry != nil || flight.liveSlide?.followsDisplayLink == true)
     }
 
     func prepare(monitorId: Monitor.ID, timestamp: TimeInterval) -> Bool {
@@ -192,7 +192,7 @@ final class WorkspaceSwipePresentation {
         }
         guard let flight, !flight.committing, flight.motion.target == nil else { return false }
         // Display-paced slides validate membership on the next tick before touching windows.
-        if flight.liveSlide?.tracksDisplayFrames == true {
+        if flight.liveSlide?.followsDisplayLink == true {
             flight.motion.update(cumulativeUnits: cumulative * flight.inputSign, timestamp: timestamp)
             return true
         }
@@ -590,9 +590,9 @@ extension WorkspaceSwipePresentation {
               controller.workspaceManager.workspace(for: source) == flight.preparation.source.id,
               let target = flight.focusedWindow?.id
               ?? controller.workspaceManager.resolveWorkspaceFocusToken(in: flight.destination.id),
-              flight.liveSlide?.outlinedTokens.contains(target) != true,
               let item = flight.destination.items.first(where: { $0.token == target }),
               let entry = controller.workspaceManager.entry(for: item.handle),
+              entry.axRef == nil || flight.liveSlide?.membersByWindowId[target.windowId]?.token == target,
               controller.nativeWindowHasFocus(source)
         else { return }
         flight.earlyFocus = (source, target, controller.intentLedger.newestFocusIntentId())

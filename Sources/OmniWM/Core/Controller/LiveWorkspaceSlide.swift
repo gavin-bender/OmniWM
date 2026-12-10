@@ -46,11 +46,8 @@ final class LiveWorkspaceSlide {
     private let viewport: CGRect
     private var dockSlide: DockWorkspaceSlide?
     private let accessibilityMembers: [Member]
-    private var outlines: WorkspaceSlideOutlines?
     private(set) var pendingPhysicalRestores: [Member] = []
-    private(set) var outlinedTokens: Set<WindowToken> = []
     var followsDisplayLink: Bool { dockSlide != nil }
-    var tracksDisplayFrames: Bool { followsDisplayLink || outlines != nil }
     var isStaging: Bool { dockSlide?.isStaging == true }
     private var minimumHeights: [Int: CGFloat] = [:]
     private var lastFrames: [Int: CGRect] = [:]
@@ -65,7 +62,7 @@ final class LiveWorkspaceSlide {
         destinationOffset: CGVector? = nil, progressBounds: ClosedRange<Double> = 0...1,
         interactive: Bool = true, nativeParks: NativeParkedWindows? = nil,
         hostedManager: ShellAppWindowManager? = nil, hostedMembers: [HostedMember] = [],
-        windowRegistry: OwnedWindowRegistry = .shared, physicalMoves: PhysicalMoves = .init(),
+        physicalMoves: PhysicalMoves = .init(),
         writeDockPosition: @escaping PositionWriter = { member, frame, verify in
             // AppKit can animate AX position writes for enhanced-UI apps. The
             // physical move from the parking strip must finish before the reveal.
@@ -85,15 +82,11 @@ final class LiveWorkspaceSlide {
                                           nativeParks: nativeParks, physicalMoves: physicalMoves, writePosition: writeDockPosition)
         }
         let dock = dockSlide
-        let unsupported = members.filter { dock?.handles($0) != true }
-        accessibilityMembers = interactive ? [] : unsupported
-        let outlined = interactive ? unsupported : []
-        outlinedTokens = Set(outlined.map(\.token))
+        // A drag owns only windows it can actually move. Workspace placement handles
+        // the remaining windows on commit and retains their original state on cancellation.
         self.members = interactive ? members.filter { dock?.handles($0) == true } : members
+        accessibilityMembers = interactive ? [] : members.filter { dock?.handles($0) != true }
         membersByWindowId = Dictionary(uniqueKeysWithValues: self.members.map { ($0.window.windowId, $0) })
-        if !outlined.isEmpty {
-            outlines = WorkspaceSlideOutlines(members: outlined, viewport: viewport, registry: windowRegistry)
-        }
     }
 
     /// AX constrains title bars to the top of the screen. Only the part below that edge
@@ -149,7 +142,6 @@ final class LiveWorkspaceSlide {
     }
 
     func update(source: CGVector, destination: CGVector) -> Bool {
-        outlines?.update(source: source, destination: destination)
         railManager?.presentSwipeRails(outgoingRails, offset: source, viewport: viewport)
         railManager?.presentSwipeRails(incomingRails, offset: destination, viewport: viewport)
         if let manager = hostedManager {
@@ -215,7 +207,6 @@ final class LiveWorkspaceSlide {
     }
 
     func finishHostedWindows(committed: Bool) {
-        outlines = nil
         guard let manager = hostedManager else { return }
         for member in hostedMembers {
             let visible = committed ? member.incoming : member.wasVisible
@@ -343,22 +334,25 @@ extension WorkspaceSwipePresentation {
         }
         auditRetiredSlides()
         guard members.allSatisfy({ pendingSlideResets[$0.token] == nil }) else { return false }
-        for member in members {
-            retiredSlideWindows[member.token] = nil
-            pendingPhysicalRestores[member.token] = nil
-        }
-        flight.liveSlide = LiveWorkspaceSlide(
+        let slide = LiveWorkspaceSlide(
             members: members, viewport: flight.preparation.frame, dockDisplay: interactive || flight.axis == .vertical ? monitor.frame : nil,
             destinationOffset: flight.offset(destination: true),
             progressBounds: flight.isKeyboard ? 0...1 : WorkspaceSwipeMotion.progressBounds,
             interactive: !flight.isKeyboard, nativeParks: controller.axManager.nativeParks,
-            hostedManager: controller.shellAppWindowManager, hostedMembers: hosted, windowRegistry: controller.ownedWindowRegistry
+            hostedManager: controller.shellAppWindowManager, hostedMembers: hosted
         )
-        flight.liveSlide?.railManager = controller.tabRailManager
+        // With no renderable window the contact still owns the commit/cancel decision.
+        guard members.isEmpty || !slide.members.isEmpty || !hosted.isEmpty else { return false }
+        for member in slide.members {
+            retiredSlideWindows[member.token] = nil
+            pendingPhysicalRestores[member.token] = nil
+        }
+        flight.liveSlide = slide
+        slide.railManager = controller.tabRailManager
         flight.liveSlide?.outgoingRails = flight.preparation.source.items.compactMap(\.tabRail)
         flight.liveSlide?.incomingRails = flight.destination.items.compactMap(\.tabRail)
         install(flight, after: nil, tracksGesture: tracksGesture)
-        if (flight.isKeyboard || flight.liveSlide?.tracksDisplayFrames == true || flight.motion.target != nil),
+        if (flight.isKeyboard || slide.followsDisplayLink || flight.motion.target != nil),
            !activateDisplayLink(for: flight) {
             cancel(flight, reason: "display-link-unavailable")
             return false
