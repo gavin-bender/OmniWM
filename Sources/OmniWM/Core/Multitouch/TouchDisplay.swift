@@ -11,7 +11,7 @@ enum TouchDisplay {
         return false
     }
 
-    static let isPROLEDMac: Bool = {
+    nonisolated static let isPROLEDMac: Bool = {
         // macOS can report touch capability on every screen when Sidecar is connected.
         var model = [UInt8](repeating: 0, count: 32)
         var length = model.count

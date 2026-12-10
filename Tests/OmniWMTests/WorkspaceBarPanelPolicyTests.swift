@@ -21,11 +21,11 @@ final class WorkspaceBarPanelPolicyTests: XCTestCase {
         let island = makeIsland(resolved: normal)
         defer { island.panel.close() }
         XCTAssertEqual(island.panel.level.rawValue, NSWindow.Level.statusBar.rawValue + 2)
-        island.yieldsToOverlay = true
+        island.overlayWindowNumber = 1
         XCTAssertLessThan(island.panel.level.rawValue, NSWindow.Level.statusBar.rawValue)
         island.applySettings(resolved: normal, monitor: monitor)
         XCTAssertLessThan(island.panel.level.rawValue, NSWindow.Level.statusBar.rawValue)
-        island.yieldsToOverlay = false
+        island.overlayWindowNumber = nil
         XCTAssertGreaterThan(island.panel.level.rawValue, NSWindow.Level.statusBar.rawValue)
         XCTAssertEqual(island.panel.collectionBehavior, [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary])
 
@@ -39,6 +39,64 @@ final class WorkspaceBarPanelPolicyTests: XCTestCase {
         island.applySettings(resolved: makeResolved(notchMode: .off, windowLevel: .floating), monitor: monitor)
         XCTAssertEqual(island.panel.level, .floating)
         XCTAssertEqual(island.panel.collectionBehavior, [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary])
+    }
+
+    func testNativeIslandPanelsCoverNativeMenusWhenSpotlightIsOpen() {
+        let display = Monitor(
+            id: monitor.id, displayId: monitor.displayId, frame: monitor.frame, visibleFrame: monitor.visibleFrame,
+            hasNotch: true, notchRange: 720 ... 792, name: "Native Island", hasNativeDynamicIsland: true
+        )
+        var resolved = makeResolved(notchMode: .off, windowLevel: .popup)
+        resolved.fullWidth = true
+        resolved.fullWidthNotchMode = .nativeDynamicIsland
+        let island = makeIsland(resolved: resolved)
+        defer { island.panel.close() }
+        island.applySettings(resolved: resolved, monitor: display)
+        island.overlayWindowNumber = 1
+        XCTAssertEqual(island.panel.level, .statusBar)
+        XCTAssertGreaterThan(island.panel.level.rawValue, Int(CGWindowLevelForKey(.mainMenuWindow)))
+        XCTAssertTrue(island.panel.isOpaque)
+        island.overlayWindowNumber = nil
+        XCTAssertEqual(island.panel.level, WorkspaceBarIslandPanel.topBarCeiling)
+    }
+
+    func testNativeIslandBackdropKeepsWallpaperAndUsesConfiguredColorAcrossTheRow() throws {
+        let screen = CGRect(x: 110, y: -30, width: 90, height: 60)
+        let band = CGRect(x: 110, y: 20, width: 90, height: 10)
+        let context = try XCTUnwrap(CGContext(data: nil, width: 90, height: 60, bitsPerComponent: 8,
+                                             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        for (index, color) in [NSColor.red, .green, .blue].enumerated() {
+            context.setFillColor(color.cgColor)
+            context.fill(CGRect(x: index * 30, y: 48, width: 30, height: 12))
+        }
+        let wallpaper = try XCTUnwrap(context.makeImage())
+        let transparent = try XCTUnwrap(WorkspaceBarNativeBackdrop.render(
+            wallpaper: wallpaper, screen: screen, band: band, scale: 1, style: .transparent, opacity: 0, dark: false
+        ))
+        let original = NSBitmapImageRep(cgImage: transparent)
+        for (x, channel) in [(15, \NSColor.redComponent), (45, \NSColor.greenComponent), (75, \NSColor.blueComponent)] {
+            let pixel = try XCTUnwrap(original.colorAt(x: x, y: 5)?.usingColorSpace(.sRGB))
+            XCTAssertGreaterThan(pixel[keyPath: channel], 0.9)
+        }
+
+        let expected = NSColor(srgbRed: 0.16, green: 0.35, blue: 0.66, alpha: 1)
+        var theme = ShellTheme.native
+        theme.light[ShellRole.blue.rawValue] = expected
+        let blue = try XCTUnwrap(ShellThemeColor("blue", theme: theme))
+        let colored = try XCTUnwrap(WorkspaceBarNativeBackdrop.render(
+            wallpaper: wallpaper, screen: screen, band: band, scale: 1, style: .palette(fill: blue, border: nil),
+            opacity: 1, dark: false
+        ))
+        let data = try XCTUnwrap(colored.dataProvider?.data) as Data
+        XCTAssertEqual(colored.colorSpace, CGColorSpace(name: CGColorSpace.sRGB))
+        XCTAssertEqual(colored.alphaInfo, .noneSkipLast)
+        for x in [15, 45, 75] {
+            let offset = 5 * colored.bytesPerRow + x * 4
+            XCTAssertEqual(CGFloat(data[offset]) / 255, expected.redComponent, accuracy: 0.01)
+            XCTAssertEqual(CGFloat(data[offset + 1]) / 255, expected.greenComponent, accuracy: 0.01)
+            XCTAssertEqual(CGFloat(data[offset + 2]) / 255, expected.blueComponent, accuracy: 0.01)
+        }
     }
 
     private func makeIsland(resolved: ResolvedBarSettings) -> WorkspaceBarIslandPanel {

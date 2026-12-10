@@ -11,7 +11,8 @@ final class WorkspaceBarFillLeftGeometryTests: XCTestCase {
         frame: CGRect = CGRect(x: 0, y: 0, width: 1512, height: 982),
         visibleTop: CGFloat = 950,
         hasNotch: Bool = true,
-        notchRange: ClosedRange<CGFloat>? = 656 ... 856
+        notchRange: ClosedRange<CGFloat>? = 656 ... 856,
+        hasNativeDynamicIsland: Bool = false
     ) -> Monitor {
         Monitor(
             id: Monitor.ID(displayId: 1),
@@ -25,8 +26,31 @@ final class WorkspaceBarFillLeftGeometryTests: XCTestCase {
             ),
             hasNotch: hasNotch,
             notchRange: notchRange,
-            name: "Test"
+            name: "Test",
+            hasNativeDynamicIsland: hasNativeDynamicIsland
         )
+    }
+
+    func testNativeDynamicIslandLeavesOneMenuBarRowAndAnUncoveredCenter() throws {
+        let monitor = makeMonitor(
+            frame: CGRect(x: 200, y: 50, width: 1800, height: 1182),
+            visibleTop: 1178,
+            notchRange: 1065 ... 1135,
+            hasNativeDynamicIsland: true
+        )
+        var resolved = makeResolved(notchMode: .off, height: 44, reserveLayoutSpace: true, yOffset: -20)
+        resolved.fullWidth = true
+        resolved.fullWidthNotchMode = .nativeDynamicIsland
+        let geometry = WorkspaceBarGeometry.resolve(monitor: monitor, resolved: resolved, isVisible: true)
+        let panels = try XCTUnwrap(geometry.nativeIslandSplit(on: monitor, resolved: resolved))
+        XCTAssertEqual(panels.activeFrame, CGRect(x: 200, y: 1178, width: 700, height: 54))
+        XCTAssertEqual(panels.secondaryFrame, CGRect(x: 1300, y: 1178, width: 700, height: 54))
+        XCTAssertEqual(geometry.barHeight, 44)
+        XCTAssertEqual(geometry.reservedInsets, .zero)
+        XCTAssertEqual(geometry.zones(frame: panels.activeFrame, monitor: monitor, resolved: resolved)?.outerInset, 20)
+        XCTAssertNil(WorkspaceBarGeometry.nativeIslandGap(on: makeMonitor(), resolved: resolved))
+        resolved.position = .belowMenuBar
+        XCTAssertNil(WorkspaceBarGeometry.nativeIslandGap(on: monitor, resolved: resolved))
     }
 
     private func makeResolved(

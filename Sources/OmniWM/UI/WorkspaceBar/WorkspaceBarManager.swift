@@ -38,6 +38,7 @@ final class WorkspaceBarManager {
     var wallpaperRefresh: Task<Void, Never>?
     var wallpaperLayoutRefresh: Task<Void, Never>?
     var wallpaperSamples: WorkspaceBarWallpaperSamples?
+    let nativeBackdropWallpapers = OverviewWallpaperCache()
     let motionPolicy: MotionPolicy
     private let surfaceCoordinator = SurfaceCoordinator.shared
     private var hiddenBarJoin: HiddenBarPanelPlacement.Join?
@@ -72,7 +73,7 @@ final class WorkspaceBarManager {
     var menuBarHold: MenuBarAutohideHold?
     let nativeMenuBarReveal = NativeMenuBarReveal()
     var monitorsYieldingToMenuBar: Set<Monitor.ID> = []
-    var overlayDisplays: Set<Monitor.ID> = []
+    var overlayWindows: [Monitor.ID: Int] = [:]
     let overlayMonitor = NativeMenuBarReveal()
     var mouseMenuRevealMonitor: Monitor.ID?
     var revealedMenuMonitors: Set<Monitor.ID> = []
@@ -151,18 +152,13 @@ final class WorkspaceBarManager {
         }
         updateShellHiddenBarPlacement()
         rebuildAutoHideTargets()
-        if let menuBarHold {
-            menuBarHold.update(topBarMode: controller.topBarMode, configuredHiding: bars.contains { bar in
-                let resolved = controller.workspaceBarPresentation(for: bar.monitor)
-                return controller.isWorkspaceBarEnabled(on: bar.monitor, resolved: resolved)
-                    && Self.hidesMenuBar(resolved)
-            })
-        }
+        updateMenuBarHold(on: bars.map(\.monitor))
     }
 
     func updateAppearance() {
         guard let settings else { return }
         refreshShellBarColors(settings)
+        for instance in barsByMonitor.values { refreshNativeBackdrop(for: instance) }
     }
 
     private func createBarForMonitor(
@@ -184,7 +180,7 @@ final class WorkspaceBarManager {
             monitor: monitor
         )
 
-        primary.yieldsToOverlay = overlayDisplays.contains(monitor.id)
+        primary.overlayWindowNumber = overlayWindows[monitor.id]
         let instance = WorkspaceBarInstance(
             monitor: monitor,
             primary: primary,
@@ -277,6 +273,7 @@ final class WorkspaceBarManager {
 
     private func removeBarForMonitor(_ monitorId: Monitor.ID) {
         if let instance = barsByMonitor[monitorId] {
+            instance.nativeBackdrop?.close()
             if menuMonitorId == monitorId { MenuAnywhereController.shared.cancelTracking() }
             dragController.cancel()
             closeShellSystemStats(on: monitorId)
@@ -291,7 +288,7 @@ final class WorkspaceBarManager {
 
     func cleanup(keepingShell: Bool = false) {
         overlayMonitor.stop()
-        overlayDisplays = []
+        overlayWindows = [:]
         nativeMenuBarReveal.stop()
         monitorsYieldingToMenuBar = []
         mouseMenuRevealMonitor = nil
@@ -333,11 +330,22 @@ final class WorkspaceBarManager {
             monitor: monitor,
             resolved: resolved
         ) {
-            if instance.model.zones != nil {
-                instance.model.zones = nil
+            let zones = WorkspaceBarGeometry.nativeIslandGap(on: monitor, resolved: resolved) == nil
+                ? nil : geometry.zones(frame: split.activeFrame, monitor: monitor, resolved: resolved)
+            if instance.model.zones != zones {
+                instance.model.zones = zones
             }
             applySplitLayout(split, resolved: resolved, instance: instance)
+            if zones?.reservesDisplayCorners == true {
+                if instance.nativeBackdrop == nil { instance.nativeBackdrop = WorkspaceBarNativeBackdrop() }
+                refreshNativeBackdrop(for: instance)
+            } else {
+                instance.nativeBackdrop?.close()
+                instance.nativeBackdrop = nil
+            }
         } else {
+            instance.nativeBackdrop?.close()
+            instance.nativeBackdrop = nil
             updateIslandView(instance.primary, model: instance.model, slice: .all, monitorId: instance.monitorId)
             removeSecondaryPanel(from: instance)
             let length = resolved.fullWidth ? 0 : instance.measuredLength(for: snapshot, slice: .all)
@@ -448,7 +456,7 @@ extension WorkspaceBarManager {
             resolved: resolved,
             monitor: instance.monitor
         )
-        island.yieldsToOverlay = overlayDisplays.contains(instance.monitorId)
+        island.overlayWindowNumber = overlayWindows[instance.monitorId]
         surfaceCoordinator.register(
             window: island.panel,
             id: instance.secondarySurfaceId(),

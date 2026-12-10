@@ -50,15 +50,34 @@ final class WorkspaceBarWallpaperSamples {
 }
 
 extension WorkspaceBarManager {
+    func refreshNativeBackdrop(for instance: WorkspaceBarInstance) {
+        guard let backdrop = instance.nativeBackdrop, let left = instance.primary.lastAppliedFrame,
+              let right = instance.secondary?.lastAppliedFrame
+        else { return }
+        backdrop.update(instance: instance, left: left, right: right) {
+            let monitor = instance.monitor
+            let pixels = OverviewWallpaperCache.bucketedPixelSize(monitor.frame.width * monitor.backingScale)
+            return nativeBackdropWallpapers.image(for: monitor.displayId, maxPixelSize: pixels)
+        }
+    }
+
+    private func invalidateNativeBackdrops() {
+        nativeBackdropWallpapers.invalidateCaptures()
+        for instance in barsByMonitor.values { instance.nativeBackdrop?.invalidateWallpaper() }
+    }
+
     func updateWallpaperMonitoring() {
         guard let shellHost,
-              barsByMonitor.values.contains(where: { $0.model.snapshot.baseBackgroundStyle == .transparent })
+              barsByMonitor.values.contains(where: {
+                  $0.nativeBackdrop != nil || $0.model.snapshot.baseBackgroundStyle == .transparent
+              })
         else {
             wallpaperRefresh?.cancel()
             wallpaperRefresh = nil
             wallpaperLayoutRefresh?.cancel()
             wallpaperLayoutRefresh = nil
             wallpaperSamples = nil
+            nativeBackdropWallpapers.clear()
             shellHost?.setWallpaperContrast([:])
             return
         }
@@ -67,6 +86,7 @@ extension WorkspaceBarManager {
             wallpaperRefresh = Task { [weak self] in
                 while !Task.isCancelled {
                     self?.wallpaperSamples?.images.removeAll()
+                    self?.invalidateNativeBackdrops()
                     self?.refreshWallpaperContrast()
                     try? await Task.sleep(for: .seconds(15))
                 }
@@ -77,6 +97,7 @@ extension WorkspaceBarManager {
 
     func wallpaperDidChange() {
         wallpaperSamples?.images.removeAll()
+        invalidateNativeBackdrops()
         scheduleWallpaperLayoutRefresh()
     }
 
@@ -96,12 +117,17 @@ extension WorkspaceBarManager {
         var values: [ShellBarKey: Bool] = [:]
         var widgets: [ShellBarKey: [String: Bool]] = [:]
         var visible = Set<ShellBarKey>()
+        for instance in barsByMonitor.values where instance.primary.panel.isVisible {
+            refreshNativeBackdrop(for: instance)
+        }
         for instance in barsByMonitor.values where instance.model.snapshot.baseBackgroundStyle == .transparent {
             let panels = [instance.primary, instance.secondary].compactMap { $0 }.filter { $0.panel.isVisible }
             let monitor = instance.monitor
             var darkWallpaper: [WorkspaceBarIslandSlice: Bool] = [:]
             defer { instance.model.darkWallpaper = darkWallpaper }
-            guard !panels.isEmpty, let image = wallpaperSamples.image(for: monitor.displayId) else { continue }
+            guard !panels.isEmpty,
+                  let image = instance.nativeBackdrop?.wallpaper ?? wallpaperSamples.image(for: monitor.displayId)
+            else { continue }
             for panel in panels {
                 guard let frame = panel.lastAppliedFrame else { continue }
                 let key = ShellBarKey(monitor: monitor.id, island: panel.slice)

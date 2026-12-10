@@ -14,6 +14,7 @@ struct WorkspaceBarView: View {
 
     var body: some View {
         orientedContent
+            .frame(maxHeight: model.zones?.reservesDisplayCorners == true ? .infinity : nil)
             .offset(y: model.isRetracted ? -Self.contentThickness(forBarHeight: model.snapshot.barHeight) : 0)
             .animation(
                 Self.fullscreenFade(enabled: motionPolicy.animationsEnabled, at: motionPolicy.animationSpeed),
@@ -195,7 +196,10 @@ private struct WorkspaceBarContentView: View {
     private var background: some View {
         let style = snapshot.baseBackgroundStyle
         let outline = style.outline(contrast: colorSchemeContrast, colorScheme: colorScheme)
-        if style == .transparent {
+        if zones?.reservesDisplayCorners == true {
+            // Both widget panels and the center use slices of the same opaque strip.
+            shaderFill
+        } else if style == .transparent {
             if darkWallpaper != false, snapshot.barContrast != nil || position?.usesNotch == true {
                 let edge = position ?? .overlappingMenuBar
                 let stops = ShellBarContrast.gradientStops(opacity: snapshot.backgroundOpacity)
@@ -213,15 +217,21 @@ private struct WorkspaceBarContentView: View {
                 backgroundStyle: style,
                 backgroundOpacity: snapshot.backgroundOpacity
             )
-            if style != .solidBlack, snapshot.barShader != nil, let view = shaderBackground?() {
-                WorkspaceBarShaderBackground(view: view)
-                    .id(ObjectIdentifier(view))
-                    .clipShape(barShape)
-                    .opacity(snapshot.backgroundOpacity)
-            }
+            shaderFill
             if let outline, zones == nil || style != .material {
                 barShape.strokeBorder(outline.color, lineWidth: outline.width)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var shaderFill: some View {
+        let style = snapshot.baseBackgroundStyle
+        if style != .solidBlack, style != .transparent, snapshot.barShader != nil, let view = shaderBackground?() {
+            WorkspaceBarShaderBackground(view: view)
+                .id(ObjectIdentifier(view))
+                .clipShape(barShape)
+                .opacity(snapshot.backgroundOpacity)
         }
     }
 }

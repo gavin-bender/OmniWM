@@ -12,6 +12,7 @@ final class WorkspaceBarInstance {
 
     var primary: WorkspaceBarIslandPanel
     var secondary: WorkspaceBarIslandPanel?
+    var nativeBackdrop: WorkspaceBarNativeBackdrop?
     var monitor: Monitor
     private var measuredLengths: [WorkspaceBarIslandSlice: CGFloat] = [:]
     private var fullscreenBackgroundCollapse: Task<Void, Never>?
@@ -39,7 +40,8 @@ final class WorkspaceBarInstance {
         monitor: Monitor,
         resolved: ResolvedBarSettings
     ) -> Bool {
-        resolved.notchMode.isSplit
+        if WorkspaceBarGeometry.nativeIslandGap(on: monitor, resolved: resolved) != nil { return true }
+        return resolved.notchMode.isSplit
             && snapshot.items.contains(where: \.isFocused)
             && geometry.splitAvailableWidths(monitor: monitor, resolved: resolved) != nil
     }
@@ -50,7 +52,10 @@ final class WorkspaceBarInstance {
         monitor: Monitor,
         resolved: ResolvedBarSettings
     ) -> CGFloat {
-        if slice == .secondary {
+        if let split = geometry.nativeIslandSplit(on: monitor, resolved: resolved) {
+            return slice == .secondary ? (split.secondaryFrame?.width ?? 0) : split.activeFrame.width
+        }
+        return if slice == .secondary {
             geometry.splitAvailableWidths(monitor: monitor, resolved: resolved)?.secondary ?? monitor.frame.width
         } else if resolved.notchMode == .fillLeftOfNotch {
             geometry.frame(fittingLength: 0, monitor: monitor, resolved: resolved).width
@@ -65,6 +70,7 @@ final class WorkspaceBarInstance {
         monitor: Monitor,
         resolved: ResolvedBarSettings
     ) -> WorkspaceBarSplitLayout? {
+        if let split = geometry.nativeIslandSplit(on: monitor, resolved: resolved) { return split }
         guard Self.splits(snapshot, geometry: geometry, monitor: monitor, resolved: resolved) else {
             return nil
         }
@@ -137,6 +143,7 @@ final class WorkspaceBarInstance {
                     guard let self else { return }
                     retractionTask = nil
                     for panel in panels { panel.orderOut(nil) }
+                    self.nativeBackdrop?.setVisible(false)
                 }
             }
             return
@@ -146,6 +153,11 @@ final class WorkspaceBarInstance {
         retractionTask = nil
         for panel in panels where panel.isVisible != visible {
             if visible { panel.orderFrontRegardless() } else { panel.orderOut(nil) }
+        }
+        nativeBackdrop?.setVisible(visible)
+        if visible {
+            primary.orderBelowOverlay()
+            secondary?.orderBelowOverlay()
         }
     }
 

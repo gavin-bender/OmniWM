@@ -113,6 +113,7 @@ enum WorkspaceBarFullWidthNotchMode: String, CaseIterable, Codable, Identifiable
     case rightOfNotch
     case leftOfNotch
     case splitAroundNotch
+    case nativeDynamicIsland
 
     var id: String {
         rawValue
@@ -125,6 +126,7 @@ enum WorkspaceBarFullWidthNotchMode: String, CaseIterable, Codable, Identifiable
         case .rightOfNotch: String(localized: "Right of Notch")
         case .leftOfNotch: String(localized: "Left of Notch")
         case .splitAroundNotch: String(localized: "Split Around Notch")
+        case .nativeDynamicIsland: String(localized: "Dynamic Island")
         }
     }
 }

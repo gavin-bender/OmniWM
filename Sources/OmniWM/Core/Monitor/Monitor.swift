@@ -66,6 +66,7 @@ struct Monitor: Identifiable, Hashable {
     let frame: CGRect
     let visibleFrame: CGRect
     let hasNotch: Bool
+    let hasNativeDynamicIsland: Bool
     let isMain: Bool
     var notchRange: ClosedRange<CGFloat>?
     let notchHeight: CGFloat
@@ -85,13 +86,15 @@ struct Monitor: Identifiable, Hashable {
         backingScale: CGFloat = 1,
         name: String,
         displayUUID: String? = nil,
-        isMain: Bool? = nil
+        isMain: Bool? = nil,
+        hasNativeDynamicIsland: Bool = false
     ) {
         self.id = id
         self.displayId = displayId
         self.frame = frame
         self.visibleFrame = visibleFrame
         self.hasNotch = hasNotch
+        self.hasNativeDynamicIsland = hasNativeDynamicIsland
         self.notchRange = notchRange
         self.notchHeight = notchHeight
         self.backingScale = backingScale
@@ -120,7 +123,8 @@ struct Monitor: Identifiable, Hashable {
                 backingScale: screen.backingScaleFactor,
                 name: screen.localizedName,
                 displayUUID: SkyLight.displayUUID(for: displayId),
-                isMain: isMain(displayId: displayId, frame: screen.frame, mainDisplayId: mainDisplayId)
+                isMain: isMain(displayId: displayId, frame: screen.frame, mainDisplayId: mainDisplayId),
+                hasNativeDynamicIsland: hasNotch && TouchDisplay.isPROLEDMac && CGDisplayIsBuiltin(displayId) != 0
             )
         }
         return discardingAmbiguousDisplayUUIDs(in: monitors)
@@ -168,7 +172,8 @@ struct Monitor: Identifiable, Hashable {
                 notchHeight: monitor.notchHeight,
                 backingScale: monitor.backingScale,
                 name: monitor.name,
-                isMain: monitor.isMain
+                isMain: monitor.isMain,
+                hasNativeDynamicIsland: monitor.hasNativeDynamicIsland
             )
         }
     }

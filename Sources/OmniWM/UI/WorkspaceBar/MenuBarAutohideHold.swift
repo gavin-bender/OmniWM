@@ -83,9 +83,10 @@ final class MenuBarAutohideHold {
         system.preference() == true
     }
 
-    func update(topBarMode: TopBarMode?, configuredHiding: Bool) {
-        update(hiding: topBarMode.map { $0 != .native } ?? configuredHiding)
-        modeRequestsMenu = topBarMode == .native
+    func update(topBarMode: TopBarMode?, configuredHiding: Bool, sharesNativeIsland: Bool = false) {
+        let keepsMenu = topBarMode == .native || (sharesNativeIsland && topBarMode != .hidden)
+        update(hiding: !keepsMenu && (topBarMode != nil || configuredHiding))
+        modeRequestsMenu = keepsMenu
         _ = reconcileMenuAccess()
     }
 
@@ -197,6 +198,23 @@ final class MenuBarAutohideHold {
 }
 
 extension WorkspaceBarManager {
+    func updateMenuBarHold(on monitors: [Monitor]) {
+        guard let controller, let menuBarHold else { return }
+        var hidesMenu = false
+        var sharesNativeIsland = false
+        for monitor in monitors {
+            let resolved = controller.workspaceBarPresentation(for: monitor)
+            guard controller.isWorkspaceBarEnabled(on: monitor, resolved: resolved) else { continue }
+            hidesMenu = hidesMenu || Self.hidesMenuBar(resolved)
+            sharesNativeIsland = sharesNativeIsland || WorkspaceBarGeometry.nativeIslandGap(on: monitor, resolved: resolved) != nil
+        }
+        menuBarHold.update(
+            topBarMode: controller.topBarMode,
+            configuredHiding: hidesMenu,
+            sharesNativeIsland: sharesNativeIsland
+        )
+    }
+
     static func hidesMenuBar(_ resolved: ResolvedBarSettings) -> Bool {
         resolved.fullWidth && resolved.position != .belowMenuBar
     }

@@ -32,7 +32,7 @@ extension WMController {
         topBarMode = mode
         hiddenWorkspaceBarMonitorIds.removeAll()
         hiddenBarController.dismissPanel()
-        workspaceBarManager.menuBarHold?.update(topBarMode: mode, configuredHiding: false)
+        workspaceBarManager.updateMenuBarHold(on: workspaceManager.monitors)
         cachedMonitorLayout = nil
         workspaceManager.invalidateAllLayouts()
         layoutRefreshController.requestRelayout(reason: .monitorSettingsChanged)
@@ -373,7 +373,8 @@ extension WMController {
         on monitor: Monitor,
         resolved: ResolvedBarSettings
     ) -> Bool {
-        guard settings.workspaceBar.resolvedHideInNativeFullscreen || resolved.notchMode == .fillLeftOfNotch else {
+        guard settings.workspaceBar.resolvedHideInNativeFullscreen || resolved.notchMode == .fillLeftOfNotch
+            || WorkspaceBarGeometry.nativeIslandGap(on: monitor, resolved: resolved) != nil else {
             return false
         }
         let topology = workspaceManager.spaceTopology

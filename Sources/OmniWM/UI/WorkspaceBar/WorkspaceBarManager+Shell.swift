@@ -21,9 +21,13 @@ extension WorkspaceBarManager {
     }
 
     func applyIslands(_ islands: [DesiredIslandSurface]) {
-        guard let settings = controller?.settings else { return }
-        lastIslands = settings.island.enabled ? islands : []
-        shellHost?.overlayDisplays = overlayDisplays
+        guard let controller else { return }
+        lastIslands = controller.settings.island.enabled ? islands.filter { island in
+            let resolved = controller.workspaceBarPresentation(for: island.monitor)
+            return !controller.isWorkspaceBarEnabled(on: island.monitor, resolved: resolved)
+                || WorkspaceBarGeometry.nativeIslandGap(on: island.monitor, resolved: resolved) == nil
+        } : []
+        shellHost?.overlayDisplays = Set(overlayWindows.keys)
         shellHost?.updateIslands(lastIslands, level: WorkspaceBarIslandPanel.islandLevel)
         updateOverlayMonitoring()
     }
@@ -311,6 +315,8 @@ extension WorkspaceBarManager {
         guard let controller else { return result }
         let settings = controller.settings.workspaceBar
         let showsLayout = controller.settings.statusBar.showLayout
+        let scratchpadLane = shellHost?.config.barLane(of: ShellConfig.bundledScratchpads)
+        let scratchpadSlice: WorkspaceBarIslandSlice = scratchpadLane == .trailing ? .secondary : .active
         for bar in lastBars where keepsShellInstance(bar) {
             let resolved = controller.workspaceBarPresentation(for: bar.monitor)
             let projection = bar.snapshot.projection
@@ -336,6 +342,7 @@ extension WorkspaceBarManager {
                 data.layout = controller.workspaceManager.activeLayoutKind(for: workspaceId)
             }
             let geometry = WorkspaceBarGeometry.resolve(monitor: bar.monitor, resolved: resolved, isVisible: true)
+            let sharesNativeIsland = WorkspaceBarGeometry.nativeIslandGap(on: bar.monitor, resolved: resolved) != nil
             let islands: [WorkspaceBarIslandSlice] = WorkspaceBarInstance.splits(
                 bar.snapshot,
                 geometry: geometry,
@@ -343,9 +350,9 @@ extension WorkspaceBarManager {
                 resolved: resolved
             ) ? [.active, .secondary] : [.all]
             for island in islands {
-                data.island = island
-                if island != .active {
-                    compactScratchpads(in: &data, bar: bar, geometry: geometry, resolved: resolved)
+                data.island = sharesNativeIsland ? .all : island
+                if sharesNativeIsland ? island == scratchpadSlice : island != .active {
+                    compactScratchpads(in: &data, slice: island, bar: bar, geometry: geometry, resolved: resolved)
                 }
                 result[ShellBarKey(monitor: bar.monitor.id, island: island)] = data
             }
@@ -357,6 +364,7 @@ extension WorkspaceBarManager {
 
     private func compactScratchpads(
         in data: inout ShellBarData,
+        slice: WorkspaceBarIslandSlice,
         bar: DesiredBarSurface,
         geometry: WorkspaceBarGeometry,
         resolved: ResolvedBarSettings
@@ -364,9 +372,9 @@ extension WorkspaceBarManager {
         guard !data.scratchpads.isEmpty, !bar.snapshot.orientation.isVertical, let shellHost else { return }
         let compact = Self.compactScratchpads(
             bar.snapshot,
-            beside: shellHost.slots(for: bar.monitor.id).filter { $0.island == data.island },
+            beside: shellHost.slots(for: bar.monitor.id).filter { $0.island == slice },
             availableWidth: WorkspaceBarInstance.scratchpadWidth(
-                on: data.island,
+                on: slice,
                 geometry: geometry,
                 monitor: bar.monitor,
                 resolved: resolved

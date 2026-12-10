@@ -11,9 +11,10 @@ struct WorkspaceBarSplitLayout: Equatable {
 struct WorkspaceBarZones: Equatable {
     let notch: ClosedRange<CGFloat>?
     let mode: WorkspaceBarFullWidthNotchMode
+    var reservesDisplayCorners = false
 
     // A full-width bar sharing the notch band also reaches the rounded display corners.
-    var outerInset: CGFloat { notch == nil ? 4 : 20 }
+    var outerInset: CGFloat { notch != nil || reservesDisplayCorners ? 20 : 4 }
 }
 
 struct WorkspaceBarSplitAvailableWidths: Equatable {
@@ -35,6 +36,8 @@ struct WorkspaceBarGeometry: Equatable {
     static let notchGap: CGFloat = 8
     static let minimumSplitSideSpace: CGFloat = 60
     static let minimumIslandWidth: CGFloat = 40
+    // Allow for both of Apple's compact activities and their touch targets.
+    private static let nativeIslandHalfWidth: CGFloat = 200
     let effectivePosition: WorkspaceBarPosition
     let menuBarHeight: CGFloat
     let barHeight: CGFloat
@@ -48,19 +51,24 @@ struct WorkspaceBarGeometry: Equatable {
     ) -> WorkspaceBarGeometry {
         let resolvedMenuBarHeight = menuBarHeight ?? self.menuBarHeight(for: monitor)
         let isFill = resolved.notchMode == .fillLeftOfNotch
-        let effectivePosition = isFill ? WorkspaceBarPosition.overlappingMenuBar : effectivePosition(
+        let sharesNativeIsland = nativeIslandGap(on: monitor, resolved: resolved) != nil
+        let fitsNativeMenuBand = isFill || sharesNativeIsland
+        let effectivePosition = fitsNativeMenuBand ? WorkspaceBarPosition.overlappingMenuBar : effectivePosition(
             for: monitor,
             resolved: resolved
         )
-        let barHeight = isFill ? resolvedMenuBarHeight : max(0, CGFloat(resolved.height))
+        let configuredHeight = max(0, CGFloat(resolved.height))
+        let barHeight = if isFill { resolvedMenuBarHeight }
+            else if sharesNativeIsland { min(configuredHeight, resolvedMenuBarHeight) }
+            else { configuredHeight }
         let reservedInset = resolved.autoHide ? 0 : (isVisible && resolved.reserveLayoutSpace ? barHeight : 0)
 
         var insets = Struts.zero
         switch effectivePosition {
         case .overlappingMenuBar:
             if reservedInset > 0 {
-                let y = isFill
-                    ? monitor.frame.maxY - barHeight
+                let y = fitsNativeMenuBand
+                    ? monitor.frame.maxY - resolvedMenuBarHeight
                     : overMenuBarOriginY(monitor: monitor, resolved: resolved, barHeight: barHeight)
                 insets.top = max(0, monitor.visibleFrame.maxY - y)
             }
@@ -134,11 +142,34 @@ struct WorkspaceBarGeometry: Equatable {
 
     func zones(frame: CGRect, monitor: Monitor, resolved: ResolvedBarSettings) -> WorkspaceBarZones? {
         guard resolved.fullWidth else { return nil }
+        if Self.nativeIslandGap(on: monitor, resolved: resolved) != nil {
+            return WorkspaceBarZones(notch: nil, mode: .off, reservesDisplayCorners: true)
+        }
         let notch = effectivePosition == .overlappingMenuBar && monitor.hasNotch ? monitor.notchRange : nil
         return WorkspaceBarZones(
             notch: notch.map { $0.lowerBound - frame.minX ... $0.upperBound - frame.minX },
             mode: resolved.fullWidthNotchMode
         )
+    }
+
+    static func nativeIslandGap(on monitor: Monitor, resolved: ResolvedBarSettings) -> ClosedRange<CGFloat>? {
+        guard monitor.hasNativeDynamicIsland, resolved.fullWidth, resolved.position == .overlappingMenuBar,
+              resolved.fullWidthNotchMode == .nativeDynamicIsland, let notch = monitor.notchRange
+        else { return nil }
+        let frame = monitor.frame
+        let left = min(frame.midX - nativeIslandHalfWidth, notch.lowerBound - notchGap)
+        let right = max(frame.midX + nativeIslandHalfWidth, notch.upperBound + notchGap)
+        guard left - frame.minX >= minimumSplitSideSpace, frame.maxX - right >= minimumSplitSideSpace else { return nil }
+        return left ... right
+    }
+
+    func nativeIslandSplit(on monitor: Monitor, resolved: ResolvedBarSettings) -> WorkspaceBarSplitLayout? {
+        guard let gap = Self.nativeIslandGap(on: monitor, resolved: resolved) else { return nil }
+        let frame = monitor.frame
+        let topBand = CGRect(x: frame.minX, y: frame.maxY - menuBarHeight, width: frame.width, height: menuBarHeight)
+        let (left, remainder) = topBand.divided(atDistance: gap.lowerBound - frame.minX, from: .minXEdge)
+        let (_, right) = remainder.divided(atDistance: gap.upperBound - gap.lowerBound, from: .minXEdge)
+        return WorkspaceBarSplitLayout(activeFrame: left, secondaryFrame: right)
     }
 
     private func fullWidthFrame(monitor: Monitor, resolved: ResolvedBarSettings) -> CGRect {

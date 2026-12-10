@@ -86,6 +86,8 @@ Configure position, height, and appearance in Settings:
 
 Overlapping placement reserves only the space below the menu bar reached by the bar's actual bottom edge, after applying Y offset and constraining it to the display. A bar that fits entirely within the menu-bar area adds no reservation. Below-menu-bar, bottom, left, and right placement continue reserving the configured bar thickness regardless of offsets.
 
+On a MacBook Pro with a PROLED XDR display, choose **Full Width**, **Overlapping Menu Bar**, and **Notch Mode → Dynamic Island** to share one row with Apple's Dynamic Island. OmniWM places its widgets on either side and fits the configured widget height within the native menu bar. A wallpaper-backed strip carries the selected bar appearance across the display and covers the native menus behind the widgets. macOS draws the interactive Island in the center. Use **Switch Native and OmniWM Top Bars** to access the full native menu bar. Other notched displays use the regular split-around-notch layout for this setting.
+
 ### Bottom and side placement
 
 ```toml

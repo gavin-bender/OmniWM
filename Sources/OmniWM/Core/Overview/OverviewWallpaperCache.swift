@@ -125,6 +125,10 @@ final class OverviewWallpaperCache {
     func clear() {
         images.removeAll()
         urlsByDisplay.removeAll()
+        invalidateCaptures()
+    }
+
+    func invalidateCaptures() {
         capturesByDisplay.removeAll()
     }
 }

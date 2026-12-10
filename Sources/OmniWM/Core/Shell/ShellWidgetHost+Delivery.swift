@@ -170,11 +170,12 @@ extension ShellWidgetHost {
     func bars(for state: WidgetState) -> [ShellBarKey: ShellBarData] {
         let lane = config.barLane(of: state.name) ?? (state.name == config.hiddenBarWidget ? .trailing : nil)
         var placed = lane.map { lane in
-            bars.filter { key, _ in
-                switch key.island {
+            bars.filter { key, data in
+                let spansIslands = state.declaration.spansIslands && data.island != .all
+                return switch key.island {
                 case .all: true
-                case .active: state.declaration.spansIslands || lane != .trailing
-                case .secondary: state.declaration.spansIslands || lane == .trailing
+                case .active: spansIslands || lane != .trailing
+                case .secondary: spansIslands || lane == .trailing
                 }
             }
         } ?? [:]

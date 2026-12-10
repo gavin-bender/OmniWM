@@ -84,6 +84,23 @@ final class MenuBarAutohideHoldTests: XCTestCase {
         }
     }
 
+    func testSharingTheNativeIslandKeepsTheMenuVisibleUntilReplacementOrHiddenMode() {
+        let menu = FakeMenuBarAutohide()
+        menu.preference = nil
+        let hold = MenuBarAutohideHold(system: menu.system, runtimeState: store())
+        hold.update(topBarMode: nil, configuredHiding: true)
+        XCTAssertEqual(menu.preference, true)
+        hold.update(topBarMode: .omniWM, configuredHiding: true, sharesNativeIsland: true)
+        XCTAssertEqual(menu.preference, false)
+        hold.update(topBarMode: .hidden, configuredHiding: false, sharesNativeIsland: true)
+        XCTAssertEqual(menu.preference, true)
+        hold.update(topBarMode: nil, configuredHiding: true, sharesNativeIsland: true)
+        XCTAssertEqual(menu.preference, false)
+        hold.update(topBarMode: nil, configuredHiding: false)
+        XCTAssertNil(menu.preference)
+        XCTAssertNil(store().menuBarHideHold)
+    }
+
     func testMenuAccessJournalsFullVisibilityChangeAndRestoresAllOriginalPreferences() {
         for preference in [nil, false, true] {
             let menuBar = FakeMenuBarAutohide()

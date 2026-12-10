@@ -30,6 +30,7 @@ extension WorkspaceBarManager {
         monitorsYieldingToMenuBar = Set(bars.compactMap { bar in
             let resolved = controller.workspaceBarPresentation(for: bar.monitor)
             guard bar.isRetained, resolved.yieldToNativeMenuBar,
+                  WorkspaceBarGeometry.nativeIslandGap(on: bar.monitor, resolved: resolved) == nil,
                   WorkspaceBarGeometry.effectivePosition(for: bar.monitor, resolved: resolved) == .overlappingMenuBar
             else { return nil }
             return bar.monitor.id
@@ -99,7 +100,7 @@ extension WorkspaceBarManager {
     func updateOverlayMonitoring() {
         guard !barsByMonitor.isEmpty || !lastIslands.isEmpty else {
             overlayMonitor.stop()
-            overlayDisplays = []
+            overlayWindows = [:]
             return
         }
         // Nonactivating system overlays can appear without a workspace activation or window notification.
@@ -111,27 +112,31 @@ extension WorkspaceBarManager {
     private func refreshOverlayDisplays() {
         guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] else { return }
-        let frames = windows.compactMap { window -> CGRect? in
+        let overlays = windows.compactMap { window -> (number: Int, frame: CGRect)? in
             guard window[kCGWindowLayer as String] as? Int == NSWindow.Level.statusBar.rawValue,
+                  let number = window[kCGWindowNumber as String] as? Int,
                   let pid = window[kCGWindowOwnerPID as String] as? pid_t,
                   pid != getpid(),
                   let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
                   ["com.apple.campo", "com.apple.Siri", "com.apple.Spotlight"].contains(id),
-                  let bounds = window[kCGWindowBounds as String] as? NSDictionary
+                  let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds)
             else { return nil }
-            return CGRect(dictionaryRepresentation: bounds)
+            return (number, frame)
         }
         let monitors = Set(barsByMonitor.keys).union(lastIslands.map { $0.monitor.id })
-        let displays = monitors.filter { id in
-            frames.contains { $0.intersects(CGDisplayBounds(id.displayId)) }
+        var matchingWindows: [Monitor.ID: Int] = [:]
+        for id in monitors {
+            let bounds = CGDisplayBounds(id.displayId)
+            matchingWindows[id] = overlays.first { $0.frame.intersects(bounds) }?.number
         }
-        guard displays != overlayDisplays else { return }
-        overlayDisplays = displays
+        guard matchingWindows != overlayWindows else { return }
+        overlayWindows = matchingWindows
         for (id, bar) in barsByMonitor {
-            bar.primary.yieldsToOverlay = displays.contains(id)
-            bar.secondary?.yieldsToOverlay = displays.contains(id)
+            bar.primary.overlayWindowNumber = matchingWindows[id]
+            bar.secondary?.overlayWindowNumber = matchingWindows[id]
         }
-        shellHost?.overlayDisplays = displays
+        shellHost?.overlayDisplays = Set(matchingWindows.keys)
         shellHost?.reconcileIslandWindows()
     }
 }

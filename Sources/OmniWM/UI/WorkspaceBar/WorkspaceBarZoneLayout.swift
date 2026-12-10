@@ -167,7 +167,7 @@ private struct Sides {
         case .leftOfNotch:
             notch = zones.notch
             nearCenterCount = centers
-        case .splitAroundNotch:
+        case .splitAroundNotch, .nativeDynamicIsland:
             notch = zones.notch
             nearCenterCount = (centers + 1) / 2
         case .off,
