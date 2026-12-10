@@ -97,18 +97,29 @@ extension WorkspaceSwipePresentation {
                     token: window.id, workspaceId: target.id, focusOrigin: request.focusOrigin
                 )
             } else if target.id != active.id {
-                if request.fromSwipe {
-                    guard settings.gestures.workspaceSwipeEnabled else { continue }
-                    if !animateSwitch(to: target.id, on: monitorId, isNext: request.isNext, releasedSwipe: true) {
-                        controller.workspaceNavigationHandler.activateWorkspaceInOrder(target, from: active.id, on: monitorId)
-                    }
-                } else {
-                    let animate = request.focusOrigin == .pointerSelection
-                        ? settings.slideWorkspaceSwitchesFromMenuBarUntracked : settings.slideWorkspaceSwitchesUntracked
-                    controller.workspaceNavigationHandler.activateWorkspaceInOrder(
-                        target, from: active.id, on: monitorId, isNext: request.isNext,
-                        animated: animate, focusOrigin: request.focusOrigin
+                let input: Flight.Input = request.fromSwipe ? .releasedSwipe : .keyboard
+                if request.fromSwipe, !settings.gestures.workspaceSwipeEnabled { continue }
+                let animate = request.fromSwipe || (request.focusOrigin == .pointerSelection
+                    ? settings.slideWorkspaceSwitchesFromMenuBarUntracked : settings.slideWorkspaceSwitchesUntracked)
+                if !animate {
+                    controller.workspaceNavigationHandler.activateWorkspaceInOrder(target, from: active.id, on: monitorId)
+                } else if !animateSwitch(to: target.id, on: monitorId, isNext: request.isNext,
+                                         focusOrigin: request.focusOrigin, queuedInput: input) {
+                    // An unavailable renderer must still wait for real placement before
+                    // the next request can move this workspace's windows again.
+                    let monitor = flight.preparation.monitor
+                    let source = Workspace(id: active.id, items: [])
+                    let placement = Flight(
+                        preparation: .init(monitor: monitor, frame: monitor.visibleFrame, source: source,
+                                           previous: nil, next: nil),
+                        destination: .init(id: target.id, items: []), axis: flight.axis, cumulative: 0,
+                        isNext: request.isNext ?? true, timestamp: mediaTimeProvider(), recognitionMovement: nil,
+                        captureFree: true, focusOrigin: request.focusOrigin == .pointerSelection ? .pointerWorkspaceSlide : .workspaceSlide
                     )
+                    placement.input = input
+                    placement.motion.animateToDestination(startTime: mediaTimeProvider(), motion: .enabled, waitingForPlacement: true)
+                    install(placement, after: nil, tracksGesture: false)
+                    commit(placement)
                 }
             }
             if let next = flights[monitorId] {

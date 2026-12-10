@@ -281,14 +281,14 @@ final class LiveWorkspaceSlide {
 }
 
 extension WorkspaceSwipePresentation {
-    func beginLiveSlide(_ flight: Flight, tracksGesture: Bool = true) -> Bool {
+    func beginLiveSlide(_ flight: Flight, tracksGesture: Bool = true, positionOnly: Bool = false) -> Bool {
         guard let controller, let refreshController, flights[flight.preparation.monitor.id] == nil, participantsAreCurrent(flight) else { return false }
 
         let monitor = flight.preparation.monitor
         let hideSide = refreshController.preferredHideSide(for: monitor)
         var members: [LiveWorkspaceSlide.Member] = []
         var hosted: [LiveWorkspaceSlide.HostedMember] = []
-        let interactive = !flight.isKeyboard
+        let interactive = positionOnly || !flight.isKeyboard
         let ids = (flight.preparation.source.items + flight.destination.items).map { UInt32($0.token.windowId) }
         let bounds = interactive ? SkyLight.shared.getWindowBounds(ids) : [:]
         let placementMonitors = controller.workspaceManager.monitors.map(HiddenPlacementMonitorContext.init)
@@ -338,7 +338,7 @@ extension WorkspaceSwipePresentation {
             members: members, viewport: flight.preparation.frame, dockDisplay: interactive || flight.axis == .vertical ? monitor.frame : nil,
             destinationOffset: flight.offset(destination: true),
             progressBounds: flight.isKeyboard ? 0...1 : WorkspaceSwipeMotion.progressBounds,
-            interactive: !flight.isKeyboard, nativeParks: controller.axManager.nativeParks,
+            interactive: interactive, nativeParks: controller.axManager.nativeParks,
             hostedManager: controller.shellAppWindowManager, hostedMembers: hosted
         )
         // With no renderable window the contact still owns the commit/cancel decision.

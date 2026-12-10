@@ -1059,6 +1059,32 @@ final class WorkspaceSwipePresentationTests: XCTestCase {
         XCTAssertEqual(ring.opacity, 0.5)
     }
 
+    func testUnavailableWindowInShortcutBurstKeepsItsTurnUntilPlacement() throws {
+        var now = 1.0
+        let (controller, swipe, monitor, ids) = try chainFallbackFixture(targetLayout: .dwindle) { now }
+        controller.settings.captureFreeWorkspaceSwipes = true
+        controller.settings.slideWorkspaceSwitches = true
+        let navigation = controller.workspaceNavigationHandler
+        navigation.switchWorkspace(index: 1)
+        let first = try XCTUnwrap(swipe.flights[monitor.id])
+        navigation.switchWorkspace(index: 2)
+        navigation.switchWorkspace(index: 1)
+        now += 1
+        swipe.tick(displayId: monitor.displayId, timestamp: now)
+        swipe.didSubmitPlacement(first)
+
+        // Workspace 3's window has no live AX or WindowServer endpoint.
+        let placement = try XCTUnwrap(swipe.flights[monitor.id])
+        XCTAssertEqual(placement.destination.id, ids["3"])
+        XCTAssertTrue(placement.committing)
+        XCTAssertNil(placement.liveSlide)
+        XCTAssertEqual(controller.workspaceManager.activeWorkspace(on: monitor.id)?.id, ids["3"])
+        XCTAssertEqual(swipe.pendingSwitchTarget(on: monitor.id), ids["2"])
+        swipe.didSubmitPlacement(placement)
+        XCTAssertEqual(swipe.flights[monitor.id]?.destination.id, ids["2"])
+        swipe.cancelAll(reason: "test")
+    }
+
     func testRapidShortcutsAnimateEachDestinationAndReversalAfterPlacement() throws {
         var now = 1.0
         let (controller, swipe, monitor, first) = try fixture(mediaTimeProvider: { now })

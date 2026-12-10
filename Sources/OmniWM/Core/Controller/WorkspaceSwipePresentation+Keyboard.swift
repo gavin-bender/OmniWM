@@ -22,7 +22,7 @@ extension WorkspaceSwipePresentation {
         on monitorId: Monitor.ID,
         isNext explicitIsNext: Bool?,
         focusOrigin: ManagedFocusOrigin = .keyboardOrProgrammatic,
-        focusedWindow: WindowHandle? = nil, releasedSwipe: Bool = false
+        focusedWindow: WindowHandle? = nil, queuedInput: Flight.Input? = nil
     ) -> Bool {
         guard let controller, canAnimateSwitch(to: targetId, on: monitorId),
               let monitor = controller.workspaceManager.monitor(byId: monitorId)
@@ -31,7 +31,7 @@ extension WorkspaceSwipePresentation {
         let predecessor = existing.flatMap { $0.committing || $0.motion.target == 1 ? $0 : nil }
         if let predecessor, predecessor.captureFree {
             enqueue(.init(target: targetId, isNext: explicitIsNext, focusOrigin: focusOrigin,
-                          focusedWindow: focusedWindow, fromSwipe: releasedSwipe), after: predecessor)
+                          focusedWindow: focusedWindow, fromSwipe: queuedInput == .releasedSwipe), after: predecessor)
             return true
         }
         let live = controller.settings.captureFreeWorkspaceSwipes
@@ -42,7 +42,7 @@ extension WorkspaceSwipePresentation {
         guard let sourceId = predecessor?.destination.id
             ?? controller.workspaceManager.activeWorkspaceOrFirst(on: monitorId)?.id,
             sourceId != targetId,
-            let source = predecessor?.destination ?? makeWorkspace(sourceId, monitor: monitor, active: true)
+            let source = predecessor?.destination ?? makeWorkspace(sourceId, monitor: monitor, active: true, liveFrames: queuedInput == nil)
         else {
             return predecessor.map { fallBackWithoutAnimation(from: $0) } ?? false
         }
@@ -74,13 +74,20 @@ extension WorkspaceSwipePresentation {
             focusOrigin: focusOrigin == .pointerSelection ? .pointerWorkspaceSlide : .workspaceSlide,
             focusedWindow: focusedWindow
         )
-        flight.input = releasedSwipe ? .releasedSwipe : .keyboard
+        flight.input = queuedInput ?? .keyboard
         guard participantsAreCurrent(flight) else {
             if predecessor != nil { preview?.stop() }
             trace("keyboard-fallback-participants")
             return false
         }
         guard let preview else {
+            if queuedInput != nil {
+                // AX can still report a parking frame after the previous handoff.
+                // Read WindowServer geometry and move eligible windows directly.
+                if beginLiveSlide(flight, tracksGesture: false, positionOnly: true) { return true }
+                guard flights[monitorId] == nil, participantsAreCurrent(flight) else { return false }
+                if !flight.isKeyboard { return false }
+            }
             return beginLiveSlide(flight, tracksGesture: false)
         }
         guard predecessor != nil || showKeyboardPreview(preview, for: flight) else {
