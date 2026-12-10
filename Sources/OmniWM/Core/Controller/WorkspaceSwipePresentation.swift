@@ -14,9 +14,7 @@ final class WorkspaceSwipePresentation {
     var pendingPhysicalRestores: [WindowToken: (member: LiveWorkspaceSlide.Member, workspace: WorkspaceDescriptor.ID)] = [:]
     var retiredSlideWindows: [WindowToken: AXWindowRef] = [:]
     var slideAuditTask: Task<Void, Never>?
-    private var captureFreeContact: (flight: Flight, animateAfter: TimeInterval)?
-    private static let repeatedSwipeInterval: TimeInterval = 0.25
-    private var lastLiveRelease: [Monitor.ID: TimeInterval] = [:]
+    private var captureFreeContact: (flight: Flight, canAnimate: Bool)?
     private var chainMonitorId: Monitor.ID?
     private var latestSerial = 0
     private var latestGestureMonitorId: Monitor.ID?
@@ -113,30 +111,38 @@ final class WorkspaceSwipePresentation {
     ) -> Bool {
         guard let controller, controller.motionPolicy.animationsEnabled else { return false }
         let (preparation, predecessor) = beginPreparation()
-        guard let preparation,
-              let isNext = TrackpadGestureIntent.isNextWorkspace(
-                  axis: axis, displacement: cumulative, naturalDirection: controller.settings.gestures.invertDirection
-              ),
-              let destination = (isNext ? preparation.next : preparation.previous)
-              ?? createdDestination(isNext: isNext, from: preparation),
-              destination.id != preparation.source.id
-        else {
+        guard let isNext = TrackpadGestureIntent.isNextWorkspace(
+            axis: axis, displacement: cumulative, naturalDirection: controller.settings.gestures.invertDirection
+        ) else { return predecessor != nil }
+        let projected = preparation.flatMap { (isNext ? $0.next : $0.previous) ?? createdDestination(isNext: isNext, from: $0) }
+        guard let preparation, let destination = projected, destination.id != preparation.source.id else {
             guard let predecessor else { return false }
+            if predecessor.captureFree {
+                // Geometry may be unavailable until the preceding switch lands. Keep
+                // measuring the contact and resolve real windows when its turn arrives.
+                let monitor = predecessor.preparation.monitor
+                let sourceId = predecessor.pendingSwitches.last?.target ?? predecessor.destination.id
+                if let target = controller.workspaceNavigationHandler.swipeTargetWorkspace(
+                    isNext: isNext, from: sourceId, on: monitor.id, createIfNeeded: true
+                ), target.id != sourceId {
+                    let source = Workspace(id: sourceId, items: [])
+                    let deferred = Preparation(monitor: monitor, frame: monitor.visibleFrame, source: source, previous: nil, next: nil)
+                    let flight = Flight(preparation: deferred, destination: Workspace(id: target.id, items: []), axis: axis,
+                                        cumulative: cumulative, isNext: isNext, timestamp: timestamp,
+                                        recognitionMovement: recognitionMovement, directTouch: directTouch, captureFree: true)
+                    captureFreeContact = (flight, false)
+                    predecessor.motion.expediteLanding(at: mediaTimeProvider())
+                }
+                return true
+            }
             return refuseOrFallBack(from: predecessor, axis: axis, cumulative: cumulative)
         }
         if controller.settings.captureFreeWorkspaceSwipes {
-            predecessor?.queuedShortcut = nil
             let flight = Flight(preparation: preparation, destination: destination, axis: axis, cumulative: cumulative,
                                 isNext: isNext, timestamp: timestamp, recognitionMovement: recognitionMovement,
                                 directTouch: directTouch, captureFree: true)
-            let monitorId = preparation.monitor.id
-            // Start an isolated drag immediately. For overlapping swipes, wait for the
-            // preceding placement to finish, then join the gesture at its current position.
-            // Trackpad input can resume as soon as the preceding flight releases its windows.
-            let animateAfter = directTouch
-                ? lastLiveRelease[monitorId].map { $0 + Self.repeatedSwipeInterval } ?? timestamp
-                : timestamp
-            captureFreeContact = (flight, animateAfter)
+            captureFreeContact = (flight, true)
+            predecessor?.motion.expediteLanding(at: mediaTimeProvider())
             _ = update(cumulative: cumulative, timestamp: timestamp)
             return true
         }
@@ -182,12 +188,7 @@ final class WorkspaceSwipePresentation {
         if let contact = captureFreeContact {
             let tracked = contact.flight
             tracked.motion.update(cumulativeUnits: cumulative * tracked.inputSign, timestamp: timestamp)
-            if timestamp >= contact.animateAfter, flights[tracked.preparation.monitor.id] == nil,
-               participantsAreCurrent(tracked) {
-                // A rejected window set should not run AX discovery on every input frame.
-                captureFreeContact = (tracked, .infinity)
-                if beginLiveSlide(tracked) { captureFreeContact = nil }
-            }
+            resumeContact(on: tracked.preparation.monitor.id)
             return true
         }
         guard let flight, !flight.committing, flight.motion.target == nil else { return false }
@@ -210,21 +211,26 @@ final class WorkspaceSwipePresentation {
         return true
     }
 
+    func resumeContact(on monitorId: Monitor.ID) {
+        guard let contact = captureFreeContact, contact.canAnimate, contact.flight.preparation.monitor.id == monitorId,
+              flights[monitorId] == nil, participantsAreCurrent(contact.flight) else { return }
+        // Try once per contact. A rejected window set can still commit or cancel on release.
+        captureFreeContact = (contact.flight, false)
+        if beginLiveSlide(contact.flight) { captureFreeContact = nil }
+    }
+
     @discardableResult
     func release(timestamp: TimeInterval, allowFlick: Bool) -> Bool {
         if let contact = captureFreeContact {
             captureFreeContact = nil
             let monitor = contact.flight.preparation.monitor.id
-            lastLiveRelease[monitor] = timestamp
             guard contact.flight.motion.release(timestamp: timestamp, allowFlick: allowFlick,
                                                 animationTime: mediaTimeProvider()),
                   contact.flight.motion.target == 1 else { return true }
-            // Finish any older live ownership before ordinary workspace navigation.
             if let previous = flights[monitor] {
-                if !previous.committing, previous.motion.target == 1 { commit(previous) }
-                if isCurrent(previous) { cancel(previous, reason: "rapid-switch") }
-            }
-            if controller?.workspaceManager.activeWorkspaceOrFirst(on: monitor)?.id == contact.flight.preparation.source.id {
+                enqueue(.init(target: contact.flight.destination.id, isNext: contact.flight.isNext,
+                              focusOrigin: .workspaceSlide, focusedWindow: nil, fromSwipe: true), after: previous)
+            } else if controller?.workspaceManager.activeWorkspaceOrFirst(on: monitor)?.id == contact.flight.preparation.source.id {
                 controller?.workspaceNavigationHandler.switchWorkspaceBySwipe(isNext: contact.flight.isNext, monitorId: monitor)
             }
             scheduleSlideAudit()
@@ -238,7 +244,6 @@ final class WorkspaceSwipePresentation {
             cancel(flight, reason: "invalid-release")
             return true
         }
-        if flight.liveSlide != nil { lastLiveRelease[flight.preparation.monitor.id] = timestamp }
         flight.phase = .settling
         if !activateDisplayLink(for: flight) {
             if flight.liveSlide != nil { liveRendererInterrupted(flight, reason: "display-link-unavailable") }
@@ -262,7 +267,7 @@ final class WorkspaceSwipePresentation {
         } else {
             let keepContact = self.flight === flight && flight.motion.target == nil
             cancel(flight, reason: reason)
-            if keepContact { captureFreeContact = (flight, .infinity) }
+            if keepContact { captureFreeContact = (flight, false) }
         }
     }
 
@@ -313,7 +318,7 @@ final class WorkspaceSwipePresentation {
             }
             // Keep the source stationary until WindowServer observes the last
             // staging move. Keyboard input has no drag position to catch up to.
-            if flight.isKeyboard, let slide = flight.liveSlide, slide.isStaging, flight.phase == .settling {
+            if flight.runsWithoutFingers, let slide = flight.liveSlide, slide.isStaging, flight.phase == .settling {
                 present(flight, at: timestamp)
                 if isCurrent(flight), flight.liveSlide === slide, !slide.isStaging {
                     revealIncomingWindows(for: flight)
@@ -363,9 +368,15 @@ extension WorkspaceSwipePresentation {
         guard let chainMonitorId else { return (preparation, nil) }
         self.chainMonitorId = nil
         if let existing = flights[chainMonitorId] {
-            return (makePreparation(monitorId: chainMonitorId, chainedSource: existing.destination), existing)
+            var source = existing.destination
+            if let pending = existing.pendingSwitches.last {
+                guard let projected = makeWorkspace(pending.target, monitor: existing.preparation.monitor, active: false)
+                else { return (nil, existing) }
+                source = projected
+            }
+            return (makePreparation(monitorId: chainMonitorId, chainedSource: source), existing)
         }
-        return (preparation ?? makePreparation(monitorId: chainMonitorId), nil)
+        return (makePreparation(monitorId: chainMonitorId), nil)
     }
 
     private func show(_ preview: WorkspaceSwipePreview, for flight: Flight) -> Bool {
@@ -425,7 +436,6 @@ extension WorkspaceSwipePresentation {
 
     func cancelAll(reason: String) {
         captureFreeContact = nil
-        lastLiveRelease.removeAll()
         focusOwed = false
         for flight in Array(flights.values) {
             cancel(flight, reason: reason, settlingFocus: false)
@@ -471,7 +481,7 @@ extension WorkspaceSwipePresentation {
         {
             settleOwedFocus(on: flight.preparation.monitor)
         }
-        if ["completed", "placement-failed", "handoff-unconfirmed", "cancelled"].contains(reason) {
+        if flight.pendingSwitches.isEmpty, ["completed", "placement-failed", "handoff-unconfirmed", "cancelled"].contains(reason) {
             refreshController?.collectUnusedWorkspacesIfIdle()
             warmPreviews()
         }
@@ -555,6 +565,7 @@ extension WorkspaceSwipePresentation {
         let placementInvalidated: LayoutRefreshController.PostLayoutAction = { [weak self, weak flight] in
             guard let self, let flight, isCurrent(flight) else { return }
             cancel(flight, reason: "placement-invalidated")
+            runPendingSwitches(after: flight)
         }
         if takesFocus {
             focusOwed = false

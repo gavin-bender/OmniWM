@@ -6,13 +6,15 @@ import AppKit
 extension WorkspaceSwipePresentation {
     func pendingSwitchTarget(on monitorId: Monitor.ID) -> WorkspaceDescriptor.ID? {
         guard let flight = flights[monitorId], flight.motion.target == 1 else { return nil }
-        return flight.queuedShortcut?.target ?? (flight.committing ? nil : flight.destination.id)
+        return flight.pendingSwitches.last?.target ?? (flight.committing ? nil : flight.destination.id)
     }
 
     func pendingLiveShortcut(on monitorId: Monitor.ID) -> (target: WorkspaceDescriptor.ID, previous: WorkspaceDescriptor.ID)? {
         guard let flight = flights[monitorId], flight.captureFree, flight.motion.target == 1 else { return nil }
-        return (flight.queuedShortcut?.target ?? flight.destination.id,
-                flight.queuedShortcut?.previous ?? flight.preparation.source.id)
+        guard let last = flight.pendingSwitches.last else {
+            return (flight.destination.id, flight.preparation.source.id)
+        }
+        return (last.target, flight.pendingSwitches.dropLast().last?.target ?? flight.destination.id)
     }
 
     func animateSwitch(
@@ -20,22 +22,16 @@ extension WorkspaceSwipePresentation {
         on monitorId: Monitor.ID,
         isNext explicitIsNext: Bool?,
         focusOrigin: ManagedFocusOrigin = .keyboardOrProgrammatic,
-        focusedWindow: WindowHandle? = nil
+        focusedWindow: WindowHandle? = nil, releasedSwipe: Bool = false
     ) -> Bool {
         guard let controller, canAnimateSwitch(to: targetId, on: monitorId),
               let monitor = controller.workspaceManager.monitor(byId: monitorId)
         else { return false }
         let existing = flights[monitorId]
         let predecessor = existing.flatMap { $0.committing || $0.motion.target == 1 ? $0 : nil }
-        if let predecessor, let pending = pendingLiveShortcut(on: monitorId) {
-            // Each set of real windows has one owner through placement. Keep the
-            // latest request and apply it once that ownership is released.
-            if targetId != pending.target || focusedWindow != nil {
-                predecessor.queuedShortcut = (
-                    targetId, targetId == pending.target ? pending.previous : pending.target,
-                    explicitIsNext, focusOrigin, focusedWindow
-                )
-            }
+        if let predecessor, predecessor.captureFree {
+            enqueue(.init(target: targetId, isNext: explicitIsNext, focusOrigin: focusOrigin,
+                          focusedWindow: focusedWindow, fromSwipe: releasedSwipe), after: predecessor)
             return true
         }
         let live = controller.settings.captureFreeWorkspaceSwipes
@@ -78,7 +74,7 @@ extension WorkspaceSwipePresentation {
             focusOrigin: focusOrigin == .pointerSelection ? .pointerWorkspaceSlide : .workspaceSlide,
             focusedWindow: focusedWindow
         )
-        flight.isKeyboard = true
+        flight.input = releasedSwipe ? .releasedSwipe : .keyboard
         guard participantsAreCurrent(flight) else {
             if predecessor != nil { preview?.stop() }
             trace("keyboard-fallback-participants")

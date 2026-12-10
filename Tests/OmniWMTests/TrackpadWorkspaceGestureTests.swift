@@ -1410,6 +1410,41 @@ final class TrackpadWorkspaceGestureTests: XCTestCase {
         XCTAssertEqual(activeWorkspace(fixture), fixture.ws1)
     }
 
+    func testThreeFingerFlicksAndShortcutSharePendingWorkspaceOrder() throws {
+        let fixture = try makeFixture()
+        let controller = fixture.controller
+        controller.motionPolicy.animationsEnabled = true
+        controller.settings.captureFreeWorkspaceSwipes = true
+        controller.settings.slideWorkspaceSwitches = true
+        let swipe = controller.layoutRefreshController.workspaceSwipe
+        func flick(_ direction: Double, at start: Double) {
+            sendFrame(fixture, phase: .began, fingers: 3, x: 0.5, y: 0.5, at: start)
+            for (step, distance) in [0.022, 0.07, 0.15, 0.26].enumerated() {
+                sendFrame(fixture, phase: .changed, fingers: 3, x: 0.5, y: 0.5 + direction * distance,
+                          at: start + 0.01 * Double(step + 1))
+            }
+            sendFrame(fixture, phase: .ended, fingers: 0, x: 0, y: 0, at: start + 0.05)
+        }
+        flick(1, at: 100)
+        let first = try XCTUnwrap(swipe.flights[fixture.monitor.id])
+        controller.workspaceNavigationHandler.switchWorkspaceRelative(isNext: true)
+        flick(-1, at: 100.07)
+        flick(-1, at: 100.14)
+        XCTAssertTrue(swipe.flights[fixture.monitor.id] === first)
+        XCTAssertEqual(first.pendingSwitches.map(\.target), [fixture.ws3, fixture.ws2, fixture.ws1])
+        for (destination, input) in [(fixture.ws2, WorkspaceSwipePresentation.Flight.Input.gesture),
+                                     (fixture.ws3, .keyboard), (fixture.ws2, .releasedSwipe), (fixture.ws1, .releasedSwipe)] {
+            let flight = try XCTUnwrap(swipe.flights[fixture.monitor.id])
+            XCTAssertEqual(flight.destination.id, destination)
+            XCTAssertEqual(flight.input, input)
+            XCTAssertNotNil(flight.liveSlide)
+            swipe.tick(displayId: fixture.monitor.displayId, timestamp: CACurrentMediaTime() + 1)
+            swipe.didSubmitPlacement(flight)
+            XCTAssertEqual(activeWorkspace(fixture), destination)
+        }
+        XCTAssertFalse(swipe.hasPresentation)
+    }
+
     func testCaptureFreeSwipesLeaveAndReturnToWorkspaceOneThroughLayoutFeedback() throws {
         for touchscreen in [false, true] {
             let fixture = try makeFixture()

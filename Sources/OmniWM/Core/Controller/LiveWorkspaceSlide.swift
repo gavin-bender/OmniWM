@@ -352,7 +352,7 @@ extension WorkspaceSwipePresentation {
         flight.liveSlide?.outgoingRails = flight.preparation.source.items.compactMap(\.tabRail)
         flight.liveSlide?.incomingRails = flight.destination.items.compactMap(\.tabRail)
         install(flight, after: nil, tracksGesture: tracksGesture)
-        if (flight.isKeyboard || slide.followsDisplayLink || flight.motion.target != nil),
+        if (flight.runsWithoutFingers || slide.followsDisplayLink || flight.motion.target != nil),
            !activateDisplayLink(for: flight) {
             cancel(flight, reason: "display-link-unavailable")
             return false
@@ -365,7 +365,7 @@ extension WorkspaceSwipePresentation {
         guard isCurrent(flight) else { return false }
         let waitingForPlacement = flight.liveSlide?.isStaging == true
         if !waitingForPlacement { revealIncomingWindows(for: flight) }
-        if flight.isKeyboard {
+        if flight.runsWithoutFingers {
             if !waitingForPlacement { focusIncomingWindow(for: flight) }
             flight.motion.animateToDestination(startTime: mediaTimeProvider(), motion: controller.motionPolicy.snapshot(),
                                                waitingForPlacement: waitingForPlacement)

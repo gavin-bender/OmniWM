@@ -67,6 +67,63 @@ extension WorkspaceSwipePresentation {
         return false
     }
 
+    func enqueue(_ request: PendingSwitch, after flight: Flight) {
+        if request.target == (flight.pendingSwitches.last?.target ?? flight.destination.id) {
+            // A window selection can refine a pending workspace request.
+            if request.focusedWindow != nil {
+                if flight.pendingSwitches.last?.target == request.target { flight.pendingSwitches.removeLast() }
+                flight.pendingSwitches.append(request)
+            }
+            return
+        }
+        flight.pendingSwitches.append(request)
+        flight.motion.expediteLanding(at: mediaTimeProvider())
+    }
+
+    func runPendingSwitches(after flight: Flight) {
+        let monitorId = flight.preparation.monitor.id
+        guard let controller, controller.workspaceManager.activeWorkspace(on: monitorId)?.id == flight.destination.id
+        else { return }
+        var remaining = flight.pendingSwitches[...]
+        while let request = remaining.popFirst() {
+            guard let target = controller.workspaceManager.descriptor(for: request.target),
+                  controller.workspaceManager.monitor(for: target.id)?.id == monitorId,
+                  let active = controller.workspaceManager.activeWorkspace(on: monitorId) else { continue }
+            let settings = controller.settings
+            if let window = request.focusedWindow {
+                guard controller.workspaceManager.handle(for: window.id) === window,
+                      controller.workspaceManager.entry(for: window)?.workspaceId == target.id else { continue }
+                controller.windowActionHandler.navigateToWindowInternal(
+                    token: window.id, workspaceId: target.id, focusOrigin: request.focusOrigin
+                )
+            } else if target.id != active.id {
+                if request.fromSwipe {
+                    guard settings.gestures.workspaceSwipeEnabled else { continue }
+                    if !animateSwitch(to: target.id, on: monitorId, isNext: request.isNext, releasedSwipe: true) {
+                        controller.workspaceNavigationHandler.activateWorkspaceInOrder(target, from: active.id, on: monitorId)
+                    }
+                } else {
+                    let animate = request.focusOrigin == .pointerSelection
+                        ? settings.slideWorkspaceSwitchesFromMenuBarUntracked : settings.slideWorkspaceSwitchesUntracked
+                    controller.workspaceNavigationHandler.activateWorkspaceInOrder(
+                        target, from: active.id, on: monitorId, isNext: request.isNext,
+                        animated: animate, focusOrigin: request.focusOrigin
+                    )
+                }
+            }
+            if let next = flights[monitorId] {
+                next.pendingSwitches.append(contentsOf: remaining)
+                if !remaining.isEmpty { next.motion.expediteLanding(at: mediaTimeProvider()) }
+                return
+            }
+        }
+        resumeContact(on: monitorId)
+        if !flight.pendingSwitches.isEmpty, flights[monitorId] == nil {
+            refreshController?.collectUnusedWorkspacesIfIdle()
+            warmPreviews()
+        }
+    }
+
     func createdDestination(isNext: Bool, from preparation: Preparation) -> Workspace? {
         guard let controller, isNext,
               let created = controller.workspaceNavigationHandler.swipeTargetWorkspace(

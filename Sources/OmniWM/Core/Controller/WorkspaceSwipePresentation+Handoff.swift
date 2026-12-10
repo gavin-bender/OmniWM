@@ -124,26 +124,6 @@ extension WorkspaceSwipePresentation {
             return
         }
         cancel(flight, reason: reason)
-        if let queued = flight.queuedShortcut, let controller,
-           controller.workspaceManager.activeWorkspace(on: flight.preparation.monitor.id)?.id == flight.destination.id,
-           let target = controller.workspaceManager.descriptor(for: queued.target),
-           controller.workspaceManager.monitor(for: target.id)?.id == flight.preparation.monitor.id {
-            if let window = queued.focusedWindow {
-                guard controller.workspaceManager.handle(for: window.id) === window,
-                      controller.workspaceManager.entry(for: window)?.workspaceId == target.id
-                else { return }
-                controller.windowActionHandler.navigateToWindowInternal(
-                    token: window.id, workspaceId: target.id, focusOrigin: queued.focusOrigin
-                )
-            } else if queued.target != flight.destination.id {
-                let settings = controller.settings
-                let animated = queued.focusOrigin == .pointerSelection
-                    ? settings.slideWorkspaceSwitchesFromMenuBarUntracked : settings.slideWorkspaceSwitchesUntracked
-                controller.workspaceNavigationHandler.activateWorkspaceInOrder(
-                    target, from: flight.destination.id, on: flight.preparation.monitor.id, isNext: queued.isNext,
-                    animated: animated, focusOrigin: queued.focusOrigin
-                )
-            }
-        }
+        runPendingSwitches(after: flight)
     }
 }

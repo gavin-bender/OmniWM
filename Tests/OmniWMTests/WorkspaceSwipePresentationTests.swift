@@ -442,24 +442,81 @@ final class WorkspaceSwipePresentationTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(swipe.flight).progress, 0.4, accuracy: 0.00001)
     }
 
-    func testLiveDragFollowedByFastReversalAndCancelledFlick() throws {
+    func testRapidReversalsAnimateInOrderAndPartialReleaseLeavesTheQueueAlone() throws {
+        for directTouch in [false, true] {
+            var now = 1.0
+            let (controller, swipe, monitor, source) = try fixture(mediaTimeProvider: { now })
+            controller.settings.captureFreeWorkspaceSwipes = true
+            controller.settings.gestures.workspaceSwipeEnabled = true
+            let second = try XCTUnwrap(controller.workspaceManager.workspaceId(named: "2"))
+            let third = try XCTUnwrap(controller.workspaceManager.workspaceId(for: "3", createIfMissing: true))
+            controller.workspaceManager.assignWorkspaceToMonitor(third, monitorId: monitor.id)
+            func flick(_ distance: Double, commit: Bool = true) {
+                _ = swipe.prepare(monitorId: monitor.id, timestamp: now)
+                now += 0.01
+                XCTAssertTrue(swipe.begin(axis: .vertical, cumulative: distance / 10, timestamp: now, directTouch: directTouch))
+                now += 0.01
+                XCTAssertTrue(swipe.update(cumulative: distance, timestamp: now))
+                now += 0.01
+                XCTAssertTrue(swipe.release(timestamp: now, allowFlick: commit))
+            }
+
+            flick(210)
+            let owner = try XCTUnwrap(swipe.flights[monitor.id])
+            XCTAssertEqual(owner.progress, 0.7, accuracy: 0.00001)
+            flick(220)
+            flick(-45, commit: false)
+            flick(-205)
+            flick(-200)
+            XCTAssertTrue(swipe.flights[monitor.id] === owner)
+            XCTAssertEqual(owner.pendingSwitches.map(\.target), [third, second, source])
+            XCTAssertEqual(controller.workspaceManager.activeWorkspace(on: monitor.id)?.id, source)
+
+            for (index, expected) in [second, third, second, source].enumerated() {
+                let flight = try XCTUnwrap(swipe.flights[monitor.id])
+                XCTAssertEqual(flight.destination.id, expected)
+                XCTAssertNotNil(flight.liveSlide)
+                XCTAssertEqual(flight.input, index > 0 ? .releasedSwipe : .gesture)
+                if index > 0 {
+                    now += 0.016
+                    swipe.tick(displayId: monitor.displayId, timestamp: now)
+                    XCTAssertGreaterThan(flight.progress, 0)
+                    XCTAssertLessThan(flight.progress, 1)
+                }
+                now += 1
+                swipe.tick(displayId: monitor.displayId, timestamp: now)
+                swipe.didSubmitPlacement(flight)
+                XCTAssertEqual(controller.workspaceManager.activeWorkspace(on: monitor.id)?.id, expected)
+            }
+            XCTAssertFalse(swipe.hasPresentation)
+        }
+    }
+
+    func testHeldSwipePicksUpAfterAKeyboardSwitchWithoutAnotherTouchEvent() throws {
         var now = 1.0
         let (controller, swipe, monitor, source) = try fixture(mediaTimeProvider: { now })
         controller.settings.captureFreeWorkspaceSwipes = true
-        _ = swipe.prepare(monitorId: monitor.id, timestamp: 1)
-        XCTAssertTrue(swipe.begin(axis: .vertical, cumulative: 20, timestamp: 1.01, directTouch: true))
-        XCTAssertTrue(swipe.update(cumulative: 210, timestamp: 1.16))
-        XCTAssertNotNil(swipe.flight?.liveSlide)
-        now = 1.17
-        XCTAssertTrue(swipe.release(timestamp: now, allowFlick: true))
-        for (contact, flick) in [(1.18, true), (1.24, false)] {
-            _ = swipe.prepare(monitorId: monitor.id, timestamp: contact)
-            XCTAssertTrue(swipe.begin(axis: .vertical, cumulative: -20, timestamp: contact + 0.01, directTouch: true))
-            XCTAssertTrue(swipe.update(cumulative: -240, timestamp: contact + 0.03))
-            XCTAssertTrue(swipe.release(timestamp: contact + 0.04, allowFlick: flick))
-            XCTAssertEqual(controller.workspaceManager.activeWorkspace(on: monitor.id)?.id, source)
-        }
+        controller.settings.slideWorkspaceSwitches = true
+        controller.settings.gestures.workspaceSwipeEnabled = true
+        controller.workspaceNavigationHandler.switchWorkspace(index: 1)
+        let keyboard = try XCTUnwrap(swipe.flights[monitor.id])
+        _ = swipe.prepare(monitorId: monitor.id, timestamp: now)
+        now += 0.01
+        XCTAssertTrue(swipe.begin(axis: .vertical, cumulative: -18, timestamp: now))
+        now += 0.01
+        XCTAssertTrue(swipe.update(cumulative: -90, timestamp: now))
+        now += 1
+        swipe.tick(displayId: monitor.displayId, timestamp: now)
+        swipe.didSubmitPlacement(keyboard)
+        let tracked = try XCTUnwrap(swipe.flight)
+        XCTAssertEqual(tracked.destination.id, source)
+        XCTAssertEqual(tracked.progress, 0.3, accuracy: 0.00001)
+        XCTAssertNil(tracked.motion.target)
+        XCTAssertTrue(swipe.release(timestamp: now, allowFlick: false))
+        now += 1
+        swipe.tick(displayId: monitor.displayId, timestamp: now)
         XCTAssertFalse(swipe.hasPresentation)
+        XCTAssertEqual(controller.workspaceManager.activeWorkspace(on: monitor.id)?.id, keyboard.destination.id)
     }
 
     func testSwipeDuringCommittingSettleChainsFromTheDestination() throws {
@@ -1002,7 +1059,7 @@ final class WorkspaceSwipePresentationTests: XCTestCase {
         XCTAssertEqual(ring.opacity, 0.5)
     }
 
-    func testCaptureFreeShortcutsSlideAndQueueTheLatestDestinationUntilPlacement() throws {
+    func testRapidShortcutsAnimateEachDestinationAndReversalAfterPlacement() throws {
         var now = 1.0
         let (controller, swipe, monitor, first) = try fixture(mediaTimeProvider: { now })
         controller.settings.captureFreeWorkspaceSwipes = true
@@ -1033,13 +1090,20 @@ final class WorkspaceSwipePresentationTests: XCTestCase {
         swipe.tick(displayId: monitor.displayId, timestamp: now)
         XCTAssertEqual(manager.activeWorkspace(on: monitor.id)?.id, next)
         swipe.didSubmitPlacement(outbound)
-        let returning = try XCTUnwrap(swipe.flights[monitor.id])
-        XCTAssertEqual(returning.preparation.source.id, next)
-        XCTAssertEqual(returning.destination.id, first)
-        now += duration * 2
-        swipe.tick(displayId: monitor.displayId, timestamp: now)
-        swipe.didSubmitPlacement(returning)
-        XCTAssertEqual(manager.activeWorkspace(on: monitor.id)?.id, first)
+        for (from, to) in [(next, third), (third, first)] {
+            let successor = try XCTUnwrap(swipe.flights[monitor.id])
+            XCTAssertEqual(successor.preparation.source.id, from)
+            XCTAssertEqual(successor.destination.id, to)
+            XCTAssertNotNil(successor.liveSlide)
+            now += 0.016
+            swipe.tick(displayId: monitor.displayId, timestamp: now)
+            XCTAssertGreaterThan(successor.progress, 0)
+            XCTAssertLessThan(successor.progress, 1)
+            now += duration * 2
+            swipe.tick(displayId: monitor.displayId, timestamp: now)
+            swipe.didSubmitPlacement(successor)
+            XCTAssertEqual(manager.activeWorkspace(on: monitor.id)?.id, to)
+        }
         XCTAssertFalse(swipe.hasPresentation)
         XCTAssertTrue(swipe.previews.isEmpty)
     }

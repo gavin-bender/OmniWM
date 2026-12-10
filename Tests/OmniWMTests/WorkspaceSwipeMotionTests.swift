@@ -5,6 +5,21 @@
 import XCTest
 
 final class WorkspaceSwipeMotionTests: XCTestCase {
+    func testQueuedSwitchShortensLandingWithoutJumpingOrRestarting() {
+        let regular = WorkspaceSwipeMotion(cumulativeUnits: 0, timestamp: 0)
+        let rapid = WorkspaceSwipeMotion(cumulativeUnits: 0, timestamp: 0)
+        for motion in [regular, rapid] {
+            motion.animateToDestination(startTime: 1, motion: .enabled)
+        }
+        rapid.expediteLanding(at: 1.04)
+        XCTAssertEqual(rapid.progress(at: 1.04), regular.progress(at: 1.04), accuracy: 0.00001)
+        XCTAssertEqual(rapid.velocity(at: 1.04), regular.velocity(at: 1.04), accuracy: 0.00001)
+        XCTAssertGreaterThan(rapid.progress(at: 1.08), regular.progress(at: 1.08))
+        let next = rapid.progress(at: 1.11)
+        rapid.expediteLanding(at: 1.08)
+        XCTAssertEqual(rapid.progress(at: 1.11), next)
+    }
+
     func testKeyboardSwitchKeepsItsDestinationWhileWaitingForStagedWindows() {
         let motion = WorkspaceSwipeMotion(cumulativeUnits: 0, timestamp: 1)
         XCTAssertTrue(motion.animateToDestination(startTime: 1, motion: .enabled, waitingForPlacement: true))

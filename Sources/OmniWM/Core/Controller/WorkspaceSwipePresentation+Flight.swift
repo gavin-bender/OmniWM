@@ -23,6 +23,14 @@ extension WorkspaceSwipePresentation {
         case tracking, settling, committing, waitingForPlacement
     }
 
+    struct PendingSwitch {
+        let target: WorkspaceDescriptor.ID
+        let isNext: Bool?
+        let focusOrigin: ManagedFocusOrigin
+        let focusedWindow: WindowHandle?
+        let fromSwipe: Bool
+    }
+
     final class Flight {
         let preparation: Preparation
         let destination: Workspace
@@ -68,14 +76,11 @@ extension WorkspaceSwipePresentation {
         var carried = CGVector.zero
         var chained = false
         var serial = 0
-        var isKeyboard = false
-        var queuedShortcut: (
-            target: WorkspaceDescriptor.ID,
-            previous: WorkspaceDescriptor.ID,
-            isNext: Bool?,
-            focusOrigin: ManagedFocusOrigin,
-            focusedWindow: WindowHandle?
-        )?
+        enum Input { case gesture, releasedSwipe, keyboard }
+        var input = Input.gesture
+        var isKeyboard: Bool { input == .keyboard }
+        var runsWithoutFingers: Bool { input != .gesture }
+        var pendingSwitches: [PendingSwitch] = []
         var animatesAfterCommit: Bool { isKeyboard && !captureFree }
         var motionFinished = false
         var deferredFinishReason: String?

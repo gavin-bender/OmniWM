@@ -76,7 +76,7 @@ extension WorkspaceSwipePresentation {
             let wasStaging = slide.isStaging
             if !slide.update(source: flight.offset(destination: false), destination: flight.offset(destination: true)) {
                 liveRendererInterrupted(flight, reason: "live-slide-update-failed")
-            } else if !flight.isKeyboard, wasStaging, !slide.isStaging {
+            } else if !flight.runsWithoutFingers, wasStaging, !slide.isStaging {
                 revealIncomingWindows(for: flight)
             } else if !slide.followsDisplayLink, flight.motion.target == nil {
                 controller?.surfaceReconciler.noteBorderChanged()

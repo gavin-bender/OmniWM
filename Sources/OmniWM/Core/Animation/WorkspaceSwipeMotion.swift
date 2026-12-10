@@ -31,6 +31,7 @@ final class WorkspaceSwipeMotion {
     private var baselineProgress = 0.0
     private var trackedProgress = 0.0
     private var lastTimestamp: TimeInterval
+    private var expedited = false
     private var spring: SpringAnimation?
     private(set) var target: Double?
 
@@ -122,8 +123,24 @@ final class WorkspaceSwipeMotion {
             from: trackedProgress,
             to: 1,
             startTime: startTime,
-            config: motion.scaled(Self.springConfig)
+            config: landingConfig(motion.scaled(Self.springConfig))
         )
+    }
+
+    // When another switch is waiting, shorten the remaining landing while
+    // preserving the position and velocity already visible on screen.
+    func expediteLanding(at time: TimeInterval) {
+        guard target == 1, !expedited else { return }
+        expedited = true
+        guard let spring, !spring.isComplete(at: time) else { return }
+        self.spring = SpringAnimation(from: progress(at: time), to: 1, initialVelocity: velocity(at: time),
+                                      startTime: time, config: landingConfig(spring.config))
+    }
+
+    private func landingConfig(_ config: SpringConfig) -> SpringConfig {
+        guard expedited else { return config }
+        return SpringConfig(dampingRatio: config.dampingRatio, stiffness: config.stiffness * 4,
+                            epsilon: config.epsilon, velocityEpsilon: config.velocityEpsilon)
     }
 
     @discardableResult
