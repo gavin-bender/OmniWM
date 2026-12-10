@@ -28,7 +28,7 @@ extension AXEventHandler {
 
     func handleFrameChanged(windowId: UInt32) {
         guard let controller, !controller.isOwnedWindow(windowNumber: Int(windowId)) else { return }
-        if controller.layoutRefreshController.workspaceSwipe.movingLiveWindow(windowId) {
+        if controller.layoutRefreshController.workspaceSwipe.handleLiveFrameChange(windowId) {
             cancelFrameObservation(windowId: windowId)
             return
         }

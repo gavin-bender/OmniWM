@@ -85,24 +85,30 @@ extension WorkspaceSwipePresentation {
         guard let controller, controller.workspaceManager.activeWorkspace(on: monitorId)?.id == flight.destination.id
         else { return }
         var remaining = flight.pendingSwitches[...]
+        var issuedFocus = false
         while let request = remaining.popFirst() {
             guard let target = controller.workspaceManager.descriptor(for: request.target),
                   controller.workspaceManager.monitor(for: target.id)?.id == monitorId,
                   let active = controller.workspaceManager.activeWorkspace(on: monitorId) else { continue }
+            let previous = replayingSwitches
+            replayingSwitches = (monitorId, remaining)
+            defer { replayingSwitches = previous }
             let settings = controller.settings
             if let window = request.focusedWindow {
                 guard controller.workspaceManager.handle(for: window.id) === window,
                       controller.workspaceManager.entry(for: window)?.workspaceId == target.id else { continue }
-                controller.windowActionHandler.navigateToWindowInternal(
+                if controller.windowActionHandler.navigateToWindowInternal(
                     token: window.id, workspaceId: target.id, focusOrigin: request.focusOrigin
-                )
+                ) { issuedFocus = true }
             } else if target.id != active.id {
                 let input: Flight.Input = request.fromSwipe ? .releasedSwipe : .keyboard
                 if request.fromSwipe, !settings.gestures.workspaceSwipeEnabled { continue }
                 let animate = request.fromSwipe || (request.focusOrigin == .pointerSelection
                     ? settings.slideWorkspaceSwitchesFromMenuBarUntracked : settings.slideWorkspaceSwitchesUntracked)
                 if !animate {
-                    controller.workspaceNavigationHandler.activateWorkspaceInOrder(target, from: active.id, on: monitorId)
+                    if controller.workspaceNavigationHandler.activateWorkspaceInOrder(target, from: active.id, on: monitorId) {
+                        issuedFocus = true
+                    }
                 } else if !animateSwitch(to: target.id, on: monitorId, isNext: request.isNext,
                                          focusOrigin: request.focusOrigin, queuedInput: input) {
                     // An unavailable renderer must still wait for real placement before
@@ -123,12 +129,12 @@ extension WorkspaceSwipePresentation {
                 }
             }
             if let next = flights[monitorId] {
-                next.pendingSwitches.append(contentsOf: remaining)
                 if !remaining.isEmpty { next.motion.expediteLanding(at: mediaTimeProvider()) }
                 return
             }
         }
-        resumeContact(on: monitorId)
+        finishDeferredQueueFocus(after: flight, replaced: issuedFocus)
+        resumeContact(on: monitorId, afterPlacement: true)
         if !flight.pendingSwitches.isEmpty, flights[monitorId] == nil {
             refreshController?.collectUnusedWorkspacesIfIdle()
             warmPreviews()

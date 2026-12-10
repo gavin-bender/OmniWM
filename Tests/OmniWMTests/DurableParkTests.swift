@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
+import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
@@ -2038,7 +2039,14 @@ final class DurableParkTests: XCTestCase {
     }
 
     func testInactiveParkRepairYieldsToIncomingSwipeUntilItIsCancelled() async throws {
-        let fixture = try Self.parkDriftFixture()
+        _ = NSApplication.shared
+        let display = try XCTUnwrap(NSScreen.main).frame
+        let frame = CGRect(x: display.midX, y: display.midY, width: 160, height: 106)
+        let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+        let fixture = try Self.parkDriftFixture(windowId: panel.windowNumber)
         let controller = fixture.controller
         let manager = controller.workspaceManager
         let swipe = controller.layoutRefreshController.workspaceSwipe
@@ -2055,9 +2063,17 @@ final class DurableParkTests: XCTestCase {
             recognitionMovement: nil, captureFree: true
         )
         let member = LiveWorkspaceSlide.Member(token: fixture.token, window: fixture.target.expectedWindow,
-                                              layout: fixture.visibleFrame, original: fixture.parkFrame,
-                                              parkOrigin: fixture.parkFrame.origin, minimumHeight: 1, incoming: true)
-        flight.liveSlide = LiveWorkspaceSlide(members: [member], viewport: monitor.visibleFrame)
+                                              layout: panel.frame, original: fixture.parkFrame,
+                                              parkOrigin: fixture.parkFrame.origin, incoming: true)
+        // The panel's drawing transform can still be unpublished immediately after orderFront.
+        let deadline = ContinuousClock.now + .seconds(1)
+        repeat {
+            flight.liveSlide = LiveWorkspaceSlide(members: [member], viewport: display, dockDisplay: display,
+                                                  destinationOffset: .init(dx: 0, dy: 1), physicalMoves: .init(available: { true }))
+            if flight.liveSlide?.followsDisplayLink == true { break }
+            try await Task.sleep(for: .milliseconds(10))
+        } while ContinuousClock.now < deadline
+        XCTAssertEqual(flight.liveSlide?.members.map(\.token), [fixture.token])
         swipe.install(flight, after: nil)
         await Self.sendFrameEvent(fixture, observedFrame: fixture.visibleFrame)
         XCTAssertEqual(controller.axManager.verifiedParkFrame(for: fixture.token.windowId), fixture.parkFrame)
@@ -2261,7 +2277,7 @@ final class DurableParkTests: XCTestCase {
         }
     }
 
-    private static func parkDriftFixture() throws -> ParkDriftFixture {
+    private static func parkDriftFixture(windowId: Int = 963_102) throws -> ParkDriftFixture {
         let controller = controller()
         let monitor = monitor()
         let manager = controller.workspaceManager
@@ -2274,8 +2290,8 @@ final class DurableParkTests: XCTestCase {
             pid: 963_001, windowId: 963_101, to: activeId
         )
         XCTAssertTrue(manager.setManagedFocus(active, in: activeId))
-        let axRef = AXWindowRef(element: AXUIElementCreateApplication(963_002), windowId: 963_102)
-        let token = manager.addWindow(axRef, pid: 963_002, windowId: 963_102, to: inactiveId)
+        let axRef = AXWindowRef(element: AXUIElementCreateApplication(963_002), windowId: windowId)
+        let token = manager.addWindow(axRef, pid: 963_002, windowId: windowId, to: inactiveId)
         let hidden = HiddenState(
             proportionalPosition: CGPoint(x: 0.25, y: 0.5),
             referenceMonitorId: monitor.id,

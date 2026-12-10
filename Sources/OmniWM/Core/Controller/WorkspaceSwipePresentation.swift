@@ -19,6 +19,8 @@ final class WorkspaceSwipePresentation {
     private var latestSerial = 0
     private var latestGestureMonitorId: Monitor.ID?
     private var focusOwed = false
+    private var deferredQueueFocus: (serial: Int, intent: IntentID?)?
+    var replayingSwitches: (monitorId: Monitor.ID, remaining: ArraySlice<PendingSwitch>)?
     var previews: [Monitor.ID: WorkspaceSwipePreview] = [:]
     var unclaimedPreview: WorkspaceSwipePreview?
     let previewFactory: (@MainActor (WMController) -> WorkspaceSwipePreview)?
@@ -130,7 +132,7 @@ final class WorkspaceSwipePresentation {
                     let flight = Flight(preparation: deferred, destination: Workspace(id: target.id, items: []), axis: axis,
                                         cumulative: cumulative, isNext: isNext, timestamp: timestamp,
                                         recognitionMovement: recognitionMovement, directTouch: directTouch, captureFree: true)
-                    captureFreeContact = (flight, false)
+                    captureFreeContact = (flight, true)
                     predecessor.motion.expediteLanding(at: mediaTimeProvider())
                 }
                 return true
@@ -211,9 +213,21 @@ final class WorkspaceSwipePresentation {
         return true
     }
 
-    func resumeContact(on monitorId: Monitor.ID) {
+    func resumeContact(on monitorId: Monitor.ID, afterPlacement: Bool = false) {
         guard let contact = captureFreeContact, contact.canAnimate, contact.flight.preparation.monitor.id == monitorId,
-              flights[monitorId] == nil, participantsAreCurrent(contact.flight) else { return }
+              flights[monitorId] == nil else { return }
+        if afterPlacement {
+            // During a preceding switch the projected workspaces may be empty or
+            // parked. Resolve them once ownership transfers, preserving finger travel.
+            let monitor = contact.flight.preparation.monitor
+            guard let source = makeWorkspace(contact.flight.preparation.source.id, monitor: monitor, active: true, liveFrames: false),
+                  let destination = makeWorkspace(contact.flight.destination.id, monitor: monitor, active: false) else {
+                captureFreeContact = (contact.flight, false)
+                return
+            }
+            contact.flight.refreshGeometry(source: source, destination: destination)
+        }
+        guard participantsAreCurrent(contact.flight) else { return }
         // Try once per contact. A rejected window set can still commit or cancel on release.
         captureFreeContact = (contact.flight, false)
         if beginLiveSlide(contact.flight) { captureFreeContact = nil }
@@ -259,8 +273,7 @@ final class WorkspaceSwipePresentation {
     func liveRendererInterrupted(_ flight: Flight, reason: String) {
         guard isCurrent(flight), let slide = flight.liveSlide, !flight.committing else { return }
         if flight.motion.target == 1 {
-            // An AX renderer can fail halfway through a write. Restore its windows
-            // before ordinary layout performs the committed switch.
+            // Restore the interrupted slide before layout performs the committed switch.
             finishLiveSlide(slide)
             flight.liveSlide = nil
             commit(flight)
@@ -400,6 +413,11 @@ extension WorkspaceSwipePresentation {
 
     func install(_ flight: Flight, after predecessor: Flight?, tracksGesture: Bool = true) {
         let monitor = flight.preparation.monitor
+        // A queued live slide can front its destination inside beginLiveSlide,
+        // before control returns to the queue.
+        if let replayingSwitches, replayingSwitches.monitorId == monitor.id {
+            flight.pendingSwitches.append(contentsOf: replayingSwitches.remaining)
+        }
         refreshController?.stopScrollAnimation(for: monitor.displayId)
         refreshController?.stopDwindleAnimation(for: monitor.displayId)
         if let predecessor {
@@ -437,6 +455,7 @@ extension WorkspaceSwipePresentation {
     func cancelAll(reason: String) {
         captureFreeContact = nil
         focusOwed = false
+        deferredQueueFocus = nil
         for flight in Array(flights.values) {
             cancel(flight, reason: reason, settlingFocus: false)
         }
@@ -464,6 +483,7 @@ extension WorkspaceSwipePresentation {
         }
         flight.liveSlide = nil
         flights[monitorId] = nil
+        refreshController?.resumeDeferredSwipeLayout(on: monitorId, committed: flight.committing)
         restoreFocusIfSlideAborted(flight)
         flight.handoff?.cancel()
         flight.settlement?.onChange = nil
@@ -516,6 +536,7 @@ extension WorkspaceSwipePresentation {
             cancel(flight, reason: "superseded")
             return
         }
+        guard isCurrent(flight) else { return }
         // An interrupted spring has no final image to preserve. During a normal
         // landing keep each window at its last visible position until it is placed.
         if let slide = flight.liveSlide, slide.followsDisplayLink, abs(1 - flight.progress) > 0.025 {
@@ -535,6 +556,7 @@ extension WorkspaceSwipePresentation {
         settlement.onChange = { [weak self] in self?.checkSettlement() }
         controller.axManager.workspaceFrameSettlements.append(settlement)
         controller.workspaceNavigationHandler.saveNiriViewportState(for: flight.preparation.source.id)
+        guard isCurrent(flight) else { return }
         if let slide = flight.liveSlide, let landing = slide.beginLanding() {
             flight.landingTask = Task { [weak self, weak flight] in
                 await landing.value
@@ -551,10 +573,12 @@ extension WorkspaceSwipePresentation {
             cancel(flight, reason: "commit-failed")
             return
         }
+        // Workspace activation synchronously invalidates the world and may
+        // have retired this flight before returning.
+        guard isCurrent(flight) else { return }
         if flight.captureFree { settleTabRails(for: flight) }
         flight.liveSlide?.finishHostedWindows(committed: true)
         if let slide = flight.liveSlide {
-            slide.adoptPlacedWindows(in: controller, destination: flight.destination)
             if !slide.followsDisplayLink { flight.liveSlide = nil }
         }
         trace(takesFocus ? "committed" : "committed-background", progress: flight.progress, for: flight)
@@ -567,8 +591,10 @@ extension WorkspaceSwipePresentation {
             cancel(flight, reason: "placement-invalidated")
             runPendingSwitches(after: flight)
         }
-        if takesFocus {
+        let defersFocus = takesFocus && flight.captureFree && !flight.pendingSwitches.isEmpty
+        if takesFocus && !defersFocus {
             focusOwed = false
+            deferredQueueFocus = nil
             controller.workspaceNavigationHandler.commitWorkspaceTransitionFocusHandoff(
                 targetWorkspaceId: flight.destination.id, monitor: monitor, startScrollAnimation: false,
                 focusOrigin: flight.focusOrigin,
@@ -577,7 +603,12 @@ extension WorkspaceSwipePresentation {
                 placementSubmitted: placementSubmitted, placementInvalidated: placementInvalidated
             )
         } else {
-            focusOwed = flights.values.contains { $0.serial > flight.serial }
+            if defersFocus {
+                deferredQueueFocus = (flight.serial, controller.intentLedger.newestFocusIntentId())
+                focusOwed = true
+            } else {
+                focusOwed = flights.values.contains { $0.serial > flight.serial }
+            }
             refreshController.stopScrollAnimation(for: monitor.displayId)
             refreshController.commitWorkspaceTransition(
                 postLayout: placementSubmitted, postLayoutInvalidated: placementInvalidated
@@ -594,6 +625,7 @@ extension WorkspaceSwipePresentation {
 
     func focusIncomingWindow(for flight: Flight) {
         guard let controller, isCurrent(flight), flight.serial == latestSerial,
+              flight.pendingSwitches.isEmpty,
               flight.liveSlide?.followsDisplayLink == true, flight.earlyFocus == nil,
               controller.intentLedger.activeManagedRequest == nil,
               controller.workspaceManager.systemModalFocusToken == nil,
@@ -601,6 +633,7 @@ extension WorkspaceSwipePresentation {
               controller.workspaceManager.workspace(for: source) == flight.preparation.source.id,
               let target = flight.focusedWindow?.id
               ?? controller.workspaceManager.resolveWorkspaceFocusToken(in: flight.destination.id),
+              flight.liveSlide?.isHoldingOffscreen(target) != true,
               let item = flight.destination.items.first(where: { $0.token == target }),
               let entry = controller.workspaceManager.entry(for: item.handle),
               entry.axRef == nil || flight.liveSlide?.membersByWindowId[target.windowId]?.token == target,
@@ -674,8 +707,26 @@ extension WorkspaceSwipePresentation {
         settleOwedFocus(on: monitor)
     }
 
+    func finishDeferredQueueFocus(after flight: Flight, replaced: Bool) {
+        guard let deferred = deferredQueueFocus, deferred.serial == flight.serial else { return }
+        deferredQueueFocus = nil
+        let monitor = flight.preparation.monitor
+        guard let controller, latestGestureMonitorId == monitor.id, latestSerial == flight.serial else { return }
+        focusOwed = false
+        guard !replaced, controller.workspaceManager.activeWorkspace(on: monitor.id)?.id == flight.destination.id,
+              controller.intentLedger.newestFocusIntentId() == deferred.intent else { return }
+        // The remaining requests went stale. The last workspace actually reached
+        // still needs its usual focus handoff, including an explicit selection.
+        controller.workspaceNavigationHandler.commitWorkspaceTransitionFocusHandoff(
+            targetWorkspaceId: flight.destination.id, monitor: monitor, startScrollAnimation: false,
+            focusOrigin: flight.focusOrigin, preferredWindow: flight.focusedWindow,
+            previouslyFronted: flight.earlyFocus?.target
+        )
+    }
+
     private func settleOwedFocus(on monitor: Monitor) {
         focusOwed = false
+        deferredQueueFocus = nil
         guard let controller, let workspace = controller.workspaceManager.activeWorkspaceOrFirst(on: monitor.id)
         else { return }
         trace("focus-owed")

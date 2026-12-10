@@ -81,7 +81,8 @@ extension LayoutRefreshController {
         for workspaceId in activeWorkspaceIds {
             guard let monitor = controller.workspaceManager.monitor(for: workspaceId) else { continue }
             for entry in controller.workspaceManager.floatingEntries(in: workspaceId) {
-                guard let frame = workspaceInactiveFloatingRestoreFrame(for: entry, monitor: monitor) else { continue }
+                guard let frame = workspaceInactiveFloatingRestoreFrame(for: entry, monitor: monitor),
+                      !deferLayoutDuringSwipe(for: entry.token) else { continue }
                 controller.workspaceManager.setHiddenState(nil, for: entry.token)
                 restoredCount += 1
                 guard let axRef = entry.axRef else {

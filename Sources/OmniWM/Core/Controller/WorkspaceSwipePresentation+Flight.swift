@@ -32,8 +32,8 @@ extension WorkspaceSwipePresentation {
     }
 
     final class Flight {
-        let preparation: Preparation
-        let destination: Workspace
+        private(set) var preparation: Preparation
+        private(set) var destination: Workspace
         let axis: WorkspaceSwipeAxis
         let isNext: Bool
         let captureFree: Bool
@@ -117,6 +117,12 @@ extension WorkspaceSwipePresentation {
                     SwipeEvent(delta: $0.delta * (cumulative < 0 ? -1 : 1), timestamp: $0.timestamp)
                 }, includeRecognitionDistance: directTouch || captureFree
             )
+        }
+
+        func refreshGeometry(source: Workspace, destination: Workspace) {
+            preparation = Preparation(monitor: preparation.monitor, frame: preparation.frame, source: source,
+                                      previous: isNext ? nil : destination, next: isNext ? destination : nil)
+            self.destination = destination
         }
 
         var stride: CGFloat {

@@ -72,6 +72,7 @@ enum TrackpadScrollTrace {
         )
         case workspaceFallback(cumulative: Double, velocity: Double, allowFlick: Bool, fired: Bool)
         case workspaceHandoff(windowId: UInt32, incoming: Bool, coverage: Double, expected: CGRect, observed: CGRect)
+        case workspaceMove(windowId: UInt32, action: String, origin: CGPoint)
         case overviewMotion(action: String, progress: Double, velocity: Double, target: Double? = nil)
         case overviewScroll(
             phase: UInt, momentum: UInt, precise: Bool, state: String, suppressed: Bool,
@@ -107,6 +108,8 @@ enum TrackpadScrollTrace {
         case let .workspaceHandoff(windowId, incoming, coverage, expected, observed):
             "workspace-handoff win=\(windowId) side=\(incoming ? "incoming" : "outgoing")"
                 + " coverage=\(decimal(coverage)) expected=\(expected) observed=\(observed)"
+        case let .workspaceMove(windowId, action, origin):
+            "workspace-move win=\(windowId) action=\(action) origin=\(origin)"
         case let .workspaceFallback(cumulative, velocity, allowFlick, fired):
             "workspace-fallback cumulative=\(cumulative) velocityUnits=\(velocity) allowFlick=\(allowFlick) fired=\(fired)"
         case let .overviewMotion(action, progress, velocity, target):

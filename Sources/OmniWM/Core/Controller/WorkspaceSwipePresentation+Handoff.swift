@@ -85,32 +85,42 @@ extension WorkspaceSwipePresentation {
 
     func windowFrameChanged(_ windowId: UInt32) {
         if retiredSlideWindows.keys.contains(where: { $0.windowId == Int(windowId) }) { scheduleSlideAudit() }
-        for flight in flights.values where flight.handoff?.windowIds.contains(windowId) == true {
+        // Live handoffs already have a read in flight or a retry scheduled.
+        for flight in flights.values where !flight.captureFree && flight.handoff?.windowIds.contains(windowId) == true {
             readHandoffGeometry(flight)
         }
     }
 
     private func readHandoffGeometry(_ flight: Flight) {
         guard let handoff = flight.handoff else { return }
+        // Dock moves can publish after placement without an AX notification. Keep
+        // one read loop per live handoff, bounded by the existing handoff deadline.
         handoff.readback?.cancel()
+        let ids = handoff.windowIds
         handoff.readback = Task { [weak self, weak flight] in
-            let windows = try? await self?.handoffWindowInfo(handoff.windowIds)
-            guard !Task.isCancelled, let self, let flight else { return }
-            guard let windows else {
-                finishHandoff(flight, confirmed: false)
-                return
-            }
-            let shortfalls = handoff.shortfalls(in: windows)
-            guard !shortfalls.isEmpty else {
-                finishHandoff(flight, confirmed: true)
-                return
-            }
-            if !handoff.reportedWaiting {
-                handoff.reportedWaiting = true
-                trace("handoff-waiting", progress: flight.progress)
-            }
-            if TrackpadScrollTrace.shared.isActive {
-                for shortfall in shortfalls { TrackpadScrollTrace.record(shortfall) }
+            var delay = Duration.milliseconds(8)
+            while !Task.isCancelled {
+                let windows = try? await self?.handoffWindowInfo(ids)
+                guard !Task.isCancelled, let self, let flight, isCurrent(flight) else { return }
+                guard let windows else {
+                    finishHandoff(flight, confirmed: false)
+                    return
+                }
+                let shortfalls = handoff.shortfalls(in: windows)
+                guard !shortfalls.isEmpty else {
+                    finishHandoff(flight, confirmed: true)
+                    return
+                }
+                if !handoff.reportedWaiting {
+                    handoff.reportedWaiting = true
+                    trace("handoff-waiting", progress: flight.progress)
+                }
+                if TrackpadScrollTrace.shared.isActive {
+                    for shortfall in shortfalls { TrackpadScrollTrace.record(shortfall) }
+                }
+                guard flight.captureFree else { return }
+                do { try await Task.sleep(for: delay) } catch { return }
+                delay = min(delay * 2, .milliseconds(32))
             }
         }
     }

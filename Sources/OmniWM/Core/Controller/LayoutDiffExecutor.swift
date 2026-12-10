@@ -55,7 +55,8 @@ final class LayoutDiffExecutor {
         var terminalRecoveryFrameUpdates: [AXFrameApplicationTarget] = []
 
         for change in changes {
-            guard let (axRef, isNativeFullscreen) = controller.workspaceManager.withEntry(change.token, {
+            guard !refreshController.deferLayoutDuringSwipe(for: change.token),
+                  let (axRef, isNativeFullscreen) = controller.workspaceManager.withEntry(change.token, {
                       ($0.axRef, $0.layoutReason == .nativeFullscreen)
                   }),
                   !isNativeFullscreen

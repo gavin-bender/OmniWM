@@ -7,6 +7,45 @@ import XCTest
 
 @MainActor
 final class LiveWorkspaceSlideCompositorTests: XCTestCase {
+    func testMenuBarClampRetriesLatestOriginOnceWithoutResizing() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let frame = CGRect(x: screen.frame.midX, y: screen.visibleFrame.maxY - 160, width: 240, height: 160)
+        let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(100))
+        let id = panel.windowNumber
+        let member = LiveWorkspaceSlide.Member(
+            token: .init(pid: getpid(), windowId: id),
+            window: .init(element: AXUIElementCreateApplication(getpid()), windowId: id),
+            layout: frame, original: frame, parkOrigin: frame.origin, incoming: false
+        )
+        // Leave the real panel pinned to the menu bar despite accepting the move.
+        var submitted: [CGPoint] = []
+        let transport = LiveWorkspaceSlide.PhysicalMoves(available: { true }, submit: { moves in
+            for index in moves.indices {
+                submitted.append(moves[index].target)
+                moves[index].accepted = true
+            }
+        })
+        let slide = LiveWorkspaceSlide(members: [member], viewport: screen.visibleFrame, dockDisplay: screen.frame,
+                                       destinationOffset: .init(dx: 0, dy: 1), physicalMoves: transport)
+        for dy: CGFloat in [45, 75, 45] {
+            let count = submitted.count
+            XCTAssertTrue(slide.update(source: .init(dx: 0, dy: dy), destination: .zero))
+            slide.correctTitleBarClamp(UInt32(id))
+            slide.correctTitleBarClamp(UInt32(id))
+            let target = ScreenCoordinateSpace.toWindowServer(rect: frame.offsetBy(dx: 0, dy: dy)).origin
+            XCTAssertEqual(Array(submitted.dropFirst(count)), [target, target])
+        }
+        _ = slide.restore(keepingIncomingPlacement: false) { _ in XCTFail("Unexpected restore failure") }
+        let count = submitted.count
+        slide.correctTitleBarClamp(UInt32(id))
+        XCTAssertEqual(submitted.count, count)
+        XCTAssertEqual(panel.frame.size, frame.size)
+    }
+
     func testInteractiveSlideRetriesAbsoluteMovesForUnusualAspectRatios() async throws {
         _ = NSApplication.shared
         let display = try XCTUnwrap(NSScreen.main).frame
@@ -21,7 +60,7 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         let member = LiveWorkspaceSlide.Member(
             token: .init(pid: getpid(), windowId: id),
             window: .init(element: AXUIElementCreateApplication(getpid()), windowId: id),
-            layout: panel.frame, original: panel.frame, parkOrigin: panel.frame.origin, minimumHeight: 1, incoming: false
+            layout: panel.frame, original: panel.frame, parkOrigin: panel.frame.origin, incoming: false
         )
         var submissions = 0
         let transport = LiveWorkspaceSlide.PhysicalMoves(available: { true }, submit: { moves in
@@ -45,6 +84,62 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         XCTAssertEqual(SkyLight.shared.currentWindowBounds(UInt32(id)), ScreenCoordinateSpace.toWindowServer(rect: member.original))
     }
 
+    func testDelayedVisibleMovesRevealAndOneFailingWindowDoesNotStopItsNeighbor() async throws {
+        _ = NSApplication.shared
+        let display = try XCTUnwrap(NSScreen.main).frame
+        let frame = CGRect(x: display.midX, y: display.midY, width: 180, height: 107)
+        let panels = (0..<2).map { _ in
+            NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        }
+        panels.forEach { $0.orderFrontRegardless() }
+        defer { panels.forEach { $0.orderOut(nil) } }
+        try await Task.sleep(for: .milliseconds(50))
+        let members = panels.map { panel in
+            LiveWorkspaceSlide.Member(
+                token: .init(pid: getpid(), windowId: panel.windowNumber),
+                window: .init(element: AXUIElementCreateApplication(getpid()), windowId: panel.windowNumber),
+                layout: frame, original: panel.frame, parkOrigin: .init(x: display.maxX - 1, y: frame.minY), incoming: true
+            )
+        }
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let owner = NativeParkedWindows.Owner(pid: getpid(), launchDate: Date())
+        let parks = NativeParkedWindows(defaults: defaults, owner: { _ in owner }, orderedIn: { _ in true },
+                                        order: { _, _ in true }, available: { true })
+        parks.start()
+        defer { parks.stop() }
+        let healthy = UInt32(panels[0].windowNumber)
+        var submitted: [CGPoint] = []
+        let transport = LiveWorkspaceSlide.PhysicalMoves(available: { true }, submit: { moves in
+            for index in moves.indices where moves[index].window == healthy {
+                submitted.append(moves[index].target)
+                moves[index].accepted = true
+            }
+        })
+        let away = CGVector(dx: display.width * 1.1, dy: 0)
+        let slide = LiveWorkspaceSlide(members: members, viewport: display, dockDisplay: display,
+                                       destinationOffset: away, nativeParks: parks, physicalMoves: transport)
+        XCTAssertTrue(slide.update(source: .zero, destination: away))
+        XCTAssertTrue(slide.isHoldingOffscreen(members[0].token))
+        for dx: CGFloat in [60, 50, 40, 30] {
+            XCTAssertTrue(slide.update(source: .zero, destination: .init(dx: dx, dy: 0)))
+        }
+        XCTAssertTrue(slide.isHoldingOffscreen(members[0].token))
+        XCTAssertGreaterThanOrEqual(submitted.count, 5)
+        let late = try XCTUnwrap(submitted.dropFirst().first)
+        XCTAssertTrue(SkyLight.shared.moveWindow(healthy, to: late))
+        try await Task.sleep(for: .milliseconds(20))
+        XCTAssertTrue(slide.update(source: .zero, destination: .init(dx: 20, dy: 0)))
+        XCTAssertFalse(slide.isHoldingOffscreen(members[0].token))
+        XCTAssertTrue(slide.isHoldingOffscreen(members[1].token))
+        XCTAssertEqual(SkyLight.shared.currentWindowBounds(healthy)?.size, frame.size)
+        XCTAssertTrue(slide.update(source: .zero, destination: .init(dx: 0, dy: 3)))
+        await slide.beginLanding()?.value
+        XCTAssertEqual(submitted.last, ScreenCoordinateSpace.toWindowServer(rect: frame).origin)
+        _ = slide.restore(keepingIncomingPlacement: true) { _ in }
+    }
+
     func testPartialGestureWithUnavailableCompositorKeepsWindowAndCreatesNoOverlay() throws {
         _ = NSApplication.shared
         let display = try XCTUnwrap(NSScreen.main).frame
@@ -57,7 +152,7 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         let member = LiveWorkspaceSlide.Member(
             token: .init(pid: getpid(), windowId: id),
             window: .init(element: AXUIElementCreateApplication(getpid()), windowId: id),
-            layout: panel.frame, original: panel.frame, parkOrigin: frame.origin, minimumHeight: 1, incoming: false
+            layout: panel.frame, original: panel.frame, parkOrigin: frame.origin, incoming: false
         )
         let visible = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
         let slide = LiveWorkspaceSlide(members: [member], viewport: display, dockDisplay: display,
@@ -89,20 +184,26 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         let starts = panels.map { ScreenCoordinateSpace.toWindowServer(rect: $0.frame).origin }
         var serial: [Double] = []
         var batched: [Double] = []
+        var enqueued: [Double] = []
+        enum Path: Int, CaseIterable { case serial, batch, enqueue }
         for step in 0..<16 {
-            // Alternate the order so neither path always follows a pending frame.
-            for batch in [step.isMultiple(of: 2), !step.isMultiple(of: 2)] {
+            for path in Path.allCases {
                 var moves = zip(panels, starts).map { panel, start in
                     OmniWMPhysicalSlideMove(window: UInt32(panel.windowNumber),
-                        target: CGPoint(x: start.x, y: start.y + CGFloat(step + (batch ? 24 : 0))), accepted: false)
+                        target: CGPoint(x: start.x, y: start.y + CGFloat(step + path.rawValue * 24)), accepted: false)
                 }
                 let count = moves.count
                 let start = ProcessInfo.processInfo.systemUptime
-                if batch {
+                switch path {
+                case .enqueue:
+                    omniwm_dock_slide_enqueue_windows(&moves, count)
+                    enqueued.append(ProcessInfo.processInfo.systemUptime - start)
+                    XCTAssertTrue(moves.allSatisfy(\.accepted))
+                case .batch:
                     omniwm_dock_slide_move_windows(&moves, count)
                     batched.append(ProcessInfo.processInfo.systemUptime - start)
                     XCTAssertTrue(moves.allSatisfy(\.accepted))
-                } else {
+                case .serial:
                     for move in moves { XCTAssertTrue(omniwm_dock_slide_move_window(move.window, move.target)) }
                     serial.append(ProcessInfo.processInfo.systemUptime - start)
                 }
@@ -114,11 +215,12 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
                     try await Task.sleep(for: .milliseconds(2))
                 }
                 for move in moves {
-                    XCTAssertEqual(SkyLight.shared.currentWindowBounds(move.window)?.origin, move.target)
+                    XCTAssertEqual(SkyLight.shared.currentWindowBounds(move.window),
+                                   CGRect(origin: move.target, size: CGSize(width: 64, height: 64)))
                 }
             }
         }
-        print("Eight-window median submission time (ms): serial \(serial.sorted()[8] * 1000), batch \(batched.sorted()[8] * 1000)")
+        print("Eight-window median submission time (ms): serial \(serial.sorted()[8] * 1000), batch \(batched.sorted()[8] * 1000), enqueue \(enqueued.sorted()[8] * 1000)")
     }
 
     func testHorizontalDockMovesPreserveWindowSizeAndRejectOtherAxes() async throws {
@@ -169,7 +271,7 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         let member = LiveWorkspaceSlide.Member(
             token: .init(pid: getpid(), windowId: id),
             window: .init(element: AXUIElementCreateApplication(getpid()), windowId: id),
-            layout: frame, original: frame, parkOrigin: frame.origin, minimumHeight: 1, incoming: false
+            layout: frame, original: frame, parkOrigin: frame.origin, incoming: false
         )
         let distance = display.height * 1.1
         let bounds = WorkspaceSwipeMotion.progressBounds
@@ -232,7 +334,7 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         let member = LiveWorkspaceSlide.Member(
             token: .init(pid: getpid(), windowId: id),
             window: .init(element: AXUIElementCreateApplication(getpid()), windowId: id),
-            layout: layout, original: park, parkOrigin: park.origin, minimumHeight: 1, incoming: true
+            layout: layout, original: park, parkOrigin: park.origin, incoming: true
         )
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -300,7 +402,7 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
             LiveWorkspaceSlide.Member(token: .init(pid: getpid(), windowId: panel.windowNumber),
                                       window: AXWindowRef(element: AXUIElementCreateApplication(getpid()), windowId: panel.windowNumber),
                                       layout: frame, original: frame, parkOrigin: frame.origin,
-                                      minimumHeight: 1, incoming: index == 1)
+                                      incoming: index == 1)
         }
         let slide = LiveWorkspaceSlide(members: members, viewport: display, dockDisplay: display)
         XCTAssertTrue(slide.followsDisplayLink)
@@ -369,7 +471,7 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
                 return .init(token: WindowToken(pid: getpid(), windowId: panel.windowNumber),
                              window: AXWindowRef(element: element, windowId: panel.windowNumber),
                              layout: layout, original: panel.frame, parkOrigin: parkedOrigin(for: layout),
-                             minimumHeight: layout.height, incoming: incoming)
+                             incoming: incoming)
             }
             // The app owns its test panels. Reproduce the observed AX acknowledgement
             // before the new physical position is published by WindowServer.

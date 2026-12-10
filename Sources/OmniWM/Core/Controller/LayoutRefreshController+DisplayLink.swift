@@ -28,6 +28,10 @@ extension LayoutRefreshController {
 
     func getOrCreateDisplayLink(for displayId: CGDirectDisplayID) -> CADisplayLink? {
         if let existing = layoutState.displayLinksByDisplay[displayId] {
+            if workspaceSwipe.flights[.init(displayId: displayId)]?.captureFree == true,
+               let screen = NSScreen.screens.first(where: { $0.displayId == displayId }) {
+                preferNativeSwipeFrameRate(on: existing, screen: screen)
+            }
             return existing
         }
         if displayLinkCreationAllowedForTests?(displayId) == false {
@@ -38,6 +42,9 @@ extension LayoutRefreshController {
             return nil
         }
         let link = screen.displayLink(target: self, selector: #selector(displayLinkFired(_:)))
+        if workspaceSwipe.flights[.init(displayId: displayId)]?.captureFree == true {
+            preferNativeSwipeFrameRate(on: link, screen: screen)
+        }
         layoutState.displayLinksByDisplay[displayId] = link
         if var counters = performanceCounters {
             counters.displayLinksCreated &+= 1
@@ -49,6 +56,12 @@ extension LayoutRefreshController {
             performanceCounters = counters
         }
         return link
+    }
+
+    private func preferNativeSwipeFrameRate(on link: CADisplayLink, screen: NSScreen) {
+        let rate = Float(screen.maximumFramesPerSecond)
+        guard rate > 0 else { return }
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
     }
 
     private func handleScreenParametersChanged() {

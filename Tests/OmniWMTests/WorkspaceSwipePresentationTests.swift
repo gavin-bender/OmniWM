@@ -796,40 +796,6 @@ final class WorkspaceSwipePresentationTests: XCTestCase {
         }
     }
 
-    func testCaptureFreeMinimumHeightWindowWaitsUntilItFitsAtTopEdge() {
-        let viewport = CGRect(x: 0, y: 0, width: 800, height: 600)
-        let window = CGRect(x: 12, y: 0, width: 360, height: 600)
-        let park = CGPoint(x: 801, y: 0)
-        for offset in [0, 100, 240, 241, 350, 600, 350, 241, 240, 150, 0] {
-            let frame = LiveWorkspaceSlide.displayedFrame(
-                layout: window, offset: .init(dx: 0, dy: CGFloat(offset)), viewport: viewport,
-                parkOrigin: park, minimumHeight: 360
-            )
-            XCTAssertEqual(frame.origin == park, offset > 240)
-            XCTAssertGreaterThanOrEqual(frame.height, 360)
-        }
-    }
-
-    func testLiveWindowsShareNoPixelsAsTheyCrossTheTopEdgeInEitherDirection() {
-        let viewport = CGRect(x: 0, y: 0, width: 900, height: 700)
-        let window = CGRect(x: 12, y: 10, width: 420, height: 680)
-        let park = CGPoint(x: 901, y: 0)
-        for sign in [-1.0, 1.0] {
-            for step in 0 ... 20 {
-                let progress = Double(step) / 20
-                let source = LiveWorkspaceSlide.displayedFrame(
-                    layout: window, offset: .init(dx: 0, dy: sign * progress * 770), viewport: viewport, parkOrigin: park
-                )
-                let destination = LiveWorkspaceSlide.displayedFrame(
-                    layout: window, offset: .init(dx: 0, dy: sign * (progress - 1) * 770), viewport: viewport, parkOrigin: park
-                )
-                XCTAssertTrue(source.intersection(destination).intersection(viewport).isEmpty)
-                if step == 0 { XCTAssertEqual(source, window) }
-                if step == 20 { XCTAssertEqual(destination, window) }
-            }
-        }
-    }
-
     func testCaptureFreeModePreparesGestureWithoutCreatingPreviewSurfaces() throws {
         let (controller, swipe, monitor, source) = try fixture()
         controller.settings.captureFreeWorkspaceSwipes = true
@@ -2042,10 +2008,11 @@ final class WorkspaceSwipePresentationTests: XCTestCase {
 
     private func fixture(
         previewSurface: WorkspaceSwipePreview? = nil,
+        activateApp: @escaping (pid_t) -> Void = { _ in },
         mediaTimeProvider: @escaping () -> TimeInterval = { 1.4 }
     ) throws -> (WMController, WorkspaceSwipePresentation, Monitor, WorkspaceDescriptor.ID) {
         let controller = WMController(settings: makeSettings(), windowFocusOperations: WindowFocusOperations(
-            activateApp: { _ in }, focusSpecificWindow: { _, _, _ in }, raiseWindow: { _ in }
+            activateApp: activateApp, focusSpecificWindow: { _, _, _ in }, raiseWindow: { _ in }
         ))
         controller.motionPolicy.animationsEnabled = true
         controller.layoutRefreshController.displayLinkActivationForTests = { _ in true }
@@ -2199,5 +2166,144 @@ private final class OverlayCloseCounter: @unchecked Sendable {
 
     func increment() {
         lock.withLock { count += 1 }
+    }
+}
+
+extension WorkspaceSwipePresentationTests {
+    func testRapidLiveSwitchesOnlyFocusTheLastReachableWorkspace() throws {
+        for finalWindowClosed in [false, true] {
+            var now = 1.0
+            var activations: [pid_t] = []
+            let (controller, swipe, monitor, source) = try fixture(
+                activateApp: { activations.append($0) }, mediaTimeProvider: { now }
+            )
+            defer { swipe.cancelAll(reason: "test") }
+            controller.settings.captureFreeWorkspaceSwipes = true
+            controller.settings.slideWorkspaceSwitches = true
+            let manager = controller.workspaceManager
+            let third = try XCTUnwrap(manager.workspaceId(for: "3", createIfMissing: true))
+            manager.assignWorkspaceToMonitor(third, monitorId: monitor.id)
+            let refresh = controller.layoutRefreshController
+            refresh.resetState()
+            try LayoutRefreshTestSupport.withBlocked(controller, in: source, reason: .workspaceTransition) {
+                @MainActor func submitLayout() throws {
+                    let action = try XCTUnwrap(refresh.layoutState.pendingRefresh?.postLayoutActions.last)
+                    refresh.layoutState.pendingRefresh = nil
+                    XCTAssertTrue(action.isCurrent(using: manager))
+                    action.runIfCurrent(using: manager)
+                }
+                let navigation = controller.workspaceNavigationHandler
+                navigation.switchWorkspace(index: 1)
+                let first = try XCTUnwrap(swipe.flights[monitor.id])
+                navigation.switchWorkspace(index: 2)
+                if finalWindowClosed {
+                    let closed = WindowHandle(id: WindowToken(pid: 765_341, windowId: 765_342))
+                    swipe.enqueue(.init(target: source, isNext: false, focusOrigin: .pointerSelection,
+                                        focusedWindow: closed, fromSwipe: false), after: first)
+                } else {
+                    navigation.switchWorkspace(index: 0)
+                }
+                for destination in [first.destination.id, third] {
+                    now += 1
+                    swipe.tick(displayId: monitor.displayId, timestamp: now)
+                    XCTAssertEqual(manager.activeWorkspace(on: monitor.id)?.id, destination)
+                    try submitLayout()
+                    XCTAssertTrue(activations.isEmpty)
+                }
+                if !finalWindowClosed {
+                    now += 1
+                    swipe.tick(displayId: monitor.displayId, timestamp: now)
+                }
+                // On an empty workspace the regular focus handoff activates OmniWM.
+                try submitLayout()
+                XCTAssertEqual(activations, [getpid()])
+                XCTAssertEqual(manager.activeWorkspace(on: monitor.id)?.id, finalWindowClosed ? third : source)
+                XCTAssertNil(swipe.flights[monitor.id])
+            }
+        }
+    }
+
+    func testClosingWindowDuringLiveKeyboardSwitchPreservesQueuedReturn() async throws {
+        let (controller, swipe, monitor, source) = try fixture()
+        let manager = controller.workspaceManager
+        let second = try XCTUnwrap(manager.workspaceId(named: "2"))
+        controller.settings.captureFreeWorkspaceSwipes = true
+        controller.settings.slideWorkspaceSwitches = true
+        let panel = NSPanel(contentRect: Self.sourceFrame, styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        defer { swipe.cancelAll(reason: "test") }
+        let token = try XCTUnwrap(controller.shellAppWindowManager.admit(
+            panel, metadata: .init(appId: "swipe-test", title: "Window",
+                                   minimumSize: CGSize(width: 100, height: 100), admitsFloating: true), to: source
+        ))
+        defer { if manager.entry(for: token) != nil { panel.close() } }
+        let handle = try XCTUnwrap(manager.handle(for: token))
+        let destination = WorkspaceSwipePresentation.Workspace(id: second, items: [])
+        let flight = WorkspaceSwipePresentation.Flight(
+            preparation: .init(monitor: monitor, frame: monitor.visibleFrame,
+                               source: .init(id: source, items: [.init(handle: handle, frame: Self.sourceFrame)]),
+                               previous: nil, next: destination),
+            destination: destination, axis: .vertical, cumulative: 0, isNext: true,
+            timestamp: 1, recognitionMovement: nil, captureFree: true
+        )
+        flight.input = .keyboard
+        XCTAssertTrue(swipe.beginLiveSlide(flight, tracksGesture: false))
+        controller.workspaceNavigationHandler.switchWorkspace(index: 0)
+        XCTAssertEqual(flight.pendingSwitches.last?.target, source)
+
+        swipe.handoffWindowInfo = { _ in [:] }
+        panel.close()
+        XCTAssertNil(manager.entry(for: token))
+        swipe.handleInvalidation(workspaceId: source, domains: .layoutCommit)
+        XCTAssertNil(flight.liveSlide)
+        XCTAssertTrue(swipe.flights[monitor.id] === flight)
+        XCTAssertEqual(flight.phase, .waitingForPlacement)
+        XCTAssertEqual(manager.activeWorkspace(on: monitor.id)?.id, second)
+
+        swipe.didSubmitPlacement(flight)
+        let readback = try XCTUnwrap(flight.handoff?.readback)
+        await readback.value
+        let successor = try XCTUnwrap(swipe.flights[monitor.id])
+        XCTAssertFalse(successor === flight)
+        XCTAssertEqual(successor.destination.id, source)
+    }
+
+    func testLiveHandoffAdvancesQueuedReversalWhenGeometryPublishesWithoutAnotherNotification() async throws {
+        let (controller, swipe, monitor, active) = try fixture()
+        defer { swipe.cancelAll(reason: "test") }
+        controller.settings.captureFreeWorkspaceSwipes = true
+        controller.settings.slideWorkspaceSwitches = true
+        let previous = try XCTUnwrap(controller.workspaceManager.workspaceId(named: "2"))
+        let id: UInt32 = 764_942
+        let item = WorkspaceSwipePreview.Item(
+            handle: WindowHandle(id: WindowToken(pid: 764_941, windowId: Int(id))), frame: Self.sourceFrame
+        )
+        let flight = WorkspaceSwipePresentation.Flight(
+            preparation: .init(monitor: monitor, frame: monitor.visibleFrame,
+                               source: .init(id: previous, items: [item]), previous: nil, next: nil),
+            destination: .init(id: active, items: []), axis: .vertical, cumulative: 0, isNext: false,
+            timestamp: 1, recognitionMovement: nil, captureFree: true
+        )
+        flight.motion.animateToDestination(startTime: 1, motion: .enabled)
+        flight.phase = .waitingForPlacement
+        swipe.install(flight, after: nil, tracksGesture: false)
+        controller.workspaceNavigationHandler.switchWorkspace(index: 1)
+
+        let deadline = ManualSleeper()
+        swipe.handoffSleep = { try await deadline.sleep(for: $0) }
+        var reads = 0
+        swipe.handoffWindowInfo = { _ in
+            reads += 1
+            return [id: Self.windowInfo(id: id, appKitFrame: reads == 1 ? Self.sourceFrame : Self.parkedFrame)]
+        }
+        swipe.confirmHandoff(flight)
+        let readback = try XCTUnwrap(flight.handoff?.readback)
+        swipe.windowFrameChanged(id)
+        XCTAssertFalse(readback.isCancelled)
+        await readback.value
+
+        XCTAssertEqual(reads, 2)
+        XCTAssertEqual(swipe.flights[monitor.id]?.destination.id, previous)
     }
 }

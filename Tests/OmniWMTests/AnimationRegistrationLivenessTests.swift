@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
+import AppKit
 import CoreGraphics
 @testable import OmniWM
 import QuartzCore
@@ -8,6 +9,34 @@ import XCTest
 
 @MainActor
 final class AnimationRegistrationLivenessTests: XCTestCase {
+    func testCaptureFreeSwipeRequestsDisplayMaximumAndReleasesItAfterCancellation() throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let displayId = try XCTUnwrap(screen.displayId)
+        let monitor = makeMonitor(displayId: displayId)
+        let controller = WindowAdmissionTestSupport.controller()
+        let refresh = controller.layoutRefreshController
+        let source = WorkspaceSwipePresentation.Workspace(id: WorkspaceDescriptor.ID(), items: [])
+        let destination = WorkspaceSwipePresentation.Workspace(id: WorkspaceDescriptor.ID(), items: [])
+        let flight = WorkspaceSwipePresentation.Flight(
+            preparation: .init(monitor: monitor, frame: monitor.visibleFrame,
+                               source: source, previous: nil, next: destination),
+            destination: destination, axis: .vertical, cumulative: 0, isNext: true,
+            timestamp: 1, recognitionMovement: nil, captureFree: true
+        )
+        let swipe = refresh.workspaceSwipe
+        swipe.install(flight, after: nil)
+        let link = try XCTUnwrap(refresh.getOrCreateDisplayLink(for: displayId))
+        let rate = Float(screen.maximumFramesPerSecond)
+        XCTAssertEqual(link.preferredFrameRateRange.minimum, rate)
+        XCTAssertEqual(link.preferredFrameRateRange.maximum, rate)
+        link.preferredFrameRateRange = .default
+        XCTAssertTrue(refresh.getOrCreateDisplayLink(for: displayId) === link)
+        XCTAssertEqual(link.preferredFrameRateRange.preferred, rate)
+        swipe.cancel(flight, reason: "test")
+        XCTAssertEqual(link.preferredFrameRateRange.maximum, CAFrameRateRange.default.maximum)
+    }
+
     func testNiriTickRemovesRegistrationWhenControllerIsGone() {
         let handler = NiriLayoutHandler(controller: nil)
         let displayId: CGDirectDisplayID = 981_001

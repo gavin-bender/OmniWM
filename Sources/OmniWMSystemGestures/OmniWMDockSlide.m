@@ -2,6 +2,7 @@
 #import "OmniWMDockSlide.h"
 #import <Foundation/Foundation.h>
 #import <dlfcn.h>
+#import <errno.h>
 #import <fcntl.h>
 #import <libproc.h>
 #import <math.h>
@@ -13,13 +14,16 @@
 #import <unistd.h>
 
 // yabai-sb 2.1.45, osax/common.h and SAPayload. Connect only to the logged-in user's Dock.
-static int openDock(void) {
-    struct sockaddr_un addr = {.sun_family = AF_UNIX};
+static bool dockAddress(struct sockaddr_un *addr) {
+    *addr = (struct sockaddr_un){.sun_family = AF_UNIX};
     struct passwd *user = getpwuid(getuid());
-    if (!user || snprintf(addr.sun_path, sizeof(addr.sun_path), "/tmp/yabai-sa_%s.socket",
-                          user->pw_name) >= (int)sizeof(addr.sun_path)) return -1;
+    if (!user || snprintf(addr->sun_path, sizeof(addr->sun_path), "/tmp/yabai-sa_%s.socket",
+                          user->pw_name) >= (int)sizeof(addr->sun_path)) return false;
     struct stat st;
-    if (lstat(addr.sun_path, &st) || !S_ISSOCK(st.st_mode) || st.st_uid != getuid()) return -1;
+    return !lstat(addr->sun_path, &st) && S_ISSOCK(st.st_mode) && st.st_uid == getuid();
+}
+
+static int connectDock(const struct sockaddr_un *addr) {
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) return -1;
     int one = 1;
@@ -27,7 +31,7 @@ static int openDock(void) {
     socklen_t len = sizeof(peer);
     char path[PROC_PIDPATHINFO_MAXSIZE];
     if (fcntl(fd, F_SETFL, O_NONBLOCK) || setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one))
-        || connect(fd, (void *)&addr, sizeof(addr))
+        || connect(fd, (const struct sockaddr *)addr, sizeof(*addr))
         || getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &peer, &len)
         || proc_pidpath(peer, path, sizeof(path)) <= 0
         || strcmp(path, "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock")) {
@@ -35,6 +39,11 @@ static int openDock(void) {
         return -1;
     }
     return fd;
+}
+
+static int openDock(void) {
+    struct sockaddr_un addr;
+    return dockAddress(&addr) ? connectDock(&addr) : -1;
 }
 
 static bool reply(int fd, void *buf, size_t bytes) {
@@ -95,8 +104,8 @@ bool omniwm_dock_slide_geometry(uint32_t wid, CGRect *base, CGAffineTransform *t
     return false;
 }
 
-static int queueRequest(const void *request, size_t size) {
-    int fd = openDock();
+static int queueRequest(const struct sockaddr_un *addr, const void *request, size_t size) {
+    int fd = addr ? connectDock(addr) : openDock();
     if (fd >= 0 && write(fd, request, size) != (ssize_t)size) {
         close(fd);
         return -1;
@@ -115,7 +124,7 @@ bool omniwm_dock_order_parked_window(uint32_t window, bool visible) {
         int32_t order;
         uint32_t relative;
     } request = {17, 0x14, 1, window, visible ? -1 : 0, 0};
-    int fd = queueRequest(&request, sizeof(request));
+    int fd = queueRequest(NULL, &request, sizeof(request));
     if (fd < 0) return false;
     uint8_t ack;
     bool accepted = reply(fd, &ack, sizeof(ack)) && ack == 0;
@@ -125,16 +134,16 @@ bool omniwm_dock_order_parked_window(uint32_t window, bool visible) {
 
 // WINDOW_MOVE updates the physical origin in a single compositor operation. An
 // accepted request can precede WindowServer publication, so callers verify geometry.
-static int queueWindowMove(uint32_t window, CGPoint target) {
+static int queueWindowMove(const struct sockaddr_un *addr, uint32_t window, CGPoint target) {
     if (!isfinite(target.x) || !isfinite(target.y) || target.x < INT32_MIN || target.x > INT32_MAX
         || target.y < INT32_MIN || target.y > INT32_MAX) return -1;
     struct __attribute__((packed)) { uint16_t length; uint8_t opcode; uint32_t wid; int32_t x, y; }
         request = {13, 6, window, (int32_t)lround(target.x), (int32_t)lround(target.y)};
-    return queueRequest(&request, sizeof(request));
+    return queueRequest(addr, &request, sizeof(request));
 }
 
 static bool moveWindow(uint32_t window, CGPoint target, int timeoutMs) {
-    int fd = queueWindowMove(window, target);
+    int fd = queueWindowMove(NULL, window, target);
     if (fd < 0) return false;
     struct pollfd p = {.fd = fd, .events = POLLIN};
     uint8_t ack;
@@ -147,37 +156,88 @@ bool omniwm_dock_slide_move_window(uint32_t window, CGPoint target) {
     return moveWindow(window, target, 16);
 }
 
-// Queue every absolute move before waiting, so windows in a frame can move together.
-// A stalled reply shares the frame deadline with every other pending move.
-void omniwm_dock_slide_move_windows(OmniWMPhysicalSlideMove *moves, size_t count) {
-    if (!count) return;
-    struct pollfd *fds = calloc(count, sizeof(*fds));
-    size_t pending = 0;
-    for (size_t i = 0; i < count; ++i) {
-        moves[i].accepted = false;
-        if (!fds) continue;
-        fds[i].fd = queueWindowMove(moves[i].window, moves[i].target);
-        fds[i].events = POLLIN;
-        if (fds[i].fd >= 0) ++pending;
-    }
-    const uint64_t deadline = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 16000000;
+// All sockets in a submission share one deadline. Only synchronous callers
+// retain the moves buffer while the replies arrive.
+static void drainMoveReplies(struct pollfd *fds, size_t count, size_t pending, uint64_t deadline,
+                             OmniWMPhysicalSlideMove *moves) {
     while (pending) {
         uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         int timeout = now < deadline ? (int)((deadline - now + 999999) / 1000000) : 0;
-        if (poll(fds, (nfds_t)count, timeout) <= 0) break;
+        int ready = poll(fds, (nfds_t)count, timeout);
+        if (ready < 0 && errno == EINTR && now < deadline) continue;
+        if (ready <= 0) break;
         for (size_t i = 0; i < count; ++i) {
             if (!fds[i].revents) continue;
             uint8_t ack;
-            moves[i].accepted = read(fds[i].fd, &ack, 1) == 1 && (ack == 0 || ack == 3);
+            bool accepted = read(fds[i].fd, &ack, 1) == 1 && (ack == 0 || ack == 3);
+            if (moves) moves[i].accepted = accepted;
             close(fds[i].fd);
             fds[i].fd = -1;
             --pending;
         }
     }
-    for (size_t i = 0; fds && i < count; ++i) {
+    for (size_t i = 0; i < count; ++i) {
         if (fds[i].fd >= 0) close(fds[i].fd);
     }
     free(fds);
+}
+
+void omniwm_dock_slide_move_windows(OmniWMPhysicalSlideMove *moves, size_t count) {
+    if (!count) return;
+    for (size_t i = 0; i < count; ++i) moves[i].accepted = false;
+    struct sockaddr_un addr;
+    if (!dockAddress(&addr)) return;
+    struct pollfd *fds = calloc(count, sizeof(*fds));
+    if (!fds) return;
+    size_t pending = 0;
+    for (size_t i = 0; i < count; ++i) {
+        fds[i].fd = queueWindowMove(&addr, moves[i].window, moves[i].target);
+        fds[i].events = POLLIN;
+        if (fds[i].fd >= 0) ++pending;
+    }
+    drainMoveReplies(fds, count, pending, clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 16000000, moves);
+}
+
+void omniwm_dock_slide_enqueue_windows(OmniWMPhysicalSlideMove *moves, size_t count) {
+    if (!count) return;
+    for (size_t i = 0; i < count; ++i) moves[i].accepted = false;
+    struct sockaddr_un addr;
+    if (!dockAddress(&addr)) return;
+
+    // Keep a stalled Dock from consuming the process's descriptors. When full,
+    // leave the move unsubmitted so the next tick can retry the latest origin.
+    enum { maxPending = 128 };
+    static dispatch_queue_t replies;
+    static dispatch_semaphore_t slots;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        replies = dispatch_queue_create("com.barut.OmniWM.dock-slide-replies", DISPATCH_QUEUE_SERIAL);
+        slots = dispatch_semaphore_create(maxPending);
+    });
+    struct pollfd *fds = calloc(MIN(count, (size_t)maxPending), sizeof(*fds));
+    if (!fds) return;
+    size_t queued = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (dispatch_semaphore_wait(slots, DISPATCH_TIME_NOW) != 0) break;
+        int fd = queueWindowMove(&addr, moves[i].window, moves[i].target);
+        if (fd < 0) {
+            dispatch_semaphore_signal(slots);
+            continue;
+        }
+        fds[queued++] = (struct pollfd){.fd = fd, .events = POLLIN};
+        moves[i].accepted = true;
+    }
+    if (!queued) {
+        free(fds);
+        return;
+    }
+    // Submit inline in Dock connection order. Only the reads run asynchronously,
+    // so teardown and subsequent frames can never be overtaken by an old write.
+    uint64_t deadline = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 16000000;
+    dispatch_async(replies, ^{
+        drainMoveReplies(fds, queued, queued, deadline, NULL);
+        for (size_t i = 0; i < queued; ++i) dispatch_semaphore_signal(slots);
+    });
 }
 
 // A column scroll only changes X. Leave scaling effects, resizes and vertical

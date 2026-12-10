@@ -162,7 +162,7 @@ extension LayoutRefreshController {
         hiddenPlacementMonitors: [HiddenPlacementMonitorContext]? = nil,
         observedFrame: CGRect? = nil
     ) -> Bool {
-        guard let controller else { return false }
+        guard let controller, !deferLayoutDuringSwipe(for: entry.token) else { return false }
         if entry.target.hostedMetadata != nil {
             return hideHostedWindow(
                 entry,
@@ -230,6 +230,7 @@ extension LayoutRefreshController {
         requiresNativePark: Bool = false,
         trustsKnownFrames: Bool = false
     ) {
+        let targets = workspaceSwipe.flights.isEmpty ? targets : targets.filter { !deferLayoutDuringSwipe(for: $0.entry.token) }
         guard !targets.isEmpty, let controller else { return }
         if !isAnimationTick {
             primeFrames(for: targets) { trustsKnownFrames && controller.axManager.knownFrame(for: $0.windowId) != nil }

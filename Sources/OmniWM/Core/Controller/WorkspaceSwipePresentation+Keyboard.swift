@@ -81,13 +81,6 @@ extension WorkspaceSwipePresentation {
             return false
         }
         guard let preview else {
-            if queuedInput != nil {
-                // AX can still report a parking frame after the previous handoff.
-                // Read WindowServer geometry and move eligible windows directly.
-                if beginLiveSlide(flight, tracksGesture: false, positionOnly: true) { return true }
-                guard flights[monitorId] == nil, participantsAreCurrent(flight) else { return false }
-                if !flight.isKeyboard { return false }
-            }
             return beginLiveSlide(flight, tracksGesture: false)
         }
         guard predecessor != nil || showKeyboardPreview(preview, for: flight) else {

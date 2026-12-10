@@ -96,6 +96,7 @@ extension LayoutRefreshController {
     private func externalPositionPlans(_ plans: [WindowPositionPlan], hidingNative: Bool) -> [WindowPositionPlan] {
         guard let controller else { return [] }
         return plans.filter { plan in
+            guard !deferLayoutDuringSwipe(for: plan.entry.token) else { return false }
             guard plan.entry.axRef != nil else {
                 if !hidingNative { controller.shellAppWindowManager.setFrame(plan.frame, for: plan.entry.token) }
                 controller.shellAppWindowManager.setHidden(hidingNative, for: plan.entry.token)
@@ -163,7 +164,8 @@ extension LayoutRefreshController {
         let plans = externalPositionPlans(plans, hidingNative: true)
         guard !plans.isEmpty else { return }
         let movablePlans = movablePlans.filter {
-            !controller.workspaceManager.isWindowSuppressedByMacOS($0.entry.token) && $0.entry.axRef != nil
+            !deferLayoutDuringSwipe(for: $0.entry.token)
+                && !controller.workspaceManager.isWindowSuppressedByMacOS($0.entry.token) && $0.entry.axRef != nil
         }
 
         if animationTick {

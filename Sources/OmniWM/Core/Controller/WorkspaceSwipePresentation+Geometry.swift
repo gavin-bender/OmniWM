@@ -158,6 +158,9 @@ extension WorkspaceSwipePresentation {
         else { return false }
         for workspace in [flight.preparation.source, flight.destination] {
             guard controller.workspaceManager.monitor(for: workspace.id)?.id == monitor.id else { return false }
+            // Layout places the current workspace members during a live commit.
+            // A window that left the original slide cannot invalidate its queue.
+            if flight.captureFree && flight.committing { continue }
             for item in workspace.items {
                 guard item.handle.token == item.token,
                       let entry = controller.workspaceManager.entry(for: item.handle),

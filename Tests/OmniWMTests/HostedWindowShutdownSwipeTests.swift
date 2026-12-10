@@ -28,19 +28,45 @@ final class HostedWindowShutdownSwipeTests: XCTestCase {
                 monitor: monitor, frame: monitor.visibleFrame, source: source,
                 previous: incoming ? nil : destination, next: incoming ? destination : nil
             )
-            let flight = WorkspaceSwipePresentation.Flight(
-                preparation: preparation, destination: destination, axis: .horizontal,
-                cumulative: 0, isNext: incoming, timestamp: 1, recognitionMovement: nil, captureFree: true
-            )
+            func makeFlight() -> WorkspaceSwipePresentation.Flight {
+                .init(preparation: preparation, destination: destination, axis: .horizontal,
+                      cumulative: 0, isNext: incoming, timestamp: 1, recognitionMovement: nil, captureFree: true)
+            }
+            let flight = makeFlight()
             XCTAssertTrue(swipe.beginLiveSlide(flight))
             let slide = try XCTUnwrap(flight.liveSlide)
             let offset = CGVector(dx: 40, dy: 0)
             XCTAssertTrue(slide.update(source: offset, destination: offset))
             XCTAssertEqual(window.frame.minX, layout.minX + offset.dx)
             XCTAssertTrue(window.isVisible)
+            let refresh = fixture.controller.layoutRefreshController
+            let entry = try XCTUnwrap(fixture.world.entry(for: token))
+            let midSwipeFrame = window.frame
+            let conflictingFrame = midSwipeFrame.insetBy(dx: 12, dy: 24)
+            _ = LayoutDiffExecutor(refreshController: refresh).prepareFrameOnlyUpdates(
+                [.init(token: token, frame: conflictingFrame, forceApply: true)], controller: fixture.controller
+            )
+            let plan = LayoutRefreshController.WindowPositionPlan(entry: entry, frame: conflictingFrame)
+            refresh.applyPositionPlans([plan])
+            refresh.applyParkPositionPlans([plan], movablePlans: [plan], animationTick: true)
+            refresh.applyHides([.init(entry: entry, monitor: monitor, side: .right)], reason: .workspaceInactive,
+                               hiddenPlacementMonitors: [HiddenPlacementMonitorContext(monitor)])
+            XCTAssertEqual(window.frame, midSwipeFrame)
+            XCTAssertTrue(window.isVisible)
             swipe.cancel(flight, reason: "test")
+            XCTAssertFalse(refresh.deferLayoutDuringSwipe(for: token))
             XCTAssertEqual(window.frame, original)
             XCTAssertEqual(window.isVisible, !incoming)
+            if !incoming {
+                let interrupted = makeFlight()
+                XCTAssertTrue(swipe.beginLiveSlide(interrupted))
+                XCTAssertTrue(try XCTUnwrap(interrupted.liveSlide).update(source: offset, destination: offset))
+                XCTAssertTrue(fixture.controller.parkScratchpadWindow(entry, monitor: monitor))
+                XCTAssertFalse(swipe.hasPresentation)
+                XCTAssertEqual(window.frame, original)
+                XCTAssertFalse(window.isVisible)
+                XCTAssertEqual(fixture.world.hiddenState(for: token)?.reason, .scratchpad)
+            }
         }
     }
 

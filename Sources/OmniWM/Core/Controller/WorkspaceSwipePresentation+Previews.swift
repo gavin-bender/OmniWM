@@ -95,7 +95,7 @@ extension WorkspaceSwipePresentation {
         let flight = presentedFlight ?? self.flight
         let renderer: String
         if let slide = flight?.liveSlide {
-            renderer = slide.followsDisplayLink ? "dock" : (flight?.isKeyboard == true ? "accessibility" : "hosted")
+            renderer = slide.followsDisplayLink ? "dock" : "hosted"
         } else {
             renderer = controller?.settings.captureFreeWorkspaceSwipes == true ? "none" : "preview"
         }

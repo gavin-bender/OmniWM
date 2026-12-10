@@ -19,6 +19,9 @@ typedef struct {
 } OmniWMPhysicalSlideMove;
 
 void omniwm_dock_slide_move_windows(OmniWMPhysicalSlideMove *_Nonnull moves, size_t count);
+// For animation ticks. Accepted means submitted to Dock. Verify placement using
+// WindowServer geometry on subsequent ticks. Restoration uses move_windows.
+void omniwm_dock_slide_enqueue_windows(OmniWMPhysicalSlideMove *_Nonnull moves, size_t count);
 bool omniwm_dock_slide_available(void);
 bool omniwm_dock_order_parked_window(uint32_t window, bool visible);
 bool omniwm_dock_slide_move_window(uint32_t window, CGPoint target);

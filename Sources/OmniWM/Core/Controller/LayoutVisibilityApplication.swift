@@ -250,7 +250,8 @@ struct LayoutVisibilityApplication {
         if let cached = resolvedEntries[token] {
             return cached
         }
-        guard let entry = controller.workspaceManager.entry(for: token) else {
+        guard !refreshController.deferLayoutDuringSwipe(for: token),
+              let entry = controller.workspaceManager.entry(for: token) else {
             return nil
         }
         resolvedEntries[token] = entry

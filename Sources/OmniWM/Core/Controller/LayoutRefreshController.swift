@@ -83,6 +83,7 @@ import QuartzCore
 
     private(set) lazy var niriHandler = NiriLayoutHandler(controller: controller)
     lazy var workspaceSwipe = WorkspaceSwipePresentation(refreshController: self)
+    private var deferredSwipeDisplays: Set<Monitor.ID> = []
     private(set) lazy var dwindleHandler = DwindleLayoutHandler(controller: controller)
     private lazy var diffExecutor = LayoutDiffExecutor(refreshController: self)
 
@@ -93,6 +94,33 @@ import QuartzCore
     init(controller: WMController) {
         self.controller = controller
         super.init()
+    }
+
+    // A layout can finish while a swipe is presenting temporary window positions.
+    // Only the slide may write its participants until it hands them back for placement.
+    private func layoutOwner(for token: WindowToken) -> WorkspaceSwipePresentation.Flight? {
+        workspaceSwipe.flights.values.first { !$0.committing && $0.liveSlide?.ownsLayout(of: token) == true }
+    }
+
+    func deferLayoutDuringSwipe(for token: WindowToken) -> Bool {
+        guard let owner = layoutOwner(for: token) else { return false }
+        deferredSwipeDisplays.insert(owner.preparation.monitor.id)
+        return true
+    }
+
+    func cancelSwipeForScratchpadCommand(on token: WindowToken) {
+        guard let owner = layoutOwner(for: token) else { return }
+        workspaceSwipe.cancel(owner, reason: "scratchpad-command")
+    }
+
+    func resumeDeferredSwipeLayout(on monitorId: Monitor.ID, committed: Bool) {
+        layoutState.displayLinksByDisplay[monitorId.displayId]?.preferredFrameRateRange = .default
+        // A committed switch already runs a fresh layout. On cancellation,
+        // rebuild against the current workspace so stale frames can be discarded.
+        guard deferredSwipeDisplays.remove(monitorId) != nil, !committed,
+              let active = controller?.workspaceManager.activeWorkspaceOrFirst(on: monitorId)
+        else { return }
+        requestRelayout(reason: .staleLayoutPlan, affectedWorkspaceIds: [active.id])
     }
 
     func executeEffectPlan(_ plan: EffectPlan, generation: UInt64) -> Bool {

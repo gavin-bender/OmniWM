@@ -30,6 +30,7 @@ extension WMController {
         captureGeometry: Bool = true,
         admission: ScratchpadParkAdmission? = nil
     ) -> Bool {
+        layoutRefreshController.cancelSwipeForScratchpadCommand(on: entry.token)
         let logicalOnly = workspaceManager.isWindowSuppressedByMacOS(entry.token)
             || isManagedWindowSuspendedForNativeFullscreen(entry.token)
         if logicalOnly {
@@ -104,6 +105,7 @@ extension WMController {
         onRevealed: LayoutRefreshController.PostLayoutAction? = nil,
         revealGroupId: UInt64? = nil
     ) -> Bool {
+        layoutRefreshController.cancelSwipeForScratchpadCommand(on: entry.token)
         let entry = workspaceManager.entry(for: entry.token) ?? entry
         if entry.axRef != nil { axManager.markWindowActive(entry.windowId) }
 
