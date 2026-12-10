@@ -60,6 +60,43 @@ final class WorkspaceBarPanelPolicyTests: XCTestCase {
         XCTAssertEqual(island.panel.level, WorkspaceBarIslandPanel.topBarCeiling)
     }
 
+    func testNativeIslandBackdropCoversTheNativeMenuBackgroundAndPassesThroughClicks() {
+        let panel = WorkspaceBarPanel.defaultPanel()
+        let backdrop = WorkspaceBarNativeBackdrop(panel: panel)
+        defer { backdrop.close() }
+
+        XCTAssertGreaterThan(panel.level.rawValue, Int(CGWindowLevelForKey(.mainMenuWindow)))
+        XCTAssertEqual(panel.level, .statusBar)
+        XCTAssertTrue(panel.ignoresMouseEvents)
+        XCTAssertTrue(panel.isOpaque)
+    }
+
+    func testTransparentNativeIslandBackdropBlendsIntoTheDesktopOnlyAtTheBottomEdge() throws {
+        let screen = CGRect(x: 0, y: 0, width: 180, height: 120)
+        let band = CGRect(x: 0, y: 66, width: 180, height: 54)
+        let image = try XCTUnwrap(WorkspaceBarNativeBackdrop.render(
+            wallpaper: nil, screen: screen, band: band, scale: 2, style: .transparent, opacity: 0.3, dark: false
+        ))
+        let data = try XCTUnwrap(image.dataProvider?.data) as Data
+        XCTAssertEqual(image.alphaInfo, .premultipliedLast)
+        func alpha(at row: Int) -> UInt8 { data[row * image.bytesPerRow + 3] }
+
+        XCTAssertEqual(alpha(at: 0), 255)
+        XCTAssertEqual(alpha(at: image.height - 15), 255)
+        XCTAssertLessThan(alpha(at: image.height - 6), 255)
+        XCTAssertGreaterThan(alpha(at: image.height - 6), 0)
+        XCTAssertEqual(alpha(at: image.height - 1), 0)
+
+        let panel = WorkspaceBarPanel.defaultPanel()
+        let view = WorkspaceBarBackdropView(frame: band)
+        panel.contentView = view
+        panel.isOpaque = true
+        view.update(image, region: CGRect(x: 0, y: 0, width: 1, height: 1))
+        XCTAssertFalse(panel.isOpaque)
+        XCTAssertEqual(panel.backgroundColor, .clear)
+        panel.close()
+    }
+
     func testNativeIslandBackdropKeepsWallpaperAndUsesConfiguredColorAcrossTheRow() throws {
         let screen = CGRect(x: 110, y: -30, width: 90, height: 60)
         let band = CGRect(x: 110, y: 20, width: 90, height: 10)

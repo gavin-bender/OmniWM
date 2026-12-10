@@ -73,6 +73,8 @@ final class WorkspaceBarManager {
     var menuBarHold: MenuBarAutohideHold?
     let nativeMenuBarReveal = NativeMenuBarReveal()
     var monitorsYieldingToMenuBar: Set<Monitor.ID> = []
+    var nativeIslandMenuRevealDisplays: Set<Monitor.ID> = []
+    var nativeIslandMenuRevealMonitor: Monitor.ID?
     var overlayWindows: [Monitor.ID: Int] = [:]
     let overlayMonitor = NativeMenuBarReveal()
     var mouseMenuRevealMonitor: Monitor.ID?
@@ -291,6 +293,8 @@ final class WorkspaceBarManager {
         overlayWindows = [:]
         nativeMenuBarReveal.stop()
         monitorsYieldingToMenuBar = []
+        nativeIslandMenuRevealDisplays = []
+        nativeIslandMenuRevealMonitor = nil
         mouseMenuRevealMonitor = nil
         revealedMenuMonitors = []
         autoHideDelays.cancelAll()
@@ -337,7 +341,11 @@ final class WorkspaceBarManager {
             }
             applySplitLayout(split, resolved: resolved, instance: instance)
             if zones?.reservesDisplayCorners == true {
-                if instance.nativeBackdrop == nil { instance.nativeBackdrop = WorkspaceBarNativeBackdrop() }
+                if instance.nativeBackdrop == nil {
+                    let backdrop = WorkspaceBarNativeBackdrop()
+                    backdrop.overlayWindowNumber = overlayWindows[monitor.id]
+                    instance.nativeBackdrop = backdrop
+                }
                 refreshNativeBackdrop(for: instance)
             } else {
                 instance.nativeBackdrop?.close()

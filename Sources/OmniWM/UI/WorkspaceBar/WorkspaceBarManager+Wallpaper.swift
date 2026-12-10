@@ -50,13 +50,20 @@ final class WorkspaceBarWallpaperSamples {
 }
 
 extension WorkspaceBarManager {
-    func refreshNativeBackdrop(for instance: WorkspaceBarInstance) {
+    func refreshNativeBackdrop(for instance: WorkspaceBarInstance, wallpaperURL: URL? = nil) {
         guard let backdrop = instance.nativeBackdrop, let left = instance.primary.lastAppliedFrame,
               let right = instance.secondary?.lastAppliedFrame
         else { return }
         backdrop.update(instance: instance, left: left, right: right) {
             let monitor = instance.monitor
             let pixels = OverviewWallpaperCache.bucketedPixelSize(monitor.frame.width * monitor.backingScale)
+            // The desktop can still be transitioning after macOS accepts the new wallpaper.
+            if let wallpaperURL,
+               let image = nativeBackdropWallpapers.fileImage(for: monitor.displayId, maxPixelSize: pixels,
+                                                            sourceURL: wallpaperURL)
+            {
+                return image
+            }
             return nativeBackdropWallpapers.image(for: monitor.displayId, maxPixelSize: pixels)
         }
     }
@@ -95,9 +102,13 @@ extension WorkspaceBarManager {
         if shellHost.config.desktopThemeName != nil { scheduleWallpaperLayoutRefresh() }
     }
 
-    func wallpaperDidChange() {
-        wallpaperSamples?.images.removeAll()
-        invalidateNativeBackdrops()
+    func wallpaperDidChange(on display: CGDirectDisplayID, to url: URL) {
+        wallpaperSamples?.images.removeValue(forKey: display)
+        nativeBackdropWallpapers.invalidateCaptures()
+        if let instance = barsByMonitor[.init(displayId: display)], let backdrop = instance.nativeBackdrop {
+            backdrop.invalidateWallpaper()
+            refreshNativeBackdrop(for: instance, wallpaperURL: url)
+        }
         scheduleWallpaperLayoutRefresh()
     }
 

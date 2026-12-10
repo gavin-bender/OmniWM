@@ -140,6 +140,10 @@ extension WorkspaceBarManager {
 
     func applyVisibility(_ visible: Bool, on monitorId: Monitor.ID, pointer: CGPoint? = nil) {
         guard let instance = barsByMonitor[monitorId] else { return }
+        if nativeIslandMenuRevealMonitor == monitorId {
+            instance.applyVisibility(false)
+            return
+        }
         let islands = [instance.primary, instance.secondary].compactMap { $0 }
         let hasOpenWidget = hasOpenBarWidget(on: monitorId)
         instance.model.hasOpenWidget = hasOpenWidget

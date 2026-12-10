@@ -94,8 +94,8 @@ final class OverviewWallpaperCache {
         return context.makeImage()
     }
 
-    func fileImage(for displayId: CGDirectDisplayID, maxPixelSize: Int) -> CGImage? {
-        let url = desktopImageURL(displayId)
+    func fileImage(for displayId: CGDirectDisplayID, maxPixelSize: Int, sourceURL: URL? = nil) -> CGImage? {
+        let url = sourceURL ?? desktopImageURL(displayId)
         let previousURL = urlsByDisplay[displayId]
         urlsByDisplay[displayId] = url
         if let previousURL, previousURL != url, !urlsByDisplay.values.contains(previousURL) {

@@ -13,6 +13,13 @@ final class WorkspaceBarBackdropView: NSView {
         guard self.image !== image || self.region != region else { return }
         self.image = image
         self.region = region
+        if let image, let window {
+            let opaque = image.alphaInfo == .noneSkipLast
+            if window.isOpaque != opaque {
+                window.backgroundColor = opaque ? .windowBackgroundColor : .clear
+                window.isOpaque = opaque
+            }
+        }
         needsDisplay = true
     }
 
@@ -36,8 +43,13 @@ final class WorkspaceBarNativeBackdrop {
         let reduceTransparency: Bool
     }
 
-    private let panel = WorkspaceBarPanel.defaultPanel()
+    private let panel: WorkspaceBarPanel
     private let view = WorkspaceBarBackdropView(frame: .zero)
+    var overlayWindowNumber: Int? {
+        didSet {
+            if overlayWindowNumber != oldValue { orderBelowOverlay() }
+        }
+    }
     private(set) var wallpaper: CGImage?
     private var didLoadWallpaper = false
     private var lastFrame: CGRect?
@@ -46,10 +58,12 @@ final class WorkspaceBarNativeBackdrop {
     private var lastAppearance: Appearance?
     private var image: CGImage?
 
-    init() {
+    init(panel: WorkspaceBarPanel = .defaultPanel()) {
+        self.panel = panel
         panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) - 1)
+        // Keep the shared gradient above the native menu's background and below the Island itself.
+        panel.level = .statusBar
         panel.backgroundColor = .windowBackgroundColor
         panel.isOpaque = true
         panel.contentView = view
@@ -64,7 +78,7 @@ final class WorkspaceBarNativeBackdrop {
         let screen = instance.monitor.frame
         let frame = left.union(right)
         let snapshot = instance.model.snapshot
-        let dark = instance.primary.panel.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let dark = ShellAppearance.of(NSApplication.shared.effectiveAppearance).dark
         let appearance = Appearance(style: snapshot.backgroundStyle, opacity: snapshot.backgroundOpacity,
                                     dark: dark, reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
         let scale = instance.monitor.backingScale
@@ -95,7 +109,17 @@ final class WorkspaceBarNativeBackdrop {
 
     func setVisible(_ visible: Bool) {
         guard visible != panel.isVisible else { return }
-        if visible { panel.orderFrontRegardless() } else { panel.orderOut(nil) }
+        if visible {
+            panel.orderFrontRegardless()
+            orderBelowOverlay()
+        } else {
+            panel.orderOut(nil)
+        }
+    }
+
+    private func orderBelowOverlay() {
+        guard panel.isVisible, let overlayWindowNumber else { return }
+        panel.order(.below, relativeTo: overlayWindowNumber)
     }
 
     func close() {
@@ -114,9 +138,10 @@ final class WorkspaceBarNativeBackdrop {
     ) -> CGImage? {
         let width = Int((band.width * scale).rounded())
         let height = Int((band.height * scale).rounded())
+        let alpha: CGImageAlphaInfo = style == .transparent ? .premultipliedLast : .noneSkipLast
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                                      bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+                                      bytesPerRow: 0, space: space, bitmapInfo: alpha.rawValue)
         else { return nil }
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         let backing = NSColor(white: dark ? 0.14 : 0.92, alpha: 1)
@@ -142,6 +167,17 @@ final class WorkspaceBarNativeBackdrop {
                                              locations: stops.map(\.location)) {
                     context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: height), end: .zero, options: [])
                 }
+            }
+            // Blend only the bottom edge with the actual desktop. The area over the native menus stays opaque.
+            let blendDepth = min(band.height / 8, 8) * scale
+            if blendDepth > 0.5, let mask = CGGradient(colorsSpace: space, colors: [
+                CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0), NSColor.black.cgColor
+            ] as CFArray, locations: nil) {
+                context.setBlendMode(.destinationIn)
+                context.drawLinearGradient(
+                    mask, start: CGPoint(x: 0, y: 0.5), end: CGPoint(x: 0, y: blendDepth),
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                )
             }
         case let .palette(fill, border):
             context.setFillColor(paletteColor(fill, dark: dark, opacity: opacity))

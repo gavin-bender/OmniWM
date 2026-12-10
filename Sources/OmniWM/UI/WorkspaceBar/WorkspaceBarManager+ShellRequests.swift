@@ -227,6 +227,7 @@ extension WorkspaceBarManager {
     }
 
     func refreshShellAppearance() {
+        for instance in barsByMonitor.values { refreshNativeBackdrop(for: instance) }
         shellHost?.appearanceDidChange()
         controller?.commandPaletteController.refreshThemePreviews()
         refreshCommandPaletteAppearance()

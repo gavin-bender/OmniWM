@@ -33,7 +33,11 @@ enum HiddenBarMenuGuard {
         guard !menuOwnerPIDs.isEmpty else { return false }
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
         else { return nil }
-        let windows = list.compactMap { info -> WindowInfo? in
+        return isMenuOpen(windows: windowInfos(in: list), menuOwnerPIDs: menuOwnerPIDs, menuBarFrames: menuBarFrames)
+    }
+
+    static func windowInfos(in list: [[String: Any]]) -> [WindowInfo] {
+        list.compactMap { info in
             guard let layer = info[kCGWindowLayer as String] as? Int,
                   let pid = info[kCGWindowOwnerPID as String] as? pid_t
             else { return nil }
@@ -43,6 +47,5 @@ enum HiddenBarMenuGuard {
                 layer: layer, ownerPID: pid, title: info[kCGWindowName as String] as? String, bounds: bounds
             )
         }
-        return isMenuOpen(windows: windows, menuOwnerPIDs: menuOwnerPIDs, menuBarFrames: menuBarFrames)
     }
 }

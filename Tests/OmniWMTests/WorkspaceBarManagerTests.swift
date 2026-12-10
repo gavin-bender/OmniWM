@@ -210,6 +210,87 @@ final class WorkspaceBarManagerTests: XCTestCase {
         XCTAssertTrue(panel.isVisible)
     }
 
+    func testNativeIslandTemporarilyYieldsToTheNativeMenuAndKeepsItOpenDuringTracking() async throws {
+        let manager = makeManager()
+        defer { manager.cleanup() }
+        try await manager.shellConfiguration.set(true, key: "fullWidth")
+        try await manager.shellConfiguration.set(WorkspaceBarPosition.overlappingMenuBar, key: "position")
+        try await manager.shellConfiguration.set(WorkspaceBarFullWidthNotchMode.nativeDynamicIsland, key: "fullWidthNotchMode")
+        let display = nativeIslandMonitor
+        let above = Monitor(
+            id: .init(displayId: 92_201), displayId: 92_201,
+            frame: display.frame.offsetBy(dx: 0, dy: display.frame.height),
+            visibleFrame: display.visibleFrame.offsetBy(dx: 0, dy: display.frame.height),
+            hasNotch: false, name: "Above"
+        )
+        controller.currentMouseLocation = { display.frame.center }
+        let bar = DesiredBarSurface(monitor: display, visible: true, snapshot: snapshot(itemCount: 1))
+        manager.apply([bar])
+        let instance = try XCTUnwrap(manager.barsByMonitor[display.id])
+        let panels = [instance.primary.panel, try XCTUnwrap(instance.secondary?.panel)]
+        let nativeMenu = CGRect(x: 0, y: 1128, width: 1800, height: 54)
+        func sample(_ belowTop: CGFloat, monitors: [Monitor] = [], menuIsOpen: Bool = false) {
+            manager.updateNativeMenuBarVisibility(
+                pointer: CGPoint(x: 20, y: display.frame.maxY - belowTop),
+                monitors: monitors.isEmpty ? [display] : monitors,
+                nativeMenuFrames: [nativeMenu], nativeIslandMenuIsOpen: menuIsOpen
+            )
+        }
+
+        XCTAssertEqual(manager.nativeIslandMenuRevealDisplays, [display.id])
+        sample(MenuBarEdgePush.inset)
+        XCTAssertTrue(panels.allSatisfy(\.isVisible))
+        sample(0, monitors: [display, above])
+        XCTAssertTrue(panels.allSatisfy(\.isVisible))
+        sample(0)
+        XCTAssertFalse(panels.contains(where: \.isVisible))
+        manager.apply([bar])
+        sample(30)
+        XCTAssertFalse(panels.contains(where: \.isVisible))
+        sample(120, menuIsOpen: true)
+        XCTAssertFalse(panels.contains(where: \.isVisible))
+        sample(120)
+        XCTAssertTrue(panels.allSatisfy(\.isVisible))
+    }
+
+    func testNativeIslandBackdropUsesTheNewThemeWallpaperImmediately() async throws {
+        let manager = makeManager()
+        defer { manager.cleanup() }
+        try await manager.shellConfiguration.set(true, key: "fullWidth")
+        try await manager.shellConfiguration.set(WorkspaceBarPosition.overlappingMenuBar, key: "position")
+        try await manager.shellConfiguration.set(WorkspaceBarFullWidthNotchMode.nativeDynamicIsland, key: "fullWidthNotchMode")
+        let display = nativeIslandMonitor
+        manager.nativeBackdropWallpapers.desktopImageURL = { _ in nil }
+        manager.nativeBackdropWallpapers.captureWallpaper = { _ in nil }
+        let scene = DesiredBarSurface(monitor: display, visible: true, snapshot: snapshot(itemCount: 1))
+        manager.apply([scene])
+        let instance = try XCTUnwrap(manager.barsByMonitor[display.id])
+        let backdrop = try XCTUnwrap(instance.nativeBackdrop)
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 48, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        context.setFillColor(NSColor.darkGray.cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: 48, height: 32))
+        let bitmap = try XCTUnwrap(context.makeImage())
+        let data = try XCTUnwrap(NSBitmapImageRep(cgImage: bitmap).representation(using: .png, properties: [:]))
+        let url = controller.settings.settingsFileURL.deletingLastPathComponent()
+            .appendingPathComponent("dark-wallpaper.png")
+        try data.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        XCTAssertNil(backdrop.wallpaper)
+        manager.nativeBackdropWallpapers.desktopImageURL = { _ in
+            XCTFail("The desktop can still report its previous wallpaper")
+            return nil
+        }
+        manager.wallpaperDidChange(on: display.displayId, to: url)
+        let updated = try XCTUnwrap(backdrop.wallpaper)
+        XCTAssertEqual(updated.width, bitmap.width)
+        manager.refreshShellAppearance()
+        XCTAssertTrue(backdrop.wallpaper === updated)
+    }
+
     func testSavingBelowMenuBarMovesTheExistingPanelWhenTheSystemMenuBarIsHidden() async throws {
         let manager = makeManager()
         manager.screenProvider = { _ in nil }
@@ -1415,6 +1496,15 @@ final class WorkspaceBarManagerTests: XCTestCase {
             frame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
             visibleFrame: CGRect(x: 0, y: 25, width: 1920, height: 1055),
             hasNotch: false, name: "Test"
+        )
+    }
+
+    private var nativeIslandMonitor: Monitor {
+        Monitor(
+            id: monitor.id, displayId: monitor.displayId,
+            frame: CGRect(x: 0, y: 0, width: 1800, height: 1182),
+            visibleFrame: CGRect(x: 0, y: 25, width: 1800, height: 1103),
+            hasNotch: true, notchRange: 865 ... 935, name: "Dynamic Island", hasNativeDynamicIsland: true
         )
     }
 

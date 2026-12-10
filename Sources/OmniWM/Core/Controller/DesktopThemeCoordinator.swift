@@ -216,7 +216,9 @@ final class DesktopThemeCoordinator {
                 .imageScaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue,
                 .allowClipping: true
             ])
-            controller?.workspaceBarManager.wallpaperDidChange()
+            if let display = screen.displayId {
+                controller?.workspaceBarManager.wallpaperDidChange(on: display, to: url)
+            }
         }
     }
 

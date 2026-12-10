@@ -24,13 +24,16 @@ extension WMController {
             && !mouseEventHandler.isInputSuppressed
         topology.monitors = monitors
         topology.flipY = NSScreen.screens.first?.frame.maxY ?? 0
-        if isEnabled, !mouseEventHandler.isInputSuppressed, let hold = workspaceBarManager.menuBarHold {
-            let desktopAutoHide = hold.nativeAutoHideEnabled
-            let fullscreenAutoHide = !UserDefaults.standard.bool(forKey: "AppleMenuBarVisibleInFullscreen")
-            for monitor in monitors {
-                let fullscreen = workspaceManager.spaceTopology.isDisplayShowingFullscreenSpace(on: monitor) == true
-                if fullscreen ? fullscreenAutoHide : desktopAutoHide {
-                    topology.menuBarPushDisplays.insert(monitor.id)
+        if isEnabled, !mouseEventHandler.isInputSuppressed {
+            topology.menuBarPushDisplays = workspaceBarManager.nativeIslandMenuRevealDisplays
+            if let hold = workspaceBarManager.menuBarHold {
+                let desktopAutoHide = hold.nativeAutoHideEnabled
+                let fullscreenAutoHide = !UserDefaults.standard.bool(forKey: "AppleMenuBarVisibleInFullscreen")
+                for monitor in monitors {
+                    let fullscreen = workspaceManager.spaceTopology.isDisplayShowingFullscreenSpace(on: monitor) == true
+                    if fullscreen ? fullscreenAutoHide : desktopAutoHide {
+                        topology.menuBarPushDisplays.insert(monitor.id)
+                    }
                 }
             }
         }
