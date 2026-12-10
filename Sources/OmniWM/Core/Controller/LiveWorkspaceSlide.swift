@@ -578,18 +578,19 @@ private final class DockWorkspaceSlide {
                 if readBack, let observed = batchBounds[id] ?? SkyLight.shared.currentWindowBounds(id), !observed.isEmpty {
                     bases[id]?.size = observed.size
                     let overlap = observed.intersection(viewport)
-                    // A hidden window can already be at the requested position,
-                    // even when there was no move to submit on the preceding tick.
+                    // On reversal a stale pre-park frame can equal the new target.
+                    // Require a submission since parking before revealing it.
                     if heldOffscreen.contains(member.token),
                        overlap.width > FrameTolerance.frameWrite, overlap.height > FrameTolerance.frameWrite,
-                       observed.origin == target || revealOrigins[id]?.contains(where: {
+                       revealOrigins[id]?.contains(where: {
                            abs($0.x - observed.minX) <= FrameTolerance.frameWrite &&
                            abs($0.y - observed.minY) <= FrameTolerance.frameWrite
                        }) == true {
                         returningWindows.append(member.token)
                     }
                     // A reversal must supersede any previous move still in transit.
-                    if observed.origin == target, base.origin == target, !retryMoves.contains(id) { continue }
+                    if observed.origin == target, base.origin == target, !retryMoves.contains(id),
+                       revealOrigins[id]?.isEmpty != true { continue }
                 }
                 physicallyMoved.insert(id)
                 physicalMoveAttempts.insert(id)

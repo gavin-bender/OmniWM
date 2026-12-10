@@ -122,12 +122,19 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
                                        destinationOffset: away, nativeParks: parks, physicalMoves: transport)
         XCTAssertTrue(slide.update(source: .zero, destination: away))
         XCTAssertTrue(slide.isHoldingOffscreen(members[0].token))
+        // The stale pre-park frame already matches this first reversal target.
+        // It must not reveal either window before the new move has been sent.
+        XCTAssertTrue(slide.update(source: .zero, destination: .zero))
+        XCTAssertTrue(slide.isHoldingOffscreen(members[0].token))
+        XCTAssertTrue(slide.isHoldingOffscreen(members[1].token))
+        XCTAssertTrue(slide.update(source: .zero, destination: away))
+        submitted.removeAll()
         for dx: CGFloat in [60, 50, 40, 30] {
             XCTAssertTrue(slide.update(source: .zero, destination: .init(dx: dx, dy: 0)))
         }
         XCTAssertTrue(slide.isHoldingOffscreen(members[0].token))
-        XCTAssertGreaterThanOrEqual(submitted.count, 5)
-        let late = try XCTUnwrap(submitted.dropFirst().first)
+        XCTAssertGreaterThanOrEqual(submitted.count, 4)
+        let late = try XCTUnwrap(submitted.first)
         XCTAssertTrue(SkyLight.shared.moveWindow(healthy, to: late))
         try await Task.sleep(for: .milliseconds(20))
         XCTAssertTrue(slide.update(source: .zero, destination: .init(dx: 20, dy: 0)))
