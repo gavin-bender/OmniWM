@@ -42,6 +42,17 @@ final class DesktopThemeSystemColorTests: XCTestCase {
         XCTAssertEqual(AppThemeColor(hex: "#ff0080").map(DesktopThemeMacAppearance.nearestAccent), 6)
     }
 
+    func testSolarizedLightUsesYellowAccentAndFocus() throws {
+        let theme = ShellConfig().previewPalette(named: "solarized").theme
+        let palette = AppThemePalette(theme: theme)
+        let light = palette.scheme(dark: false).roles
+        XCTAssertEqual(light[.accent], light[.yellow])
+        XCTAssertEqual(light[.focus], light[.accent])
+        XCTAssertEqual(DesktopThemeMacAppearance.nearestAccent(try XCTUnwrap(light[.accent])), 2)
+        let dark = palette.scheme(dark: true).roles
+        XCTAssertEqual(DesktopThemeMacAppearance.nearestAccent(try XCTUnwrap(dark[.accent])), 4)
+    }
+
     func testQuickSwitchPreservesLatestColorAndIsolatesFailure() async {
         let entered = expectation(description: "First highlight started")
         let finished = expectation(description: "Newest icon applied")
