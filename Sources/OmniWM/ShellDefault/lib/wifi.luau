@@ -56,8 +56,11 @@ function wifi.state(ctx)
         return if wired then { wired = true, available = false, power = false, connected = false, level = -1,
             help = omniwm.l10n("Ethernet") } else nil
     end
+    -- Network.framework marks Personal Hotspot Wi-Fi paths as expensive.
+    local personalHotspot = data.power and data.connected and connection ~= nil
+        and connection.kind == "wifi" and connection.expensive == true
     return { wired = wired, available = true, power = data.power, connected = data.connected, ssid = data.ssid,
-        rssi = data.rssi, level = if data.connected then bars(data.rssi) else -1,
+        rssi = data.rssi, level = if data.connected then bars(data.rssi) else -1, personalHotspot = personalHotspot,
         help = if wired then omniwm.l10n("Ethernet")
             elseif not data.power then omniwm.l10n("Wi-Fi: Off")
             elseif data.ssid then data.ssid
@@ -65,12 +68,16 @@ function wifi.state(ctx)
             else omniwm.l10n("Wi-Fi: Not Connected") }
 end
 
+function wifi.symbol(state): string?
+    return if state.wired then "network" elseif not state.power then "wifi.slash"
+        elseif state.personalHotspot then "personalhotspot" else nil
+end
+
 function wifi.glyph(state, size: number)
-    if state.wired then
-        return look.glyph{ name = "network", size = size, weight = look.barWeight }
-    end
-    if not state.power then
-        return look.glyph{ name = "wifi.slash", size = size, weight = look.barWeight, color = "secondaryForeground" }
+    local symbol = wifi.symbol(state)
+    if symbol then
+        return look.glyph{ name = symbol, size = size, weight = look.barWeight,
+            color = if symbol == "wifi.slash" then "secondaryForeground" else nil }
     end
     return wifi.fan(state.level, size, "foreground")
 end
@@ -145,9 +152,11 @@ function wifi.content(ctx, width: number?, m)
             look.text{ text = m.status, size = 13, color = "secondaryForeground" } }
     end
     if m.power and m.connected then
+        local glyph = if m.personalHotspot then look.glyph{ name = "personalhotspot", size = 20, color = "accentForeground" }
+            else wifi.fan(m.level, 20, "accentForeground")
         local card = { w = width,
             ui.row{ w = width - 24, gap = 12,
-                ui.stack{ w = 36, h = 36, radius = look.radius(18), fill = "accent", wifi.fan(m.level, 20, "accentForeground") },
+                ui.stack{ w = 36, h = 36, radius = look.radius(18), fill = "accent", glyph },
                 ui.column{ gap = 3, center = false,
                     look.text{ text = m.name, size = 13, weight = "medium", maxWidth = width - 72 },
                     look.text{ text = omniwm.l10n("Connected"), size = 11, color = "secondaryForeground" } } } }

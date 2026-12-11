@@ -97,13 +97,16 @@ final class ShellConnectionTests: XCTestCase {
 
     func testTheWiFiBarShowsAWiredGlyphOnEthernetEvenWithWiFiData() throws {
         let widget = try ShellRenderedWidget("wifi")
-        widget.set("connection") { connection(&$0, kind: "ethernet", interface: "en0") }
+        widget.set("connection") {
+            ShellConnection(kind: "ethernet", interface: "en0", expensive: true).write(into: &$0)
+        }
         widget.set("wifi") {
-            ShellWiFi(power: true, connected: false, location: "authorized").write(into: &$0)
+            ShellWiFi(power: true, connected: true, location: "authorized").write(into: &$0)
         }
         widget.render(ShellBarData())
         let symbols = barSymbols(widget)
         XCTAssertTrue(symbols.contains("network"), "\(symbols)")
+        XCTAssertFalse(symbols.contains("personalhotspot"), "\(symbols)")
         XCTAssertFalse(widget.tree().contains { $0.kind == .path }, "the Wi-Fi fan is drawn on ethernet")
     }
 
@@ -117,6 +120,31 @@ final class ShellConnectionTests: XCTestCase {
         widget.render(ShellBarData())
         XCTAssertFalse(barSymbols(widget).contains("network"), "\(barSymbols(widget))")
         XCTAssertTrue(widget.tree().contains { $0.kind == .path }, "the Wi-Fi fan is missing")
+    }
+
+    func testConnectedExpensiveWiFiShowsTheHotspotIcon() throws {
+        for name in ["wifi", "battery-wifi"] {
+            let widget = try ShellRenderedWidget(name)
+            widget.set("wifi") { ShellWiFi(power: true, connected: true, rssi: -65).write(into: &$0) }
+            for (kind, expensive) in [("wifi", true), ("wifi", false), ("cellular", true)] {
+                widget.set("connection") {
+                    ShellConnection(kind: kind, interface: "en0", expensive: expensive).write(into: &$0)
+                }
+                widget.render(ShellBarData())
+                let expected = kind == "wifi" && expensive
+                XCTAssertEqual(barSymbols(widget).contains("personalhotspot"), expected, "\(name) \(kind) \(expensive)")
+                let popout = widget.renderPopout()
+                XCTAssertEqual(popout.contains {
+                    $0.kind == .symbol && widget.text.string($0.content.text) == "personalhotspot"
+                }, expected, "\(name) \(kind) \(expensive)")
+            }
+            widget.set("connection") {
+                ShellConnection(kind: "wifi", interface: "en0", expensive: true).write(into: &$0)
+            }
+            widget.set("wifi") { ShellWiFi(power: true, connected: false).write(into: &$0) }
+            widget.render(ShellBarData())
+            XCTAssertFalse(barSymbols(widget).contains("personalhotspot"), name)
+        }
     }
 
     private func barSymbols(_ widget: ShellRenderedWidget) -> [String] {

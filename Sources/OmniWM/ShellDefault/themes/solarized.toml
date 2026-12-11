@@ -6,7 +6,7 @@ wallpaperLight = "wallpapers/solarized-light.png"
 wallpaperDark = "wallpapers/solarized-dark.png"
 
 [borderGradient]
-light = ["blue", "yellow"]
+light = ["accent", "#D2A531"]
 dark = ["blue", "yellow"]
 
 [light]
@@ -17,13 +17,13 @@ foreground = "#546B74"
 secondaryForeground = "#576B72"
 mutedForeground = "#657B83"
 border = "#C8C4B3"
-accent = "#2689CE"
+accent = "#A47D02"
 accentForeground = "#100F0F"
 badge = "#C23D3E"
 success = "#798B02"
 warning = "#A47D02"
 error = "#DC322F"
-focus = "#2689CE"
+focus = "#A47D02"
 shadow = "#546B74"
 scrim = "#546B7466"
 red = "#DC322F"

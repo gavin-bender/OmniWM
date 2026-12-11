@@ -42,15 +42,17 @@ struct ShellConnection: Equatable, Sendable, ShellValueWritable {
 
     var kind: String
     var interface: String?
+    let expensive: Bool
 
-    init(kind: String, interface: String?) {
+    init(kind: String, interface: String?, expensive: Bool = false) {
         self.kind = kind
         self.interface = interface
+        self.expensive = expensive
     }
 
-    init(interfaces: [Interface], satisfied: Bool) {
+    init(interfaces: [Interface], satisfied: Bool, expensive: Bool = false) {
         let link = Self.physicalLink(in: interfaces, satisfied: satisfied)
-        self.init(kind: link?.type.kind ?? "none", interface: link?.name)
+        self.init(kind: link?.type.kind ?? "none", interface: link?.name, expensive: expensive)
     }
 
     init(path: NWPath) {
@@ -58,7 +60,8 @@ struct ShellConnection: Equatable, Sendable, ShellValueWritable {
             interfaces: path.availableInterfaces.map {
                 Interface(type: InterfaceType($0.type), name: $0.name, inUse: path.usesInterfaceType($0.type))
             },
-            satisfied: path.status == .satisfied
+            satisfied: path.status == .satisfied,
+            expensive: path.isExpensive
         )
     }
 
@@ -70,11 +73,13 @@ struct ShellConnection: Equatable, Sendable, ShellValueWritable {
     }
 
     func write(into writer: inout ShellValueWriter) {
-        writer.map(2)
+        writer.map(3)
         writer.key("kind")
         writer.string(kind)
         writer.key("interface")
         interface.map { writer.string($0) } ?? writer.null()
+        writer.key("expensive")
+        writer.bool(expensive)
     }
 }
 

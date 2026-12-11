@@ -5,7 +5,7 @@ require("../lib/audio")
 require("../lib/battery")
 require("../lib/bluetooth")
 require("../lib/input-source")
-require("../lib/wifi")
+local wifi = require("../lib/wifi")
 local icons = require("../lib/icons")
 local status = require("../lib/status")
 local surface = require("../lib/surface")
@@ -44,7 +44,7 @@ function render(ctx: Context)
             color = style.textColor ~= nil and "foreground" or TINT }, data.inputSource.name)
     end
     if setting(ctx, "network", true) then
-        items[#items + 1] = entry("network", glyph(status.wifiIcon(data.wifi), scale), omniwm.l10n("Wi-Fi"))
+        items[#items + 1] = entry("network", glyph(status.wifiIcon(wifi.state(ctx)), scale), omniwm.l10n("Wi-Fi"))
     end
     local bluetooth = data.bluetooth
     if setting(ctx, "bluetooth", true) and bluetooth then

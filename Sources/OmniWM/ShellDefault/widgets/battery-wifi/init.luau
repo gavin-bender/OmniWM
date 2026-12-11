@@ -19,15 +19,16 @@ local networkIcons = {
 }
 
 local function networkIcon(size, network)
-    local symbol = if wifi.symbol then wifi.symbol(network)
-        elseif network.wired then "network" elseif not network.power then "wifi.slash" else nil
     local color = if network.wired or network.connected then "foreground" else "secondaryForeground"
-    local icon = not symbol and network.connected and network.ssid and networkIcons[string.lower(network.ssid)]
+    local icon = not network.wired and network.power and network.connected and network.ssid
+        and networkIcons[string.lower(network.ssid)]
     if icon then
         return ui.path{ w = size, h = size, viewBox = { 0, 0, 24, 24 }, d = icon.path,
             fill = if icon.filled then color else nil,
             border = if icon.filled then nil else color, borderWidth = if icon.filled then nil else size / 10 }
     end
+    local symbol = if wifi.symbol then wifi.symbol(network)
+        elseif network.wired then "network" elseif not network.power then "wifi.slash" else nil
     return look.glyph{ name = symbol or "wifi", size = size, color = color }
 end
 

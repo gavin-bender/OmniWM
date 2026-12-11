@@ -324,8 +324,9 @@ local function radioChip(ctx, library, state)
     local glyphSize = 18 * scale
     local glyph
     if library.fan then
-        glyph = state.power and library.fan(state.level, glyphSize, "accentForeground", "accentForeground/0.24")
-            or ui.symbol{ name = "wifi.slash", size = glyphSize, color = "accentForeground" }
+        local symbol = library.symbol(state)
+        glyph = if symbol then ui.symbol{ name = symbol, size = glyphSize, color = "accentForeground" }
+            else library.fan(state.level, glyphSize, "accentForeground", "accentForeground/0.24")
     else
         glyph = library.rune(glyphSize, state.power and "accentForeground" or "accentForeground/0.6")
     end
