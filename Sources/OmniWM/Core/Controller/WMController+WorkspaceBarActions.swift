@@ -16,8 +16,25 @@ extension WMController {
 
         configs[index].displayName = normalized
         settings.workspaces.configurations = configs
+        workspaceAutoNamingCoordinatorStorage?.manualNameChanged(for: rawWorkspaceID)
         requestWorkspaceBarRefresh()
+        refreshStatusBar()
+        if let workspaceId = workspaceManager.workspaceId(for: rawWorkspaceID, createIfMissing: false) {
+            windowActionHandlerStorage?.refreshOverviewProjection(affectedWorkspaceIds: [workspaceId])
+        }
         return .executed
+    }
+
+    @discardableResult
+    func setAutomaticWorkspaceName(forWorkspaceNamed rawWorkspaceID: String) -> ExternalCommandResult {
+        guard let workspaceId = workspaceManager.workspaceId(for: rawWorkspaceID, createIfMissing: false),
+              let workspace = workspaceManager.descriptor(for: workspaceId)
+        else { return .notFound }
+        guard settings.workspaces.autoNameWorkspaces else { return .ignoredDisabled }
+        guard let manualName = settings.workspaces.manualDisplayName(for: rawWorkspaceID) else { return .noChange }
+        let coordinator = workspaceAutoNamingCoordinator
+        guard coordinator.canGenerateNames else { return .ignoredDisabled }
+        return coordinator.requestReplacement(for: workspace, manualName: manualName) ? .executed : .noChange
     }
 
     func summonAnchorToken(in workspaceId: WorkspaceDescriptor.ID) -> WindowToken? {
@@ -68,7 +85,10 @@ extension WMController {
             id: workspaceId,
             monitorId: monitorId,
             isConfigured: settings.workspaces.configurations.contains { $0.name == descriptor.name },
-            layout: workspaceManager.activeLayoutKind(for: workspaceId)
+            layout: workspaceManager.activeLayoutKind(for: workspaceId),
+            canSetAutomaticName: settings.workspaces.manualDisplayName(for: descriptor.name) != nil
+                && settings.workspaces.autoNameWorkspaces
+                && workspaceAutoNamingCoordinator.canGenerateNames
         )
     }
 
@@ -106,6 +126,9 @@ extension WMController {
              .openBarWidgetSettings,
              .openNetworkPermissions:
             return
+        case let .setAutomaticWorkspaceName(workspaceId):
+            guard let name = workspaceManager.descriptor(for: workspaceId)?.name else { return }
+            _ = setAutomaticWorkspaceName(forWorkspaceNamed: name)
         case let .setLayout(workspaceId, layout):
             guard let name = workspaceManager.descriptor(for: workspaceId)?.name else { return }
             _ = commandHandler.setWorkspaceLayout(layout, forWorkspaceNamed: name)

@@ -210,6 +210,11 @@ enum AXWindowService {
     }
 
     @MainActor
+    static func cacheObservedTitle(_ title: String, windowId: UInt32) {
+        storeTitleCacheEntry(windowId: windowId, title: title)
+    }
+
+    @MainActor
     static func invalidateCachedTitle(windowId: UInt32) {
         titleCache.removeValue(forKey: windowId)
         titleInsertionOrder.removeAll { $0 == windowId }

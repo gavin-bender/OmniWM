@@ -154,6 +154,11 @@ enum SettingsSearchIndex {
         setting("Inner Gap", section: .layouts, tab: "dwindle", anchor: "Dwindle Gaps"),
         setting("Default Layout", section: .workspaces, anchor: "Default Layout"),
         setting("Layout Algorithm", section: .workspaces, anchor: "Layout Algorithm"),
+        setting(
+            "Automatically Name Workspaces with Apple Intelligence",
+            section: .workspaces,
+            anchor: "Automatically Name Workspaces with Apple Intelligence"
+        ),
         setting("Delete Workspace", section: .workspaces, anchor: "Delete Workspace"),
         setting("Cancel", section: .workspaces, anchor: "Cancel"),
         setting("Display Name (optional)", section: .workspaces, anchor: "Display Name (optional)"),

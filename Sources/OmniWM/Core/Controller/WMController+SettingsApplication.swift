@@ -53,6 +53,7 @@ extension WMController {
         if startServices {
             setEnabled(true)
         }
+        applyWorkspaceAutoNamingSettings()
         refreshStatusBar()
     }
 
@@ -64,6 +65,21 @@ extension WMController {
         guard motionPolicy.userAnimationsEnabled != enabled else { return }
 
         motionPolicy.userAnimationsEnabled = enabled
+    }
+
+    func setAutoNameWorkspacesEnabled(_ enabled: Bool) {
+        if settings.workspaces.autoNameWorkspaces != enabled {
+            settings.workspaces.autoNameWorkspaces = enabled
+        }
+        applyWorkspaceAutoNamingSettings()
+    }
+
+    private func applyWorkspaceAutoNamingSettings() {
+        if settings.workspaces.autoNameWorkspaces {
+            workspaceAutoNamingCoordinator.applySettings()
+        } else {
+            workspaceAutoNamingCoordinatorStorage?.applySettings()
+        }
     }
 
     func setAnimationSpeed(_ speed: Double, persist: Bool = true) {

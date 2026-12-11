@@ -31,6 +31,12 @@ In **Settings → Keyboard Shortcuts**, search for **Top Bar** to change the cyc
 - macOS-hidden windows are marked with an eye-slash badge; selecting a hidden window unhides its app and focuses that exact window.
 - Non-empty [scratchpad](/features/scratchpads/) slots appear as pills; clicking a pill toggles that scratchpad.
 
+## Automatic workspace names
+
+Turn on **Automatically Name Workspaces with Apple Intelligence** under **Settings > Workspaces > Automatic Naming**. Apple Intelligence uses app names and window titles on this Mac to name workspaces with open windows and no manual label. Generated labels are temporary and are recreated after relaunch.
+
+To replace a manual label, right-click the workspace chip and choose **Set Automatic Name**. The menu action is available when automatic naming is on and Apple Intelligence is available. OmniWM keeps the manual label until generation succeeds.
+
 ## Productivity
 
 Productivity shows a Notion checklist’s completion ring and count. Click it to check off tasks, run a countdown or Pomodoro session, or play **Lofi hip hop radio** in Kaset. The timer and radio work independently. Pomodoro uses 25-minute focus sessions with a five-minute break, or a 15-minute break after the fourth round. Four dots beneath the workspace-bar countdown show your Pomodoro round, with the current round marked by an accent-colored dash. Use the arrows beside the phase label to cycle through rounds 1–4 in either direction. A running or paused session keeps its remaining time. At the end of each focus session or break, OmniWM plays the selected ringtone (Radar by default). Choose another Apple ringtone or **Silent** under **Pomodoro alarm sound** in the Productivity widget settings. Click the play button in the workspace bar to silence the alarm and start the next phase.
