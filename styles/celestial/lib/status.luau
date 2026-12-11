@@ -11,11 +11,13 @@ local function scroll(ctx: Context, event)
     require("./audio").scroll(ctx, event, 5)
 end
 
-local function wifiIcon(wifi: WiFi?): string
-    if not wifi or not wifi.power or not wifi.connected then
+type WiFiIconState = { power: boolean, connected: boolean, rssi: number?, personalHotspot: boolean? }
+
+local function wifiIcon(state: WiFiIconState?): string
+    if not state or not state.power or not state.connected then
         return "wifi_off"
     end
-    return icons.wifi(wifi.rssi)
+    return if state.personalHotspot then "link" else icons.wifi(state.rssi)
 end
 
 local function bluetoothStateIcon(m)

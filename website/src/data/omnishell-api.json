@@ -1221,10 +1221,11 @@
       "kind": "type",
       "topic": "context-data",
       "anchor": "api-connection",
-      "declaration": "export type Connection = {\n    kind: \"wifi\" | \"ethernet\" | \"cellular\" | \"other\" | \"none\",\n    interface: string?,\n}",
+      "declaration": "export type Connection = {\n    kind: \"wifi\" | \"ethernet\" | \"cellular\" | \"other\" | \"none\",\n    interface: string?,\n    expensive: boolean,\n}",
       "fields": [
         "kind",
-        "interface"
+        "interface",
+        "expensive"
       ],
       "related": []
     },

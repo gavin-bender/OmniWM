@@ -597,6 +597,7 @@ export type WiFi = {
 export type Connection = {
     kind: "wifi" | "ethernet" | "cellular" | "other" | "none",
     interface: string?,
+    expensive: boolean,
 }
 
 export type BluetoothDevice = {

@@ -1459,13 +1459,17 @@ final class ShellBundledWidgetTests: XCTestCase {
     }
 
     func testBatteryWiFiGaugeUsesCenteredNetworkIconsAndKeepsTheSignalDots() throws {
-        let base = try fullData().filter { !["battery", "power", "wifi", "connection"].contains($0.0) }
+        let base = try fullData { $0.style.height = 32 }
+            .filter { !["battery", "power", "wifi", "connection"].contains($0.0) }
         var paths: [String: String] = [:]
         for ssid in ["eduroam", "MWireless", "627-TKD house", "bigshot3", "Bigshot"] {
             var data = base
             data.append(("battery", value { $0.number(60) }))
             data.append(("wifi", value {
                 ShellWiFi(power: true, connected: true, ssid: ssid, rssi: -66).write(into: &$0)
+            }))
+            data.append(("connection", value {
+                ShellConnection(kind: "wifi", interface: "en0", expensive: true).write(into: &$0)
             }))
             try renderStyle("default", widget: "battery-wifi", data: data, inspect: { view, nodes, text in
                 guard view == OMNI_VIEW_BAR else { return }
@@ -1533,6 +1537,26 @@ final class ShellBundledWidgetTests: XCTestCase {
                     )
                 })
             }
+        }
+    }
+
+    func testHotspotIconAppearsInStyledWiFiWidgetsAndControlCenter() throws {
+        let data = try fullData().filter { !["connection", "wifi"].contains($0.0) } + [
+            ("connection", value { ShellConnection(kind: "wifi", interface: "en0", expensive: true).write(into: &$0) }),
+            ("wifi", value { ShellWiFi(power: true, connected: true, rssi: -65).write(into: &$0) })
+        ]
+        let cases = [
+            ("wayline", "wifi", OMNI_VIEW_BAR, "personalhotspot"),
+            ("nocturne", "wifi", OMNI_VIEW_BAR, "personalhotspot"),
+            ("celestial", "wifi", OMNI_VIEW_BAR, "link"),
+            ("celestial", "status", OMNI_VIEW_BAR, "link"),
+            ("default", "control-center", OMNI_VIEW_POPOUT, "personalhotspot")
+        ]
+        for (style, widget, targetView, symbol) in cases {
+            try renderStyle(style, widget: widget, data: data, inspect: { view, nodes, text in
+                guard view == targetView else { return }
+                XCTAssertTrue(nodes.contains { text.string($0.text) == symbol }, "\(style) \(widget)")
+            })
         }
     }
 
