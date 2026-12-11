@@ -55,6 +55,7 @@ Global switches: hotkeys, Hyper key, default layout, sleep, updates, IPC, animat
 | `pausePalettePasteDuringSecureInput` *(optional)* | boolean | `true` | **Unreleased:** Available when building from `main`. While macOS Secure Input is on, command palette clipboard entries don't paste. Set to `false` when an app holds Secure Input in the background and you still want to paste from the palette. Keyboard modes don't start during Secure Input either way, and macOS still pauses Hyper and left/right-specific shortcuts, and those on letter, number or symbol keys without Control or Command. Settings > Hotkeys > Controls. |
 | `language` *(optional)* | string | unset | Interface language as a packaged localization code, such as `"ja"` or `"sr-Latn"`. Leave it unset to follow macOS. Takes effect the next time OmniWM starts. |
 | `workspaceAutoBackAndForth` *(optional)* | boolean | `false` | When a workspace shortcut or command palette entry targets the workspace you are already on, switch to the previously active workspace instead, like i3's `workspace_auto_back_and_forth`. `omniwmctl` workspace commands are unaffected. Settings > Workspaces > Workspace Switching. |
+| `workspaceAutoNameWorkspaces` *(optional)* | boolean | `false` | Uses Apple Intelligence to generate labels for workspaces with open windows and no manual label. Requires Apple Intelligence to be available. Settings > Workspaces > Automatic Naming. |
 
 ## focus
 
@@ -267,7 +268,7 @@ The per-monitor workspace bar. Per-monitor exceptions live in [`monitorBarOverri
 | `hoverPreviewsEnabled` *(optional)* | boolean | `true` | Shows window thumbnail previews when hovering over bar icons. Turning it off releases the preview capture and cache while leaving the bar active. |
 | `notificationBadges` *(optional)* | string | `"off"` | App-wide Dock badges on existing icons: `off`, `dot`, or `text`. Global setting. |
 | `notificationBadgeRefreshIntervalSeconds` *(optional)* | float | `5.0` | Badge refresh interval, rounded to whole seconds and clamped to `1`–`60`. |
-| `showLabels` | boolean | `true` | Shows workspace names next to their numbers. |
+| `showLabels` | boolean | `true` | Shows workspace labels. |
 | `showFloatingWindows` | boolean | `false` | Includes floating windows' icons in workspace pills. |
 | `windowLevel` | string | `"popup"` | Bar window level: `normal`, `floating`, `status`, `popup`, `screensaver`. |
 | `position` | string | `"overlappingMenuBar"` | `overlappingMenuBar`, `belowMenuBar`, `bottom`, `left`, or `right`. Bottom and side placements follow the usable display edge, avoiding a visible Dock. |
@@ -642,7 +643,7 @@ Array of workspace definitions.
 | --- | --- | --- |
 | `id` | string (UUID) | Stable identity; keep it unchanged when editing. |
 | `name` | string | Workspace name; numeric names define the ordering and number-key targets. |
-| `displayName` *(optional)* | string | Label shown in the bar instead of `name` (emoji welcome). |
+| `displayName` *(optional)* | string | Manual workspace label (emoji welcome). Takes precedence over automatic names. |
 | `monitorAssignment` | table | `type` = `main`, `secondary`, `tertiary`, or `specificDisplay`. For `specificDisplay`, the `output` sub-table contains a required `name` (string), optional `displayUUID` (string), and optional `displayId` (integer). The role types resolve through the [`monitors`](#monitors) ranking. |
 | `layoutType` | string | `default` (follow `general.defaultLayoutType`), `niri`, `dwindle`, or `tabbed`. |
 

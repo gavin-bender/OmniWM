@@ -1,6 +1,11 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Apple Intelligence is currently unavailable on this Mac. Check Apple Intelligence in System Settings." : {},
+    "Automatic Naming" : {},
+    "Automatically Name Workspaces with Apple Intelligence" : {},
+    "Only app names and window titles are used to generate labels on this Mac. To replace a manual label, choose Set Automatic Name in the workspace menu." : {},
+    "Set Automatic Name" : {},
     "Controls use the closest system accent color. Choose the icon style in OmniWM’s Appearance settings." : {},
     "Apple Terminal Theme" : {},
     "Applied" : {},

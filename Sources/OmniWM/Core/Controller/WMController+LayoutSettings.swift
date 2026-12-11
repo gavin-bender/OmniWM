@@ -48,6 +48,9 @@ extension WMController {
         refreshStatusBar()
         syncMonitorsToNiriEngine()
         layoutRefreshController.requestRelayout(reason: .workspaceConfigChanged)
+        if settings.workspaces.autoNameWorkspaces {
+            workspaceAutoNamingCoordinator.refreshAll()
+        }
     }
 
     func rebuildAppRulesCache() {

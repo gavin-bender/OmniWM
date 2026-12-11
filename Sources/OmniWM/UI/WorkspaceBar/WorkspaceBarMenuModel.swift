@@ -7,6 +7,7 @@ enum WorkspaceBarMenuAction: Equatable {
     case focusWorkspace(WorkspaceDescriptor.ID)
     case moveFocusedWindow(toWorkspace: WorkspaceDescriptor.ID)
     case renameWorkspace(WorkspaceDescriptor.ID)
+    case setAutomaticWorkspaceName(WorkspaceDescriptor.ID)
     case setLayout(WorkspaceDescriptor.ID, LayoutType)
     case moveWorkspaceToMonitor(WorkspaceDescriptor.ID, Monitor.ID)
     case moveWindowsToWorkspace([WindowToken], WorkspaceDescriptor.ID)
@@ -66,6 +67,7 @@ struct WorkspaceBarWorkspaceMenuTarget: Equatable {
     let monitorId: Monitor.ID
     let isConfigured: Bool
     let layout: ActiveLayoutKind
+    var canSetAutomaticName = false
 }
 
 struct WorkspaceBarWindowMenuTarget: Equatable {
@@ -135,7 +137,7 @@ enum WorkspaceBarMenuBuilder {
     ) -> [WorkspaceBarMenuItem] {
         let canMoveFocusedWindow = facts.focusedWindowWorkspaceId.map { $0 != target.id } ?? false
         let otherDisplays = facts.displays.filter { $0.id != target.monitorId }
-        return [
+        var items: [WorkspaceBarMenuItem] = [
             .action(String(localized: "Focus Workspace"), .focusWorkspace(target.id)),
             .action(
                 String(localized: "Move Focused Window Here"),
@@ -149,14 +151,25 @@ enum WorkspaceBarMenuBuilder {
                     : String(localized: "Rename… (configured workspaces only)"),
                 .renameWorkspace(target.id),
                 isEnabled: target.isConfigured
-            ),
+            )
+        ]
+        if target.isConfigured && target.canSetAutomaticName {
+            items.append(
+                .action(
+                    String(localized: "Set Automatic Name"),
+                    .setAutomaticWorkspaceName(target.id)
+                )
+            )
+        }
+        items.append(contentsOf: [
             .submenu(String(localized: "Layout"), layoutItems(for: target)),
             .submenu(
                 String(localized: "Move Workspace to Monitor"),
                 otherDisplays.map { .action($0.name, .moveWorkspaceToMonitor(target.id, $0.id)) },
                 isEnabled: !otherDisplays.isEmpty
             )
-        ]
+        ])
+        return items
     }
 
     static func windowMenu(

@@ -89,6 +89,25 @@ struct WorkspacesSettingsTab: View {
                 )
             }
 
+            Section("Automatic Naming") {
+                Toggle(
+                    "Automatically Name Workspaces with Apple Intelligence",
+                    isOn: Binding(
+                        get: { settings.workspaces.autoNameWorkspaces },
+                        set: { controller.setAutoNameWorkspacesEnabled($0) }
+                    )
+                )
+                .id("Automatically Name Workspaces with Apple Intelligence")
+                SettingsCaption(localized:
+                    "Only app names and window titles are used to generate labels on this Mac. To replace a manual label, choose Set Automatic Name in the workspace menu."
+                )
+                if !WorkspaceAutoNamer.isIntelligenceAvailable {
+                    SettingsCaption(localized:
+                        "Apple Intelligence is currently unavailable on this Mac. Check Apple Intelligence in System Settings."
+                    )
+                }
+            }
+
             Section {
                 if settings.workspaces.configurations.isEmpty {
                     Text("No workspaces configured")

@@ -81,6 +81,7 @@ final class WorkspaceBarMenuModelTests: XCTestCase {
             .moveFocusedWindow(toWorkspace: ws2)
         ))
         XCTAssertEqual(action(items, titled: "Rename…"), .action("Rename…", .renameWorkspace(ws2)))
+        XCTAssertNil(action(items, titled: "Set Automatic Name"))
         XCTAssertEqual(action(items, titled: "Layout"), .submenu("Layout", [
             .action(LayoutType.niri.localizedDisplayName, .setLayout(ws2, .niri), isChecked: true),
             .action(LayoutType.dwindle.localizedDisplayName, .setLayout(ws2, .dwindle)),
@@ -238,6 +239,22 @@ final class WorkspaceBarMenuModelTests: XCTestCase {
         XCTAssertEqual(
             action(secondItems, titled: "Remove Mark…"),
             .action("Remove Mark…", .windowMark(windowB, .remove))
+        )
+    }
+
+    func testWorkspaceMenuOffersSetAutomaticNameWhenAvailable() {
+        let target = WorkspaceBarWorkspaceMenuTarget(
+            id: ws2,
+            monitorId: mainMonitor,
+            isConfigured: true,
+            layout: .niri,
+            canSetAutomaticName: true
+        )
+        let items = WorkspaceBarMenuBuilder.workspaceMenu(for: target, facts: facts(focusedWorkspace: ws1))
+
+        XCTAssertEqual(
+            action(items, titled: "Set Automatic Name"),
+            .action("Set Automatic Name", .setAutomaticWorkspaceName(ws2))
         )
     }
 }
