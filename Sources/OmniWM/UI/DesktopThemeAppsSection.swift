@@ -87,6 +87,11 @@ struct DesktopThemeAppsSection: View {
             SettingsCaption(
                 localized: "Choose your vault, then enable OmniWM Desktop in Obsidian → Appearance → CSS snippets. Obsidian reloads its colors as the theme changes."
             )
+        case .zed:
+            SettingsCaption(
+                localized: "Choose OmniWM Desktop Light or OmniWM Desktop Dark in Zed’s Theme Selector. Set both variants in Zed to follow macOS appearance."
+            )
+            Text(verbatim: DesktopZedTheme.path).font(.caption.monospaced()).textSelection(.enabled)
         case .xcode:
             if settings.values.liveXcode {
                 SettingsCaption(localized: "Live sync imports or selects an OmniWM theme in Xcode 27.")

@@ -300,6 +300,7 @@ final class DesktopThemeApps {
                      .vsCode,
                      .cursor,
                      .antigravity,
+                     .zed,
                      .obsidian,
                      .xcode,
                      .chrome:
@@ -593,6 +594,8 @@ final class DesktopThemeApps {
         switch app {
         case .iTerm2:
             return (try DesktopTerminalProfile.iTermTarget(scheme: scheme), engine)
+        case .zed:
+            return try DesktopZedTheme.plan(palette: selection.palette, engine: engine)
         case .obsidian:
             guard let obsidianVault, obsidianVault.hasPrefix("/"),
                   let directory = DesktopObsidianTheme.configDirectory(in: URL(fileURLWithPath: obsidianVault))
@@ -642,7 +645,8 @@ final class DesktopThemeApps {
         )
         let message = switch app {
         case .iTerm2: String(localized: "The existing profile will be backed up before replacement.")
-        case .obsidian,
+        case .zed,
+             .obsidian,
              .xcode,
              .chrome:
             String(localized: "The existing theme file will be backed up before replacement.")

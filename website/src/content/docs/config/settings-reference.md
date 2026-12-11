@@ -551,6 +551,7 @@ Optional. When present, OmniWM sends the position and an explicit width and heig
 | `vsCode.enabled` | boolean | `false` | Apply the selected desktop palette to VS Code’s default user settings. |
 | `cursor.enabled` | boolean | `false` | Apply the selected desktop palette to Cursor’s default user settings. |
 | `antigravity.enabled` | boolean | `false` | Apply the selected desktop palette to Antigravity IDE’s default user settings. |
+| `zed.enabled` | boolean | `false` | Write OmniWM Desktop Light and Dark to Zed’s local themes directory. |
 | `systemColors.accent` | boolean | `false` | Choose the nearest macOS control accent for the active variant. |
 | `systemColors.highlight` | boolean | `false` | Match the macOS text selection color to the theme. |
 | `systemColors.icons` | boolean | `false` | Let OmniWM manage the macOS icon and widget style. Choosing **Managed by macOS** turns this off. |

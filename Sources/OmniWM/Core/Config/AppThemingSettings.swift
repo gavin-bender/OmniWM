@@ -107,6 +107,7 @@ extension SettingsExport {
         var vsCode = App()
         var cursor = App()
         var antigravity = App()
+        var zed = App()
         var obsidian = App()
         var obsidianVault: String?
         var xcode = App()
@@ -132,6 +133,7 @@ extension SettingsExport {
             vsCode = try container.decodeIfPresent(App.self, forKey: .vsCode) ?? App()
             cursor = try container.decodeIfPresent(App.self, forKey: .cursor) ?? App()
             antigravity = try container.decodeIfPresent(App.self, forKey: .antigravity) ?? App()
+            zed = try container.decodeIfPresent(App.self, forKey: .zed) ?? App()
             obsidian = try container.decodeIfPresent(App.self, forKey: .obsidian) ?? App()
             obsidianVault = try container.decodeIfPresent(String.self, forKey: .obsidianVault)
             xcode = try container.decodeIfPresent(App.self, forKey: .xcode) ?? App()

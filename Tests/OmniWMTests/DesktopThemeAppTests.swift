@@ -78,6 +78,90 @@ final class DesktopThemeAppTests: XCTestCase {
         XCTAssertThrowsError(try policy.destination(for: snippets.appendingPathComponent("OmniWM Desktop.css").path))
     }
 
+    func testZedWritesBothThemeVariantsWithoutChangingUserSettings() throws {
+        let sandbox = try AppThemeSandbox()
+        defer { sandbox.remove() }
+        let settingsPath = ".config/zed/settings.json"
+        let settings = """
+        {
+          // Keep my editor settings and theme selection.
+          "theme": "One Dark",
+          "buffer_font_size": 16,
+        }
+        """
+        try sandbox.write(settings, to: settingsPath)
+        let palette = AppThemeFixtures.palette
+        let (target, engine) = try DesktopZedTheme.plan(
+            palette: palette, engine: sandbox.engine(AppThemeFakeEnvironment())
+        )
+        let output = sandbox.path(".config/zed/themes/omniwm.json")
+        XCTAssertEqual(target.outputs.map(\.path), [output.path])
+        XCTAssertNil(target.reload)
+
+        let first = AppThemeJob(palette: palette, dark: false, appearanceChanged: true, targets: [target])
+        XCTAssertEqual(engine.run(first).results[target.id]?.outcome, .updated)
+        let second = AppThemeJob(palette: palette, dark: true, appearanceChanged: true, targets: [target])
+        XCTAssertEqual(engine.run(second).results[target.id]?.outcome, .unchanged)
+
+        let family = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: output)) as? [String: Any])
+        XCTAssertEqual(family["$schema"] as? String, "https://zed.dev/schema/themes/v0.2.0.json")
+        XCTAssertEqual(family["name"] as? String, "OmniWM Desktop")
+        let themes = try XCTUnwrap(family["themes"] as? [[String: Any]])
+        XCTAssertEqual(themes.compactMap { $0["name"] as? String }, ["OmniWM Desktop Light", "OmniWM Desktop Dark"])
+        XCTAssertEqual(themes.compactMap { $0["appearance"] as? String }, ["light", "dark"])
+        for (theme, scheme) in zip(themes, [palette.light, palette.dark]) {
+            let style = try XCTUnwrap(theme["style"] as? [String: Any])
+            XCTAssertEqual(style["editor.background"] as? String, scheme.roles[.background]?.hex)
+            XCTAssertEqual(style["text.accent"] as? String, scheme.roles[.accent]?.hex)
+            XCTAssertEqual(style["terminal.ansi.red"] as? String, scheme.ansi[1].hex)
+            XCTAssertEqual(style["terminal.ansi.bright_white"] as? String, scheme.ansi[15].hex)
+            let syntax = try XCTUnwrap(style["syntax"] as? [String: [String: String]])
+            XCTAssertEqual(syntax["keyword"]?["color"], scheme.base16["base0E"]?.hex)
+        }
+        XCTAssertEqual(sandbox.read(settingsPath), settings)
+    }
+
+    func testZedPreservesAnExistingThemeUntilApproved() throws {
+        let sandbox = try AppThemeSandbox()
+        defer { sandbox.remove() }
+        let relativePath = ".config/zed/themes/omniwm.json"
+        let existing = #"{"name":"Personal theme","author":"User","themes":[]}"#
+        try sandbox.write(existing, to: relativePath)
+        let palette = AppThemeFixtures.palette
+        let (target, engine) = try DesktopZedTheme.plan(
+            palette: palette, engine: sandbox.engine(AppThemeFakeEnvironment())
+        )
+        var job = AppThemeJob(palette: palette, dark: true, appearanceChanged: true, targets: [target])
+
+        XCTAssertEqual(engine.run(job).results[target.id]?.outcome, .conflict)
+        XCTAssertEqual(sandbox.read(relativePath), existing)
+
+        job.takeOver[sandbox.path(relativePath).path] = AppThemeFileWriter.digest(existing)
+        let report = engine.run(job)
+        XCTAssertEqual(report.results[target.id]?.outcome, .updated)
+        let backup = try XCTUnwrap(report.backups.first)
+        XCTAssertEqual(try String(contentsOf: backup, encoding: .utf8), existing)
+    }
+
+    func testZedThemeCannotOverwriteSettingsThroughASymlink() throws {
+        let sandbox = try AppThemeSandbox()
+        defer { sandbox.remove() }
+        let settings = ".config/zed/settings.json"
+        let original = #"{"theme":"One Light"}"#
+        try sandbox.write(original, to: settings)
+        let output = sandbox.path(".config/zed/themes/omniwm.json")
+        try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: output, withDestinationURL: sandbox.path(settings))
+
+        let palette = AppThemeFixtures.palette
+        let (target, engine) = try DesktopZedTheme.plan(
+            palette: palette, engine: sandbox.engine(AppThemeFakeEnvironment())
+        )
+        let job = AppThemeJob(palette: palette, dark: true, appearanceChanged: true, targets: [target])
+        XCTAssertEqual(engine.run(job).results[target.id]?.outcome, .failed)
+        XCTAssertEqual(sandbox.read(settings), original)
+    }
+
     @MainActor
     func testLiveChatGPTImportsEachVariantOnceAndRetriesUnconfirmedUpdates() async throws {
         let window = DesktopThemeApps.ChatGPTWindowSession(.current)

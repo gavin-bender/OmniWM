@@ -283,6 +283,7 @@ enum SettingsSearchIndex {
         setting("Cursor Theme", section: .appTheming),
         setting("Antigravity IDE Theme", section: .appTheming),
         setting("Obsidian Theme", section: .appTheming),
+        setting("Zed Theme", section: .appTheming),
         setting("Xcode Theme", section: .appTheming),
         setting("Google Chrome Theme", section: .appTheming),
         setting("macOS Colors", section: .appTheming),
