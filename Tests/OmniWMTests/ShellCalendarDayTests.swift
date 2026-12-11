@@ -167,11 +167,14 @@ final class ShellCalendarDayTests: XCTestCase {
         let item = event("Quarterly engineering planning and staffing review", start: Date().addingTimeInterval(300))
         let store = Store(events: [item])
         var widths: [Int] = []
-        let controller = CalendarController(reader: CalendarReader(operations: store.operations)) { title, width in
-            XCTAssertEqual(title, item.title)
-            widths.append(width)
-            return "Staffing review"
-        }
+        let controller = CalendarController(
+            reader: CalendarReader(operations: store.operations),
+            summarizeEvent: { title, width in
+                XCTAssertEqual(title, item.title)
+                widths.append(width)
+                return "Staffing review"
+            }
+        )
         _ = await waitFor(controller) { !$0.events.isEmpty }
         let command = ShellCalendarCommand.fitTitle(event: item.id, width: 83)
         let labeled = await waitFor(controller, action: {
@@ -192,11 +195,14 @@ final class ShellCalendarDayTests: XCTestCase {
         let item = event("Quarterly engineering planning and staffing review", start: lastWeek)
         let store = Store(events: [item])
         var widths: [Int] = []
-        let controller = CalendarController(reader: CalendarReader(operations: store.operations)) { title, width in
-            XCTAssertEqual(title, item.title)
-            widths.append(width)
-            return "Staffing"
-        }
+        let controller = CalendarController(
+            reader: CalendarReader(operations: store.operations),
+            summarizeEvent: { title, width in
+                XCTAssertEqual(title, item.title)
+                widths.append(width)
+                return "Staffing"
+            }
+        )
         controller.perform(.week(delta: -1))
         let initial = await waitFor(controller) { $0.week?.events.contains { $0.id == item.id } == true }
         XCTAssertTrue(initial.events.isEmpty)
