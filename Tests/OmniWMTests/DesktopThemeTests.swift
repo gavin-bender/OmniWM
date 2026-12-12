@@ -57,7 +57,7 @@ final class DesktopThemeTests: XCTestCase {
         let names = Set(urls.map { $0.deletingPathExtension().lastPathComponent })
         XCTAssertEqual(names, [
             "amoled", "catppuccin", "cozy", "dracula", "everforest", "flexoki", "gavino", "gruvbox", "hackers", "kanagawa",
-            "monolith", "nord", "ristretto", "rose-pine", "solarized", "tokyo-night", "umich"
+            "monolith", "nord", "ristretto", "rose-pine", "solarized", "tokyo-night", "umich", "winter"
         ])
         for file in urls {
             let name = file.deletingPathExtension().lastPathComponent
@@ -92,7 +92,8 @@ final class DesktopThemeTests: XCTestCase {
             ("flexoki", "#fffcf0", "#100f0f"),
             ("ristretto", "#fdf6ee", "#2c2525"),
             ("solarized", "#fdf6e3", "#002b36"),
-            ("umich", "#faf8f0", "#001a33")
+            ("umich", "#faf8f0", "#001a33"),
+            ("winter", "#f4f8fa", "#101b29")
         ] {
             let entries = ShellProfiles.themes(of: ShellConfig.resolve(shellDirectory: shell))
             XCTAssertEqual(entries.filter { $0 == name }, [name])

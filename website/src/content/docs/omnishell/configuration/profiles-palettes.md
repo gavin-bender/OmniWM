@@ -79,7 +79,7 @@ The bar lane, widget and drawer keys are described in [Bars, popouts, and drawer
 
 ## Palettes and wallpaper colors
 
-Default includes Catppuccin, Dracula, Everforest, Flexoki, Gavino, Gruvbox, Kanagawa, Monolith, Nord, Ristretto, Rosé Pine, Solarized and Tokyo Night. A style’s own palettes are offered while that style is selected or previewed.
+Default includes Catppuccin, Dracula, Everforest, Flexoki, Gavino, Gruvbox, Kanagawa, Monolith, Nord, Ristretto, Rosé Pine, Solarized, Tokyo Night and Winter. A style’s own palettes are offered while that style is selected or previewed.
 
 A theme in `themes/<name>.toml` sets palette roles under `[light]` and `[dark]` (for example `accent = "#FF9500"`) and may set the bar's look under its own `[workspaceBar]`.
 
