@@ -592,6 +592,12 @@ export type WiFi = {
     channel: number?,
     security: string?,
     location: "authorized" | "denied" | "restricted" | "notDetermined",
+    quickJoin: {
+        networks: { { id: string, ssid: string, rssi: number, open: boolean } },
+        scanning: boolean,
+        joining: string?,
+        failure: ("scan" | "join")?,
+    }?,
 }
 
 export type Connection = {

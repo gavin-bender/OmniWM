@@ -408,13 +408,22 @@ final class ShellWidgetHost {
     var overlayDisplays: Set<Monitor.ID> = []
     var islandLevel = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
     var placedSlots: [Monitor.ID: [WorkspaceBarShellWidget]] = [:]
-    var popout: ShellPopout?
+    var popout: ShellPopout? {
+        didSet { updateQuickJoinVisibility() }
+    }
     var directTouch: DirectTouch?
     var hiddenBarMenu: ShellHiddenBarMenu?
     var hiddenBarMenuHosts: Set<String> = []
     var onHiddenBarMenuClose: (@MainActor () -> Void)?
     var closingPopout: ShellPopout?
-    var drawer: ShellEdgeDrawer?
+    var drawer: ShellEdgeDrawer? {
+        didSet { updateQuickJoinVisibility() }
+    }
+
+    private func updateQuickJoinVisibility() {
+        let visible = popout?.widget == "battery-wifi" || drawer?.sections.contains { $0.widget == "battery-wifi" } == true
+        resources.devices.wifi.setQuickJoinVisible(visible)
+    }
     var islandDrawer: (id: String, monitor: Monitor.ID)?
     var closingDrawer: ShellEdgeDrawer?
     var drawerKeys: [String: ShellBarKey] = [:]

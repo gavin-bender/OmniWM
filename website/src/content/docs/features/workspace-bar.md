@@ -37,6 +37,14 @@ Turn on **Automatically Name Workspaces with Apple Intelligence** under **Settin
 
 To replace a manual label, right-click the workspace chip and choose **Set Automatic Name**. The menu action is available when automatic naming is on and Apple Intelligence is available. OmniWM keeps the manual label until generation succeeds.
 
+## Battery & Wi-Fi
+
+Click the charge ring to see your Wi-Fi connection and scan for nearby networks. Allow Location access when prompted. Click the battery percentage for power controls or the current network for signal, band, and security details. The refresh button runs another scan.
+
+**Quick Join** lists nearby home networks (bigshot and bigshot3), MWireless, and eduroam in that order. Select a row to ask macOS to connect using your existing password or campus profile. If setup is needed, use **Wi-Fi Settings…**. Opening the panel never switches networks.
+
+Away from those networks, **Nearby** shows up to three open networks with a good signal. Previously saved networks and names that suggest public access appear first. Check the network name with the venue before choosing **Join Network**. If the venue requires a web login, choose **Open sign-in page…** after connecting.
+
 ## Productivity
 
 Productivity shows a Notion checklist’s completion ring and count. Click it to check off tasks, run a countdown or Pomodoro session, or play **Lofi hip hop radio** in Kaset. The timer and radio work independently. Pomodoro uses 25-minute focus sessions with a five-minute break, or a 15-minute break after the fourth round. Four dots beneath the workspace-bar countdown show your Pomodoro round, with the current round marked by an accent-colored dash. Use the arrows beside the phase label to cycle through rounds 1–4 in either direction. A running or paused session keeps its remaining time. At the end of each focus session or break, OmniWM plays the selected ringtone (Radar by default). Choose another Apple ringtone or **Silent** under **Pomodoro alarm sound** in the Productivity widget settings. Click the play button in the workspace bar to silence the alarm and start the next phase.

@@ -89,9 +89,11 @@ function battery.model(ctx)
             value = if power.source == "ac" then omniwm.l10n("Power Adapter") else omniwm.l10n("Battery") }
     end
     if not m.charging and power.remaining then
-        m.details[#m.details + 1] = { label = omniwm.l10n("Time Remaining"), value = duration(power.remaining) }
+        m.time = duration(power.remaining)
+        m.details[#m.details + 1] = { label = omniwm.l10n("Time Remaining"), value = m.time }
     elseif m.charging and power.full then
-        m.details[#m.details + 1] = { label = omniwm.l10n("Time to Full"), value = duration(power.full) }
+        m.time = duration(power.full)
+        m.details[#m.details + 1] = { label = omniwm.l10n("Time to Full"), value = m.time }
     end
     m.powerMode = power.mode
     m.supportsHighPower = power.supportsHighPower
@@ -139,19 +141,21 @@ function battery.modeSelector(m, width)
         look.text{ text = omniwm.l10n("Power Mode"), size = 13, weight = "medium" }, ui.row(row) }
 end
 
-function battery.content(ctx, width: number?, m)
+function battery.content(ctx, width: number?, m, hideSummary: boolean?)
     width = width or look.width
     m = m or battery.model(ctx)
     if not m then
         return actions.notice(omniwm.l10n("Unavailable"), width)
     end
-    local rows = { w = width, gap = 12, center = false,
-        look.group{ w = width,
+    local rows = { w = width, gap = 12, center = false }
+    if not hideSummary then
+        rows[#rows + 1] = look.group{ w = width,
             ui.row{ w = width - 24, gap = 16,
                 battery.cell(m, 58, 28),
                 ui.column{ gap = 3, center = false,
                     look.text{ text = m.percent, size = 28, weight = "medium" },
-                    look.text{ text = m.status, size = 13, color = "secondaryForeground", maxWidth = width - 108 } } } } }
+                    look.text{ text = m.status, size = 13, color = "secondaryForeground", maxWidth = width - 108 } } } }
+    end
     if #m.details > 0 then
         local details = { w = width }
         for _, detail in m.details do

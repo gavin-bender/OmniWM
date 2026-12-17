@@ -7,10 +7,19 @@ import CoreWLAN
 
 enum ShellWiFiCommand: Equatable, Sendable {
     case authorize
+    case scan
+    case join(UUID)
+    case signIn
 
     init?(words: [String]) {
-        guard words == ["authorize"] else { return nil }
-        self = .authorize
+        switch words {
+        case ["authorize"]: self = .authorize
+        case ["scan"]: self = .scan
+        case ["sign-in"]: self = .signIn
+        default:
+            guard words.count == 2, words[0] == "join", let id = UUID(uuidString: words[1]) else { return nil }
+            self = .join(id)
+        }
     }
 }
 
@@ -23,9 +32,10 @@ struct ShellWiFi: Equatable, Sendable, ShellValueWritable {
     var channel: Int?
     var security: String?
     var location = "notDetermined"
+    var quickJoin: WiFiQuickJoin?
 
     func write(into writer: inout ShellValueWriter) {
-        writer.map(8)
+        writer.map(quickJoin == nil ? 8 : 9)
         writer.key("power")
         writer.bool(power)
         writer.key("connected")
@@ -42,6 +52,10 @@ struct ShellWiFi: Equatable, Sendable, ShellValueWritable {
         security.map { writer.string($0) } ?? writer.null()
         writer.key("location")
         writer.string(location)
+        if let quickJoin {
+            writer.key("quickJoin")
+            quickJoin.write(into: &writer)
+        }
     }
 
     static func band(_ band: CWChannelBand) -> String? {
@@ -122,9 +136,20 @@ final class WiFiMonitor: NSObject, ShellDeviceSource, CLLocationManagerDelegate 
     private var generation = 0
     private lazy var location = CLLocationManager()
     private let read: @Sendable (String) -> ShellWiFi?
+    private let scan: @Sendable () async -> [WiFiCandidate]?
+    private let join: @Sendable (WiFiCandidate) async -> Bool
+    private var panelVisible = false
+    private var scanTask: Task<Void, Never>?
+    private var joining: UUID?
 
-    init(read: @escaping @Sendable (String) -> ShellWiFi? = WiFiMonitor.readInterface) {
+    init(
+        read: @escaping @Sendable (String) -> ShellWiFi? = WiFiMonitor.readInterface,
+        scan: @escaping @Sendable () async -> [WiFiCandidate]? = WiFiRadio.scan,
+        join: @escaping @Sendable (WiFiCandidate) async -> Bool = WiFiRadio.join
+    ) {
         self.read = read
+        self.scan = scan
+        self.join = join
     }
 
     var isListening: Bool {
@@ -144,6 +169,8 @@ final class WiFiMonitor: NSObject, ShellDeviceSource, CLLocationManagerDelegate 
             client = nil
             delegate = nil
             location.delegate = nil
+            scanTask?.cancel()
+            scanTask = nil
             value = nil
             return
         }
@@ -171,6 +198,39 @@ final class WiFiMonitor: NSObject, ShellDeviceSource, CLLocationManagerDelegate 
 
     func perform(_ command: ShellWiFiCommand) {
         switch command {
+        case .scan:
+            startScan()
+        case let .join(id):
+            guard joining == nil, let candidate = value?.quickJoin?.networks.first(where: { $0.id == id }),
+                  candidate.ssid != value?.ssid else { return }
+            joining = id
+            value?.quickJoin?.joining = id
+            value?.quickJoin?.failure = nil
+            onChange?(value)
+            Task { [weak self, join] in
+                let confirmed = await join(candidate)
+                guard let self else { return }
+                let connected = value?.connected == true && value?.ssid?.utf8.elementsEqual(candidate.ssid.utf8) == true
+                let success = confirmed || connected
+                joining = nil
+                if var panel = value?.quickJoin {
+                    panel.joining = nil
+                    if success {
+                        panel.networks.removeAll { $0.id == id }
+                    } else {
+                        panel.failure = "join"
+                    }
+                    value?.quickJoin = panel
+                    // A link event may already have cleared the list during association.
+                    if connected { startScan() }
+                    else { onChange?(value) }
+                }
+                if isListening { refresh() }
+            }
+        case .signIn:
+            guard value?.quickJoin != nil, value?.security == "Open",
+                  let url = URL(string: "http://captive.apple.com/hotspot-detect.html") else { return }
+            NSWorkspace.shared.open(url)
         case .authorize:
             if location.authorizationStatus == .notDetermined {
                 location.requestWhenInUseAuthorization()
@@ -179,6 +239,44 @@ final class WiFiMonitor: NSObject, ShellDeviceSource, CLLocationManagerDelegate 
             ) {
                 NSWorkspace.shared.open(url)
             }
+        }
+    }
+
+    func setQuickJoinVisible(_ visible: Bool) {
+        guard panelVisible != visible else { return }
+        panelVisible = visible
+        updateQuickJoin()
+    }
+
+    private func updateQuickJoin() {
+        scanTask?.cancel()
+        scanTask = nil
+        let enabled = panelVisible && value?.power == true && value?.location == "authorized"
+        let failedJoin = value?.quickJoin?.failure == "join" && value?.connected == false
+        value?.quickJoin = enabled ? WiFiQuickJoin(joining: joining) : nil
+        if enabled, joining == nil {
+            startScan(keepJoinFailure: failedJoin)
+        } else {
+            onChange?(value)
+        }
+    }
+
+    private func startScan(keepJoinFailure: Bool = false) {
+        guard scanTask == nil, joining == nil, value?.quickJoin != nil else { return }
+        let failure = keepJoinFailure ? "join" : nil
+        value?.quickJoin = WiFiQuickJoin(scanning: true, failure: failure)
+        onChange?(value)
+        scanTask = Task { [weak self, scan] in
+            guard !Task.isCancelled else { return }
+            let results = await scan()
+            guard !Task.isCancelled, let self else { return }
+            scanTask = nil
+            let networks = WiFiCandidate.suggestions(results ?? [], current: value?.ssid)
+            value?.quickJoin = WiFiQuickJoin(
+                networks: networks,
+                failure: results == nil ? "scan" : failure
+            )
+            onChange?(value)
         }
     }
 
@@ -204,9 +302,15 @@ final class WiFiMonitor: NSObject, ShellDeviceSource, CLLocationManagerDelegate 
     }
 
     private func publish(_ wifi: ShellWiFi?, generation: Int) {
-        guard generation == self.generation, isListening, wifi != value else { return }
-        value = wifi
-        onChange?(wifi)
+        guard generation == self.generation, isListening else { return }
+        var next = wifi
+        next?.quickJoin = value?.quickJoin
+        guard next != value else { return }
+        let changed = next?.power != value?.power || next?.location != value?.location
+            || next?.ssid != value?.ssid || next?.connected != value?.connected
+        value = next
+        if panelVisible, changed { updateQuickJoin() }
+        else { onChange?(value) }
     }
 
     private nonisolated static func readInterface(location: String) -> ShellWiFi? {

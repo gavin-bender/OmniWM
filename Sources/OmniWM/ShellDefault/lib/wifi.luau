@@ -9,7 +9,7 @@ local SPREAD = math.rad(45)
 local BANDS = { { 0, 2.8 }, { 5.2, 7.8 }, { 10, 12.6 }, { 14.8, 17.4 } }
 wifi.bandCount = #BANDS
 
-local function bars(rssi: number?): number
+function wifi.bars(rssi: number?): number
     if not rssi then
         return 0
     end
@@ -60,7 +60,7 @@ function wifi.state(ctx)
     local personalHotspot = data.power and data.connected and connection ~= nil
         and connection.kind == "wifi" and connection.expensive == true
     return { wired = wired, available = true, power = data.power, connected = data.connected, ssid = data.ssid,
-        rssi = data.rssi, level = if data.connected then bars(data.rssi) else -1, personalHotspot = personalHotspot,
+        rssi = data.rssi, level = if data.connected then wifi.bars(data.rssi) else -1, personalHotspot = personalHotspot,
         help = if wired then omniwm.l10n("Ethernet")
             elseif not data.power then omniwm.l10n("Wi-Fi: Off")
             elseif data.ssid then data.ssid
@@ -123,7 +123,7 @@ function wifi.model(ctx)
     return m
 end
 
-local function detail(entry, width: number)
+function wifi.detail(entry, width: number)
     return ui.row{ w = width - 24, gap = 8,
         look.glyph{ name = entry.symbol, w = 16, h = 16, color = "secondaryForeground" },
         look.text{ text = entry.label, size = 13, color = "secondaryForeground", grow = 1, maxWidth = 88 },
@@ -161,7 +161,7 @@ function wifi.content(ctx, width: number?, m)
                     look.text{ text = m.name, size = 13, weight = "medium", maxWidth = width - 72 },
                     look.text{ text = omniwm.l10n("Connected"), size = 11, color = "secondaryForeground" } } } }
         for _, entry in m.details do
-            card[#card + 1] = detail(entry, width)
+            card[#card + 1] = wifi.detail(entry, width)
         end
         rows[#rows + 1] = look.group(card)
     elseif m.power then

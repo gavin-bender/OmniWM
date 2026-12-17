@@ -282,7 +282,9 @@ extension ShellWidgetPackage {
         _ changed: UInt64
     ) {
         if changed & ShellDataKey.wifi.bit != 0 {
-            setValue(instance, .wifi) { writer in next.wifi.map { $0.write(into: &writer) } ?? writer.null() }
+            var wifi = next.wifi
+            if name != "battery-wifi" { wifi?.quickJoin = nil }
+            setValue(instance, .wifi) { writer in wifi.map { $0.write(into: &writer) } ?? writer.null() }
         }
         if changed & ShellDataKey.connection.bit != 0 {
             setValue(instance, .connection) { writer in

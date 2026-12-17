@@ -220,7 +220,10 @@ extension ShellWidgetHost {
                 }
             }
         case let .inputSource(command): resources.devices.inputSource.perform(command)
-        case let .wifi(command): resources.devices.wifi.perform(command)
+        case let .wifi(command):
+            // Quick Join is a user action. Never accept a background omniwm.run request.
+            guard command == .authorize || (state.name == "battery-wifi" && origin.anchor != nil) else { return }
+            resources.devices.wifi.perform(command)
         case let .bluetooth(command): resources.devices.bluetooth.perform(command)
         case let .session(command): ShellSession.perform(command)
         case let .appearance(command):

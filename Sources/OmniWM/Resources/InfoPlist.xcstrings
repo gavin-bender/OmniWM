@@ -555,7 +555,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OmniWM shows the name of your Wi-Fi network in shell widgets."
+            "value" : "OmniWM shows your current Wi-Fi network and scans for nearby networks when you open the Battery & Wi-Fi widget."
           }
         },
         "es" : {
@@ -686,7 +686,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "OmniWM shows the name of your Wi-Fi network in shell widgets."
+            "value" : "OmniWM shows your current Wi-Fi network and scans for nearby networks when you open the Battery & Wi-Fi widget."
           }
         },
         "es" : {

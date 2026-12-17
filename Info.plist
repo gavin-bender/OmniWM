@@ -37,9 +37,9 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSLocationUsageDescription</key>
-	<string>OmniWM shows the name of your Wi-Fi network in shell widgets.</string>
+	<string>OmniWM shows your current Wi-Fi network and scans for nearby networks when you open the Battery &amp; Wi-Fi widget.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>OmniWM shows the name of your Wi-Fi network in shell widgets.</string>
+	<string>OmniWM shows your current Wi-Fi network and scans for nearby networks when you open the Battery &amp; Wi-Fi widget.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>A program running within OmniWM's Quake Terminal would like to use your microphone.</string>
 	<key>NSPrincipalClass</key>
