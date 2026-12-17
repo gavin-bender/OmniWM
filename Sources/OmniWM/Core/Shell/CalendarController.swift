@@ -544,10 +544,7 @@ actor CalendarReader {
                     && $0.end > threshold
             }.sorted { $0.start < $1.start }.prefix(limit)), [:])
         }
-        let time = DateFormatter()
-        time.timeStyle = .short
-        time.dateStyle = .none
-        time.timeZone = calendar.timeZone
+        let time = Self.clockFormatter("h:mm a", timeZone: calendar.timeZone)
         let dayLabel = DateFormatter()
         dayLabel.dateStyle = .medium
         dayLabel.timeStyle = .none
@@ -577,6 +574,14 @@ actor CalendarReader {
             ))
         }
         return (events, links)
+    }
+
+    static func clockFormatter(_ format: String, timeZone: TimeZone) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = format
+        return formatter
     }
 
     private static func month(

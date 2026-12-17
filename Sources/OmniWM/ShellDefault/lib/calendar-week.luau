@@ -31,10 +31,27 @@ local function clock(minute)
     return string.format("%02d:%02d", minute // 60, minute % 60)
 end
 
+local function displayClock(minute)
+    local hour = minute // 60
+    return string.format("%d:%02d %s", (hour + 11) % 12 + 1, minute % 60, if hour < 12 then "AM" else "PM")
+end
+
+local function displayTime(time)
+    local hour, minute = string.match(time, "^(%d%d):(%d%d)$")
+    return if hour and minute then displayClock(tonumber(hour) * 60 + tonumber(minute)) else time
+end
+
+local function editTime(time)
+    local hourText, minuteText, period = string.match(string.upper(time), "^(%d%d?):(%d%d)%s*([AP]M)$")
+    local hour, minute = tonumber(hourText), tonumber(minuteText)
+    if not hour or not minute or hour < 1 or hour > 12 or minute > 59 then return nil end
+    return clock((hour % 12) * 60 + minute + (if period == "PM" then 720 else 0))
+end
+
 local function dateTime(day, minute)
-    if minute < 1440 then return day.date, clock(minute) end
+    if minute < 1440 then return day.date, displayClock(minute) end
     -- Use the next local day, including on a daylight saving transition.
-    return os.date("%Y-%m-%d", day.start + 28 * 3600), "00:00"
+    return os.date("%Y-%m-%d", day.start + 28 * 3600), displayClock(0)
 end
 
 local function action(text, callback, width, primary, height)
@@ -60,7 +77,7 @@ local function startDraft(ctx, model, day, start, finish, allDay)
     if ctx.state.weekPending or #model.destinations == 0 then return end
     local endDay, endTime = dateTime(day, finish)
     setEditor(ctx, { mode = "edit", title = "", location = "", startDay = day.date,
-        endDay = if allDay then day.date else endDay, startTime = clock(start), endTime = endTime,
+        endDay = if allDay then day.date else endDay, startTime = displayClock(start), endTime = endTime,
         allDay = allDay, destination = model.defaultDestination or model.destinations[1].id })
 end
 
@@ -72,7 +89,7 @@ local function editEvent(ctx, entry)
     setEditor(ctx, { mode = "edit", event = entry.event.id, entry = entry,
         title = entry.event.title, location = entry.event.location or "", destination = entry.event.calendarID,
         allDay = entry.event.allDay, startDay = entry.startDay, endDay = entry.endDay,
-        startTime = entry.startTime, endTime = entry.endTime })
+        startTime = displayTime(entry.startTime), endTime = displayTime(entry.endTime) })
 end
 
 local function send(ctx, payload)
@@ -88,7 +105,7 @@ end
 local function commit(ctx)
     local draft = ctx.state.weekEditor
     send(ctx, { kind = "save", event = draft.event, title = draft.title, startDay = draft.startDay, endDay = draft.endDay,
-        startTime = draft.startTime, endTime = draft.endTime, allDay = draft.allDay,
+        startTime = editTime(draft.startTime), endTime = editTime(draft.endTime), allDay = draft.allDay,
         destination = draft.destination, location = draft.location })
 end
 
@@ -380,7 +397,7 @@ local function preview(drag, metrics)
     return ui.stack{ key = "draft-preview", align = "topLeading", dy = (start - metrics.start) * HOUR / 60,
         dx = 1, h = height, w = metrics.cell - 2, decorative = true, radius = look.radius(4),
         fill = "accent/0.30", border = "accent", borderWidth = 1,
-        if height >= 20 then look.text{ text = clock(drag.start), size = 11, weight = "semibold",
+        if height >= 20 then look.text{ text = displayClock(drag.start), size = 11, weight = "semibold",
             maxWidth = metrics.cell - 7, decorative = true } else nil }
 end
 
@@ -432,7 +449,7 @@ local function lane(ctx, model, day, index, metrics, cards, bounds)
     for minute = metrics.start, metrics.finish - STEP, STEP do
         slots[#slots + 1] = ui.stack{ key = "slot-" .. minute, w = cell, h = HOUR * STEP / 60,
             hover = if writable then "accent/0.12" else nil, cursor = if writable then "pointer" else nil,
-            help = if writable then day.label .. " · " .. clock(minute) else nil,
+            help = if writable then day.label .. " · " .. displayClock(minute) else nil,
             onClick = if writable then function(next)
                 startDraft(next, model, day, minute, math.min(metrics.finish, minute + 30), false)
             end else nil,
@@ -598,8 +615,8 @@ local function editor(ctx, model, width)
         local entry = draft.entry
         local event = entry.event
         rows[#rows + 1] = look.text{ text = entry.startDay .. (if event.allDay then " · " .. omniwm.l10n("All day")
-            else " · " .. entry.startTime .. " – " .. (if entry.endDay ~= entry.startDay then entry.endDay .. " " else "")
-                .. entry.endTime), size = 12, maxWidth = inner }
+            else " · " .. displayTime(entry.startTime) .. " – " .. (if entry.endDay ~= entry.startDay then entry.endDay .. " " else "")
+                .. displayTime(entry.endTime)), size = 12, maxWidth = inner }
         rows[#rows + 1] = look.text{ text = event.calendar, size = 12, maxWidth = inner, color = "secondaryForeground" }
         if event.location then rows[#rows + 1] = look.text{ text = event.location, size = 12, maxWidth = inner, lines = 2 } end
         rows[#rows + 1] = ui.row{ w = inner, gap = 6,
@@ -623,8 +640,8 @@ local function editor(ctx, model, width)
             field(ctx, draft, "endDay", omniwm.l10n("End date"), half, 10) }
         if not draft.allDay then
             rows[#rows + 1] = ui.row{ w = inner, gap = 6,
-                field(ctx, draft, "startTime", omniwm.l10n("Start time (24-hour)"), half, 5),
-                field(ctx, draft, "endTime", omniwm.l10n("End time (24-hour)"), half, 5) }
+                field(ctx, draft, "startTime", omniwm.l10n("Start time (AM/PM)"), half, 8),
+                field(ctx, draft, "endTime", omniwm.l10n("End time (AM/PM)"), half, 8) }
         end
         rows[#rows + 1] = ui.row{ w = inner, gap = 6,
             action((if draft.allDay then "✓ " else "○ ") .. omniwm.l10n("All day"),

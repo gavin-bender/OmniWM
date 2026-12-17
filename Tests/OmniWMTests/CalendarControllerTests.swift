@@ -66,6 +66,10 @@ final class CalendarControllerTests: XCTestCase {
         ))
         let reading = await reader.read(monthOffset: 0, now: now, calendar: calendar)
         let week = try XCTUnwrap(reading.calendar.week)
+        XCTAssertEqual(week.hours.count, 24)
+        XCTAssertEqual(week.hours.first, "12 AM")
+        XCTAssertEqual(week.hours.dropFirst(12).first, "12 PM")
+        XCTAssertEqual(week.hours.last, "11 PM")
         XCTAssertEqual(week.days.map(\.date), [
             "2026-10-26", "2026-10-27", "2026-10-28", "2026-10-29", "2026-10-30", "2026-10-31", "2026-11-01"
         ])
@@ -98,7 +102,7 @@ final class CalendarControllerTests: XCTestCase {
         widget.layoutPopout()
         let surface = widget.surface
         let slot = try XCTUnwrap(surface.layout.core.elements {
-            widget.text.string($0.help) == day.label + " · 10:00" && $0.gestureAction != 0
+            widget.text.string($0.help) == day.label + " · 10:00 AM" && $0.gestureAction != 0
         }.first)
         let frame = CGRect(surface.layout.core.absoluteFrame(of: slot))
         let point = CGPoint(x: frame.midX, y: frame.midY)
@@ -113,12 +117,15 @@ final class CalendarControllerTests: XCTestCase {
         }
         let draft = widget.renderPopout()
         let fields = draft.filter { $0.kind == .input }
-        XCTAssertTrue(fields.contains { widget.text.string($0.content.text) == "10:00" })
-        XCTAssertTrue(fields.contains { widget.text.string($0.content.text) == "11:00" })
+        XCTAssertTrue(fields.contains { widget.text.string($0.content.text) == "10:00 AM" })
+        let endTime = try XCTUnwrap(fields.first { widget.text.string($0.content.help) == "End time (AM/PM)" })
+        XCTAssertEqual(widget.text.string(endTime.content.text), "11:00 AM")
         let title = try XCTUnwrap(fields.first { widget.text.string($0.content.help) == "Title" })
         var change = ShellEvent()
         change.text = "Planning  session"
         widget.invoke(title.content.action, view: OMNI_VIEW_POPOUT, event: change)
+        change.text = "1:30 pm"
+        widget.invoke(endTime.content.action, view: OMNI_VIEW_POPOUT, event: change)
         let save = try XCTUnwrap(widget.renderPopout().first { widget.text.string($0.content.help) == "Save" })
         let commands = widget.invoke(save.content.action, view: OMNI_VIEW_POPOUT)
         guard case let .calendar(.edit(edit)) = commands.first.flatMap(ShellAction.init) else {
@@ -128,7 +135,7 @@ final class CalendarControllerTests: XCTestCase {
         XCTAssertEqual(edit.title, "Planning  session")
         XCTAssertEqual(edit.startDay, day.date)
         XCTAssertEqual(edit.startTime, "10:00")
-        XCTAssertEqual(edit.endTime, "11:00")
+        XCTAssertEqual(edit.endTime, "13:30")
         XCTAssertEqual(edit.destination, "work")
     }
 
@@ -228,6 +235,7 @@ final class CalendarControllerTests: XCTestCase {
 
         widget.invoke(surface.layout.core.content(of: neighbor).action, view: OMNI_VIEW_POPOUT)
         widget.layoutPopout()
+        XCTAssertTrue(showsTitle("2026-12-04 · 11:15 AM – 11:45 AM"))
         let close = try XCTUnwrap(surface.layout.core.elements { widget.text.string($0.help) == "Close" }.first)
         XCTAssertEqual(surface.layout.handle(forKey: "week-scroll"), scroll)
         XCTAssertEqual(surface.layout.handle(forKey: bodyKey), body)
@@ -257,7 +265,7 @@ final class CalendarControllerTests: XCTestCase {
         let surface = widget.surface
         let scroll = try XCTUnwrap(surface.layout.handle(forKey: "week-scroll"))
         let slot = try XCTUnwrap(surface.layout.core.elements {
-            widget.text.string($0.help) == "Friday · 10:00"
+            widget.text.string($0.help) == "Friday · 10:00 AM"
         }.first)
         let frame = CGRect(surface.layout.core.absoluteFrame(of: slot))
         let point = CGPoint(x: frame.midX, y: frame.midY)

@@ -28,9 +28,7 @@ extension CalendarReader {
         formatter.calendar = calendar
         formatter.timeZone = calendar.timeZone
         formatter.setLocalizedDateFormatFromTemplate("EEEEMMMd")
-        let hourFormatter = DateFormatter()
-        hourFormatter.timeZone = TimeZone(secondsFromGMT: 0)
-        hourFormatter.setLocalizedDateFormatFromTemplate("j")
+        let hourFormatter = Self.clockFormatter("h a", timeZone: .gmt)
         let hours = (0 ..< 24).map { hourFormatter.string(from: Date(timeIntervalSince1970: Double($0 * 3600))) }
         let (values, links) = accessible ? eventValues(in: interval, calendar: calendar) : ([], [:])
         let days = (0 ..< 7).compactMap { offset -> ShellCalendarWeek.Day? in
