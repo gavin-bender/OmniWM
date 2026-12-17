@@ -13,7 +13,8 @@ final class ParkedPreviewPresenter {
     private var session: UUID?
     private var task: Task<Void, Never>?
     private var destinations: [WindowToken: CGRect] = [:]
-    private var mask: CALayer?
+    private var mask: CAShapeLayer?
+    private var following: [UInt32: (handle: WindowHandle, rect: CGRect)] = [:]
 
     private var allowsVisible = false
     private var closedPath: CGPath?
@@ -59,7 +60,7 @@ final class ParkedPreviewPresenter {
     func seal() {
         task?.cancel()
         task = nil
-        guard let shape = mask as? CAShapeLayer, let closedPath else { return }
+        guard let shape = mask, let closedPath else { return }
         onReveal?([])
         animate(shape, from: shape.presentation()?.path ?? shape.path, to: closedPath, duration: 0.058)
     }
@@ -78,8 +79,89 @@ final class ParkedPreviewPresenter {
         if let session { parks.endPreviews(session) }
         session = nil
         destinations = [:]
+        following = [:]
         mask = nil
         panel = nil
+    }
+
+    /// Overview is already opaque when its cards settle. Keep one session and
+    /// one mask across scroll frames, including changes to the visible set.
+    func follow(in window: NSWindow, tiles: [(WindowHandle, CGRect)]) {
+        guard allowsVisible, window.isVisible, !window.ignoresMouseEvents,
+              let layer = window.contentView?.layer, layer.mask === mask,
+              panel == nil || panel === window else {
+            stop()
+            return
+        }
+        var handles: [UInt32: WindowHandle] = [:]
+        var proposed: [WindowToken: CGRect] = [:]
+        for (handle, tile) in tiles where tile.width >= 24 && tile.height >= 24 && window.frame.contains(tile) {
+            guard let id = UInt32(exactly: handle.token.windowId), handles[id] == nil,
+                  !proposed.values.contains(where: { $0.intersects(tile) }), canLend(handle) else { continue }
+            handles[id] = handle
+            proposed[handle.token] = tile
+            if handles.count == 12 { break }
+        }
+        guard !proposed.isEmpty else { stop(); return }
+        if destinations == proposed, following.count == handles.count,
+           following.allSatisfy({ handles[$0.key] === $0.value.handle }) { return }
+        let key = session ?? UUID()
+        session = key
+        panel = window
+        destinations = proposed
+        var moving: [UInt32: CGRect] = [:]
+        var entering: [WindowToken: CGRect] = [:]
+        var sources: [WindowToken: CGRect] = [:]
+        for (id, old) in following where handles[id] !== old.handle {
+            parks.endPreview(id, session: key)
+        }
+        for (id, handle) in handles {
+            guard let tile = proposed[handle.token], covers(tile) else { continue }
+            let target = ScreenCoordinateSpace.toWindowServer(rect: tile.insetBy(dx: 2, dy: 2))
+            if following[id]?.handle === handle {
+                moving[id] = target
+            } else {
+                if !eligible(handle) {
+                    guard let source = sourceFrame(handle, in: window.frame), covers(source) else { continue }
+                    sources[handle.token] = ScreenCoordinateSpace.toWindowServer(rect: source)
+                }
+                entering[handle.token] = target
+            }
+        }
+        var records = parks.movePreviews(moving, session: key)
+        let arrivals = parks.stagePreviews(entering, session: key, coveredSources: sources)
+        for (id, record) in arrivals where parks.showPreview(id, session: key) {
+            records[id] = record
+        }
+        for id in Set(following.keys).union(arrivals.keys) where records[id] == nil {
+            parks.endPreview(id, session: key)
+        }
+        following = [:]
+        for (id, record) in records {
+            let rect = ScreenCoordinateSpace.toAppKit(rect: record.target)
+            if let handle = handles[id], verified(rect, id: id, session: key) {
+                following[id] = (handle, rect)
+            } else {
+                parks.endPreview(id, session: key)
+            }
+        }
+        guard !following.isEmpty else { stop(); return }
+        installMask(following.values.map(\.rect), on: layer, animated: false)
+        guard task == nil else { return }
+        let origin = window.frame
+        task = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled, let self, session == key else { return }
+                guard panel?.frame == origin, panel?.contentView?.layer?.mask === mask,
+                      following.allSatisfy({ id, item in
+                          canLend(item.handle) && verified(item.rect, id: id, session: key)
+                      }) else {
+                    stop()
+                    return
+                }
+            }
+        }
     }
 
     /// Rectangles are in AppKit screen coordinates. Skip overlapping, clipped,
@@ -192,7 +274,7 @@ final class ParkedPreviewPresenter {
         return NSWindow.windowNumber(at: rect.center, belowWindowWithWindowNumber: panel.windowNumber) == Int(id)
     }
 
-    private func installMask(_ rectangles: [CGRect], on layer: CALayer) {
+    private func installMask(_ rectangles: [CGRect], on layer: CALayer, animated: Bool = true) {
         guard let panel, let view = panel.contentView else { return }
         let path = CGMutablePath()
         let folded = CGMutablePath()
@@ -209,19 +291,21 @@ final class ParkedPreviewPresenter {
                 path.addRect(local)
             }
         }
-        let cutouts = CAShapeLayer()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let cutouts = mask ?? CAShapeLayer()
         cutouts.frame = layer.bounds
         cutouts.path = path
         cutouts.fillRule = .evenOdd
         // Nonzero alpha keeps the cutout itself an input shield.
         cutouts.backgroundColor = NSColor.black.withAlphaComponent(0.08).cgColor
         cutouts.fillColor = NSColor.black.cgColor
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.mask = cutouts
-        mask = cutouts
+        if mask == nil {
+            layer.mask = cutouts
+            mask = cutouts
+        }
         CATransaction.commit()
-        if allowsVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if animated, allowsVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             closedPath = folded
             animate(cutouts, from: folded, to: path, duration: 0.145)
         }

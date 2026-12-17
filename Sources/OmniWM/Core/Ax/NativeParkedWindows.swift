@@ -176,7 +176,7 @@ extension NativeParkedWindows {
         return orderedIn(id) == false && stillExists(token)
     }
 
-    // Only the full-display switcher can supply a covered source frame.
+    // Only a full-display shield can supply a covered source frame.
     // Never acquire parking ownership or change ordering for these windows.
     func visibleSource(_ token: WindowToken) -> CGRect? {
         guard active, let id = UInt32(exactly: token.windowId), records[id] == nil,
@@ -214,10 +214,39 @@ extension NativeParkedWindows {
         previews.merge(staged) { old, _ in old }
         savePreviews()
         guard previewTransport.submit(staged, false) else {
-            endPreviews(session)
+            // Existing previews may still be following the scroll gesture.
+            for id in staged.keys { endPreview(id, session: session) }
             return [:]
         }
         return staged
+    }
+
+    /// Move only the transforms we still own. The legacy transport queues the
+    /// reset and replacement together, without hiding or reordering the window.
+    func movePreviews(_ tiles: [UInt32: CGRect], session: UUID) -> [UInt32: ParkedPreview] {
+        guard active, !tiles.isEmpty else { return [:] }
+        var moving: [UInt32: ParkedPreview] = [:]
+        var unchanged: [UInt32: ParkedPreview] = [:]
+        for (id, tile) in tiles {
+            guard let old = previews[id], old.session == session, cleanupTasks[id] == nil,
+                  previewMatches(id, session: session, visible: true),
+                  let next = ParkedPreview(session: session, owner: old.owner, base: old.base,
+                                           tile: tile, batch: old.batch, borrowedVisible: old.borrowedVisible,
+                                           previousTarget: old.target) else { continue }
+            if next.target == old.target {
+                unchanged[id] = old
+            } else {
+                moving[id] = next
+            }
+        }
+        guard let first = moving.values.first, moving.values.allSatisfy({ $0.batch == first.batch }),
+              !first.batch || previewTransport.batchAvailable() else { return unchanged }
+        previews.merge(moving) { _, new in new }
+        savePreviews()
+        // A lost reply is ambiguous. Callers verify the actual transform before
+        // revealing a tile, and endPreview can recover either journaled target.
+        _ = previewTransport.submit(moving, false)
+        return unchanged.merging(moving) { _, new in new }
     }
 
     func previewMatches(_ id: UInt32, session: UUID, visible: Bool) -> Bool {
@@ -269,7 +298,7 @@ extension NativeParkedWindows {
                 guard available(), let geometry = previewTransport.geometry(id) else { return false }
                 if !geometry.atBase {
                     // Never toggle a transform belonging to another animation.
-                    guard geometry.base == preview.base, geometry.matches(preview.target),
+                    guard preview.ownsTransform(geometry),
                           owner(id) == preview.owner, previewTransport.submit([id: preview], true),
                           previewTransport.geometry(id)?.atBase == true else { return false }
                 }
@@ -291,7 +320,7 @@ extension NativeParkedWindows {
         let absolute = preview.batch && geometry.base == preview.base && previewTransport.batchAvailable()
         if absolute || !geometry.atBase {
             guard absolute || !preview.batch,
-                  geometry.atBase || geometry.matches(preview.target), owner(id) == preview.owner,
+                  geometry.atBase || preview.ownsTransform(geometry), owner(id) == preview.owner,
                   previewTransport.submit([id: preview], true),
                   previewTransport.geometry(id)?.atBase == true else { return false }
         }

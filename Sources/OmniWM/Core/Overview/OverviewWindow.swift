@@ -259,7 +259,7 @@ final class OverviewWindow: NSPanel {
             let tiles = overlayView.layout.realWindowTiles(in: overlayView.bounds).map { handle, rect in
                 (handle, convertToScreen(overlayView.convert(rect, to: nil)))
             }
-            parked?.present(in: self, tiles: tiles)
+            parked?.follow(in: self, tiles: tiles)
         }
     }
 

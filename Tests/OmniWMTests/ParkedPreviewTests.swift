@@ -196,6 +196,65 @@ struct ParkedPreviewTests {
         #expect(parks.visibleSource(f.token) == f.base)
     }
 
+    @Test(arguments: [true, false], [true, false])
+    func scrollingKeepsTheSameWindowOnScreen(batch: Bool, parked: Bool) throws {
+        let f = Fixture()
+        defer { f.clean() }
+        f.batch = batch
+        let parks = try f.manager()
+        let key = UUID()
+        if parked { parks.hide(f.token) }
+        let sources = parked ? [:] : [f.token: f.base]
+        _ = parks.stagePreviews([f.token: f.tile], session: key, coveredSources: sources)
+        try #require(parks.showPreview(10, session: key))
+        f.operations.removeAll()
+        #expect(parks.movePreviews([10: f.tile], session: UUID()).isEmpty)
+        var previous = try #require(parks.movePreviews([10: f.tile], session: key)[10])
+        #expect(f.operations.isEmpty)
+        for offset in 1 ... 40 {
+            let tile = f.tile.offsetBy(dx: 0, dy: CGFloat(offset) * 1.25)
+            let moved = try #require(parks.movePreviews([10: tile], session: key)[10])
+            #expect(moved.previousTarget == previous.target)
+            #expect(moved.target.midY == previous.target.midY + 1.25)
+            #expect(f.visible)
+            #expect(parks.previewMatches(10, session: key, visible: true))
+            previous = moved
+        }
+        #expect(f.operations == Array(repeating: "scale", count: 40))
+        parks.endPreviews(key)
+        #expect(f.visible == !parked)
+        #expect(parks.owns(f.token) == parked)
+        #expect(parks.previewTransport.geometry(10)?.atBase == true)
+    }
+
+    @Test(arguments: [true, false])
+    func interruptedScrollRecoversEitherPosition(applied: Bool) throws {
+        let f = Fixture()
+        defer { f.clean() }
+        let parks = try f.manager()
+        let key = UUID()
+        _ = parks.stagePreviews([f.token: f.tile], session: key, coveredSources: [f.token: f.base])
+        f.loseReply = true
+        f.skipApply = !applied
+        _ = parks.movePreviews([10: f.tile.offsetBy(dx: 0, dy: 90)], session: key)
+        #expect(parks.previewMatches(10, session: key, visible: true) == applied)
+        let recovered = try f.manager()
+        #expect(recovered.visibleSource(f.token) == f.base)
+        #expect(f.operations.last == "reset")
+    }
+
+    @Test func scrollingDoesNotMoveReusedWindowIds() throws {
+        let f = Fixture()
+        defer { f.clean() }
+        let parks = try f.manager()
+        let key = UUID()
+        _ = parks.stagePreviews([f.token: f.tile], session: key, coveredSources: [f.token: f.base])
+        f.owner = .init(pid: 51, launchDate: Date(timeIntervalSince1970: 40))
+        #expect(parks.movePreviews([10: f.tile.offsetBy(dx: 5, dy: 10)], session: key).isEmpty)
+        parks.endPreviews(key)
+        #expect(f.operations == ["scale"])
+    }
+
     @Test func coveredRecoveryAndInterruptedParking() throws {
         let f = Fixture()
         defer { f.clean() }

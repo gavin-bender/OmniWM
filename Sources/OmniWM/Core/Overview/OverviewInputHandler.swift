@@ -396,7 +396,7 @@ extension OverviewInputHandler {
         }
         guard !suppressed else { return }
         let zoom = event.modifiers.contains([.option, .shift])
-        let immediate = event.isPrecise || zoom
+        let immediate = event.isPrecise || zoom || PreviewCaptureMode.current.usesRealWindows
         if projection.handleScroll(event, on: monitorId) || immediate {
             updateWindowDisplays(update: immediate ? .immediate : .viewport, on: zoom ? nil : monitorId)
         }

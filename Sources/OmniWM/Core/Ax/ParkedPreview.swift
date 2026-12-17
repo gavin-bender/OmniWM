@@ -8,13 +8,16 @@ struct ParkedPreview: Codable {
     let owner: NativeParkedWindows.Owner
     let base: CGRect
     let target: CGRect
+    // A retarget can be interrupted before or after the Dock applies it.
+    // Keep both known transforms in the recovery journal.
+    let previousTarget: CGRect?
     let batch: Bool
     // Missing in existing journals, which only contain ordered-out windows.
     let orderedInAtStart: Bool?
     var borrowedVisible: Bool { orderedInAtStart == true }
 
     init?(session: UUID, owner: NativeParkedWindows.Owner, base: CGRect, tile: CGRect, batch: Bool,
-          borrowedVisible: Bool = false) {
+          borrowedVisible: Bool = false, previousTarget: CGRect? = nil) {
         guard base.size.hasFinitePositiveDimensions(), tile.size.hasFinitePositiveDimensions(),
               tile.midX.isFinite, tile.midY.isFinite else { return nil }
         let scale = min(1, tile.width / base.width, tile.height / base.height)
@@ -25,10 +28,15 @@ struct ParkedPreview: Codable {
         self.owner = owner
         self.base = base
         self.batch = batch
+        self.previousTarget = previousTarget
         orderedInAtStart = borrowedVisible
         // The legacy Dock handler computes an integer target height from width.
         let h = batch ? height : floor(height)
         target = CGRect(x: tile.midX - width / 2, y: tile.midY - h / 2, width: width, height: h)
+    }
+
+    func ownsTransform(_ geometry: Geometry) -> Bool {
+        geometry.base == base && (geometry.matches(target) || previousTarget.map(geometry.matches) == true)
     }
 
     struct Geometry {
@@ -84,7 +92,8 @@ struct ParkedPreviewTransport {
         let moves = records.map { id, record in
             let frame = reset ? record.base : record.target
             return OmniWMDockSlideMove(window: id, baseWidth: Float(frame.width), baseHeight: Float(frame.height),
-                                        target: frame.origin, resetFirst: reset, apply: !reset)
+                                        target: frame.origin, resetFirst: reset || record.previousTarget != nil,
+                                        apply: !reset)
         }
         return omniwm_dock_slide_submit(moves, moves.count)
     }
