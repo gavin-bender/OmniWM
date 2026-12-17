@@ -84,6 +84,32 @@ struct OverviewRealWindowTests {
         }
     }
 
+    @Test func motionChecksUseTheSharedAreaOnlyForSmallSteps() {
+        let prior = CGRect(x: 150, y: 120, width: 320, height: 200)
+        let next = prior.offsetBy(dx: 0, dy: 16)
+        let jump = prior.offsetBy(dx: 0, dy: 140)
+        #expect(ParkedPreviewPresenter.motionSample(from: nil, to: next) == next)
+        #expect(ParkedPreviewPresenter.motionSample(from: prior, to: next) == prior.intersection(next))
+        #expect(ParkedPreviewPresenter.motionSample(from: prior, to: jump) == jump)
+        #expect(ParkedPreviewPresenter.motionSample(from: next, to: next) == next)
+    }
+
+    @Test func presentationFollowsDrawsInsteadOfInputEvents() {
+        _ = NSApplication.shared
+        let view = OverviewView(frame: bounds)
+        var draws = 0
+        view.onPresentationUpdated = { draws += 1 }
+        var layout = OverviewLayout()
+        for offset in 1 ... 5 {
+            layout.scrollOffset = CGFloat(offset)
+            view.updateLayout(layout, state: .open, searchQuery: "", selectedWindowHandle: nil, update: .immediate)
+        }
+        #expect(draws == 0)
+        view.updateLayer()
+        #expect(draws == 1)
+        #expect(view.layerRenderer.content.frame.minY == -5)
+    }
+
     @Test func edgeColumnsRequireCoverageOnlyOnPhysicalDisplays() {
         let edge = CGRect(x: 770, y: 30, width: 430, height: 510)
         let next = bounds.offsetBy(dx: bounds.width, dy: 0)

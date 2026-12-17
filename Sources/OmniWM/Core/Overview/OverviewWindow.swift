@@ -98,6 +98,7 @@ final class OverviewWindow: NSPanel {
             shield.opacity = 0
             container.layer?.insertSublayer(shield, at: 0)
             overlayView.layerRenderer.glassLayer = shield
+            overlayView.onPresentationUpdated = { [weak self] in self?.presentWindowTiles() }
         } else {
             let glass = NSGlassEffectView(frame: bounds)
             glass.style = .regular
@@ -243,26 +244,33 @@ final class OverviewWindow: NSPanel {
             return
         }
         pendingPreviews?.cancel()
-        if renderer.isReflowing { parked?.stop() }
+        pendingPreviews = nil
+        // AppKit coalesces precision scroll events. Move the originals once
+        // with the rendered cards, not once per incoming trackpad sample.
+        guard renderer.isReflowing else {
+            overlayView.needsDisplay = true
+            return
+        }
+        parked?.stop()
         pendingPreviews = Task { @MainActor [weak self] in
             while renderer.isReflowing && !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(25))
             }
-            guard !Task.isCancelled, let self, isVisible, settled else { return }
-            // AppKit may still have the previous scroll position in its layers.
-            // Derive the destinations from the same layout used for hit testing.
-            overlayView.displayIfNeeded()
-            guard renderer.glassLayer?.opacity == 1 else {
-                parked?.stop()
-                return
-            }
-            let tiles = overlayView.layout.realWindowTiles(in: overlayView.bounds).map { tile in
-                OverviewRealWindowTile(handle: tile.handle,
-                                       frame: convertToScreen(overlayView.convert(tile.frame, to: nil)),
-                                       clip: convertToScreen(overlayView.convert(tile.clip, to: nil)))
-            }
-            parked?.follow(in: self, tiles: tiles)
+            if !Task.isCancelled { self?.overlayView.needsDisplay = true }
         }
+    }
+
+    private func presentWindowTiles() {
+        let renderer = overlayView.layerRenderer
+        guard settled, !draggingWindow, isVisible, renderer.activeTransition == nil,
+              !renderer.isReflowing, renderer.glassLayer?.opacity == 1 else { return }
+        let origin = convertPoint(toScreen: overlayView.convert(CGPoint.zero, to: nil))
+        let tiles = overlayView.layout.realWindowTiles(in: overlayView.bounds).map { tile in
+            OverviewRealWindowTile(handle: tile.handle,
+                                   frame: tile.frame.offsetBy(dx: origin.x, dy: origin.y),
+                                   clip: tile.clip.offsetBy(dx: origin.x, dy: origin.y))
+        }
+        parked?.follow(in: self, tiles: tiles)
     }
 
     func updatePreview(_ frame: OverviewPreviewFrame?, for handle: WindowHandle, animated: Bool = true) {

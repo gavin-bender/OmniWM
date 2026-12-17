@@ -18,6 +18,7 @@ final class OverviewView: NSView {
 
     private let displayId: CGDirectDisplayID
 
+    var onPresentationUpdated: (() -> Void)?
     var onWindowSelected: ((WindowHandle) -> Void)?
     var onWindowClosed: ((WindowHandle) -> Void)?
     var onNewWorkspace: (() -> Void)?
@@ -323,6 +324,7 @@ final class OverviewView: NSView {
         let traceActive = OverviewFrameTrace.shared.isActive
         let start = traceActive ? CACurrentMediaTime() : 0
         layerRenderer.updatePresentation(layout, state: renderState)
+        onPresentationUpdated?()
         if traceActive {
             let end = CACurrentMediaTime()
             OverviewFrameTrace.shared.record(OverviewFrameTrace.Record(

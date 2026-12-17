@@ -14,6 +14,7 @@ final class ParkedPreviewPresenter {
     private var task: Task<Void, Never>?
     private var destinations: [WindowToken: CGRect] = [:]
     private var mask: CAShapeLayer?
+    private var revealed: [UInt32: CGRect] = [:]
     private var following: [UInt32: (handle: WindowHandle, rect: CGRect, clip: CGRect)] = [:]
 
     private weak var loweredTerminal: QuakeTerminalWindow?
@@ -104,6 +105,7 @@ final class ParkedPreviewPresenter {
         session = nil
         destinations = [:]
         following = [:]
+        revealed = [:]
         mask = nil
         panel = nil
     }
@@ -137,22 +139,24 @@ final class ParkedPreviewPresenter {
            following.allSatisfy({ clips[$0.key] == $0.value.clip }),
            following.allSatisfy({ handles[$0.key] === $0.value.handle }) { return }
         let key = session ?? UUID()
+        if session == nil { lowerTerminal(in: window, session: key) }
         session = key
         panel = window
-        lowerTerminal(in: window, session: key)
         destinations = proposed
         var moving: [UInt32: CGRect] = [:]
         var entering: [WindowToken: CGRect] = [:]
         var sources: [WindowToken: CGRect] = [:]
         for (id, old) in following where handles[id] !== old.handle {
             parks.endPreview(id, session: key)
+            revealed[id] = nil
         }
         for (id, handle) in handles {
-            guard let tile = proposed[handle.token], let clip = clips[id], covers(clip) else { continue }
+            guard let tile = proposed[handle.token], let clip = clips[id] else { continue }
             let target = ScreenCoordinateSpace.toWindowServer(rect: tile.insetBy(dx: 2, dy: 2))
             if following[id]?.handle === handle {
                 moving[id] = target
             } else {
+                guard covers(clip) else { continue }
                 if !eligible(handle) {
                     guard let source = coveredSource(handle, in: window.frame) else { continue }
                     sources[handle.token] = source
@@ -194,20 +198,34 @@ final class ParkedPreviewPresenter {
         }
     }
 
+    static func motionSample(from previous: CGRect?, to current: CGRect) -> CGRect {
+        guard let previous else { return current }
+        let overlap = previous.intersection(current)
+        guard overlap.width >= current.width * 0.75, overlap.height >= current.height * 0.75 else { return current }
+        return overlap
+    }
+
     private func refreshFollowing(_ key: UUID, on layer: CALayer, retry: Bool) {
-        var visible: [CGRect] = []
+        var visible: [UInt32: CGRect] = [:]
         // The Dock can acknowledge an order-in before the window is hittable.
         // Leave its tile covered for one frame without resetting other windows.
         for (id, item) in following {
-            if canLend(item.handle), verified(item.rect, id: id, session: key) {
-                visible.append(item.rect)
+            // The hit-test map can trail a transform by one refresh. During
+            // motion sample points inside both positions. Still require the
+            // exact new transform and check the entire tile on arrival/idle.
+            let sample = retry ? Self.motionSample(from: revealed[id], to: item.rect) : item.rect
+            if (retry || canLend(item.handle)), verified(sample, id: id, session: key) {
+                visible[id] = item.rect
             } else if !retry {
                 parks.endPreview(id, session: key)
                 following[id] = nil
             }
         }
         guard !following.isEmpty else { stop(); return }
-        installMask(visible, on: layer, animated: false)
+        if mask == nil || visible != revealed {
+            installMask(Array(visible.values), on: layer, animated: false)
+        }
+        revealed = visible
         guard retry, visible.count < following.count, pendingVerification == nil else { return }
         pendingVerification = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(25))
@@ -326,7 +344,7 @@ final class ParkedPreviewPresenter {
 
     private func verified(_ rect: CGRect, id: UInt32, session: UUID) -> Bool {
         guard let panel, covers(rect, expected: allowsVisible ? id : nil), parks.previewMatches(id, session: session, visible: true) else { return false }
-        return NSWindow.windowNumber(at: rect.center, belowWindowWithWindowNumber: panel.windowNumber) == Int(id)
+        return allowsVisible || NSWindow.windowNumber(at: rect.center, belowWindowWithWindowNumber: panel.windowNumber) == Int(id)
     }
 
     private func installMask(_ rectangles: [CGRect], on layer: CALayer, animated: Bool = true) {
@@ -340,8 +358,10 @@ final class ParkedPreviewPresenter {
             if allowsVisible {
                 let radius = min(12, local.height * 0.08, local.width * 0.08)
                 path.addRoundedRect(in: local, cornerWidth: radius, cornerHeight: radius)
-                folded.addRoundedRect(in: local.insetBy(dx: local.width * 0.09, dy: local.height * 0.499),
-                                      cornerWidth: 0.1, cornerHeight: 0.1)
+                if animated {
+                    folded.addRoundedRect(in: local.insetBy(dx: local.width * 0.09, dy: local.height * 0.499),
+                                          cornerWidth: 0.1, cornerHeight: 0.1)
+                }
             } else {
                 path.addRect(local)
             }
