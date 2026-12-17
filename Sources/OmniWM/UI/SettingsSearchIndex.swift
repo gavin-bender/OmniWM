@@ -281,6 +281,7 @@ enum SettingsSearchIndex {
         setting("Auto-hide on Focus Loss", section: .quakeTerminal, anchor: "Auto-hide on Focus Loss"),
         setting("About", section: .quakeTerminal, anchor: "About"),
         setting("Desktop Theme Wallpapers", section: .styles),
+        setting("Kaset Music Wallpaper and Lock Screen", section: .styles),
         setting("ChatGPT Theme", section: .appTheming),
         setting("Apple Terminal Theme", section: .appTheming),
         setting("iTerm2 Theme", section: .appTheming),

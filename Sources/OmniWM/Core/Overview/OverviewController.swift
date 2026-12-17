@@ -125,8 +125,9 @@ final class OverviewController {
         windowSession.previewForHandle = { [weak thumbnailCapture] handle in
             thumbnailCapture?.preview(for: handle)
         }
-        windowSession.wallpaperForDisplay = { [weak wallpaperCache] displayId, maxPixelSize in
-            wallpaperCache?.image(for: displayId, maxPixelSize: maxPixelSize)
+        windowSession.wallpaperForDisplay = { [weak self] displayId, maxPixelSize in
+            self?.wmController?.desktopThemes.musicWallpaper(for: displayId)
+                ?? self?.wallpaperCache.image(for: displayId, maxPixelSize: maxPixelSize)
         }
         thumbnailCapture.onPreview = { [weak windowSession] handle, frame in
             windowSession?.updatePreview(frame, for: handle)
@@ -222,6 +223,12 @@ extension OverviewController {
         }
 
         projection.rebuildProjectedLayouts()
+    }
+
+    func refreshWallpaper() {
+        guard state.isOpen else { return }
+        wallpaperCache.clear()
+        updateWindowDisplays()
     }
 
     func updateSettings() {

@@ -44,6 +44,8 @@ final class WorkspaceBarManager {
     private var hiddenBarJoin: HiddenBarPanelPlacement.Join?
     var shellHost: ShellWidgetHost?
     let shellPermissions = ShellNetworkPermissions()
+    let spectrum = AudioSpectrumMonitor()
+    lazy var lyrics = LyricsController(permissions: shellPermissions)
     var commandPaletteResources: ShellResources?
     var commandPaletteColorsObserver: NSObjectProtocol?
     var commandPaletteConfigCache: ShellConfig?

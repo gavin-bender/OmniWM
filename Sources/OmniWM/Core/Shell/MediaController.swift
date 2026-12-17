@@ -90,6 +90,8 @@ struct ShellMedia: Equatable, Sendable {
     var app = ""
     var bundle = ""
     var pid: Int32 = 0
+    // MediaRemote can report a WebKit helper instead of the app that owns playback.
+    var ownerPID: Int32?
     var playing = false
     var duration: Double?
     var elapsed: Double?
@@ -143,6 +145,8 @@ struct MediaAdapterLine: Sendable {
     let media: ShellMedia?
     let artworkId: String?
     let artwork: CGImage?
+    let artworkData: Data?
+    let sourcePID: Int32
 }
 
 final class MediaAdapterReader: Sendable {
@@ -208,19 +212,24 @@ final class MediaAdapterReader: Sendable {
         media.shuffle = (object["shuffle"] as? NSNumber).flatMap { 1 ... 3 ~= $0.intValue ? $0.intValue > 1 : nil }
         media.repeatMode = (object["repeat"] as? NSNumber).flatMap { ShellMedia.Repeat(rawValue: $0.intValue) }
         let artworkId = object["artworkId"] as? String
-        let artwork = (object["artwork"] as? String).flatMap { Data(base64Encoded: $0) }.flatMap(thumbnail)
+        let bytes = (object["artwork"] as? String).flatMap { Data(base64Encoded: $0) }
+        let artwork = bytes.flatMap { thumbnail($0, limit: 256) }
         // Players can retain a title and cover after stopping or reaching the end of a track.
         let ended = !media.playing && media.duration.map { $0 > 0 && (media.elapsed ?? 0) >= $0 } == true
         let noPlayer = pid == 0 && (title.isEmpty || (object["pid"] != nil && !media.playing))
         let inactive = object["stopped"] as? Bool == true || ended || noPlayer
-        return MediaAdapterLine(media: inactive ? nil : media, artworkId: artworkId, artwork: artwork)
+        return MediaAdapterLine(
+            media: inactive ? nil : media, artworkId: artworkId, artwork: artwork,
+            artworkData: bytes.flatMap { $0.count <= 16 * 1024 * 1024 ? $0 : nil }, sourcePID: pid
+        )
     }
 
-    private static func thumbnail(_ data: Data) -> CGImage? {
+    static func thumbnail(_ data: Data, limit: Int) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: 256,
+            kCGImageSourceThumbnailMaxPixelSize: limit,
+            kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceCreateThumbnailWithTransform: true
         ] as CFDictionary)
     }
@@ -241,16 +250,40 @@ final class MediaController {
     private var input: FileHandle?
     private var generation = 0
     private var restarts = 0
-    private var listening = false
+
+    @MainActor
+    final class Subscription {
+        private weak var controller: MediaController?
+        private let id: UUID
+
+        fileprivate init(_ controller: MediaController, id: UUID) {
+            self.controller = controller
+            self.id = id
+        }
+
+        func cancel() {
+            controller?.removeSubscriber(id)
+            controller = nil
+        }
+
+        isolated deinit { cancel() }
+    }
+
+    private var subscribers: [UUID: @MainActor (ShellMedia?) -> Void] = [:]
+    var listening: Bool { !subscribers.isEmpty }
     private var pendingClear: Task<Void, Never>?
     private var titleTask: Task<Void, Never>?
     private struct TitleKey: Equatable {
         let pid: Int32
         let title: String
+        let artist: String
+        let album: String
 
         init(_ media: ShellMedia) {
-            pid = media.pid
+            pid = media.ownerPID ?? media.pid
             title = media.title
+            artist = media.artist
+            album = media.album
         }
     }
 
@@ -263,15 +296,17 @@ final class MediaController {
     private var dismissedTrack: DismissedTrack?
     private var summarySource: TitleKey?
     private var savedTitle: String?
-    private var artwork: (id: String, image: CGImage, track: TitleKey?)?
+    private var artwork: (id: String, image: CGImage, bytes: Data?, track: TitleKey?)?
     private(set) var media: ShellMedia?
-    var onChange: (@MainActor (ShellMedia?) -> Void)?
+    private let resolveOwner: @MainActor (Int32) -> MediaProcessOwner?
 
     init(
         adapter: Adapter? = MediaController.bundledAdapter(),
+        resolveOwner: @escaping @MainActor (Int32) -> MediaProcessOwner? = MediaProcessOwner.resolve,
         summarize: @escaping @MainActor (String) async -> String? = MediaBarTitle.summarize
     ) {
         self.adapter = adapter
+        self.resolveOwner = resolveOwner
         self.summarize = summarize
     }
 
@@ -289,22 +324,68 @@ final class MediaController {
         return artwork.image
     }
 
-    func setListening(_ listening: Bool) {
-        guard self.listening != listening else { return }
-        self.listening = listening
-        restarts = 0
-        if listening {
+    // Both wallpaper surfaces must reject videos, unrelated players and stale WebKit helpers.
+    func kasetOwner(of item: ShellMedia) -> Int32? {
+        guard item.bundle == "com.sertacozercan.Kaset", item.isVideo != true,
+              let owner = resolveOwner(item.pid), owner.pid == item.ownerPID, owner.bundle == item.bundle
+        else { return nil }
+        return owner.pid
+    }
+
+    // Keep only the encoded source for late subscribers. The caller owns the larger decoded image.
+    func presentationArtwork(for item: ShellMedia) async -> CGImage? {
+        guard let id = item.artwork, let cached = artwork, id == Self.artworkPrefix + cached.id,
+              cached.track == TitleKey(item) else { return nil }
+        guard let bytes = cached.bytes else { return cached.image }
+        let generation = generation
+        let image = await Self.decodePresentation(bytes)
+        guard !Task.isCancelled, generation == self.generation, let current = media,
+              current.artwork == id, TitleKey(current) == TitleKey(item) else { return nil }
+        return image ?? cached.image
+    }
+
+    @concurrent private static func decodePresentation(_ bytes: Data) async -> CGImage? {
+        guard !Task.isCancelled else { return nil }
+        return MediaAdapterReader.thumbnail(bytes, limit: 1024)
+    }
+
+    // Subscribe to changes and read media for the current snapshot, without a reentrant callback.
+    func subscribe(_ changed: @escaping @MainActor (ShellMedia?) -> Void) -> Subscription {
+        let id = UUID()
+        subscribers[id] = changed
+        if subscribers.count == 1 {
+            restarts = 0
             launch()
-        } else {
-            terminate()
-            artwork = nil
-            publish(nil)
+        }
+        return Subscription(self, id: id)
+    }
+
+    private func removeSubscriber(_ id: UUID) {
+        guard subscribers.removeValue(forKey: id) != nil, !listening else { return }
+        terminate()
+        artwork = nil
+        titleTask?.cancel()
+        titleTask = nil
+        summarySource = nil
+        savedTitle = nil
+        media = nil
+    }
+
+    private func notify(_ value: ShellMedia?) {
+        for id in Array(subscribers.keys) { subscribers[id]?(value) }
+    }
+
+    func refreshSnapshot() {
+        do {
+            try input?.write(contentsOf: Data("snapshot\n".utf8))
+        } catch {
+            Log.shell.error("The Now Playing adapter could not refresh its snapshot: \(error)")
         }
     }
 
     func perform(_ command: ShellMediaCommand) {
         if command == .open {
-            if let pid = media?.pid, pid > 0 {
+            if let pid = media?.ownerPID ?? media?.pid, pid > 0 {
                 NSRunningApplication(processIdentifier: pid)?.activate()
             }
             return
@@ -400,10 +481,17 @@ final class MediaController {
         guard generation == self.generation else { return }
         // The adapter may send the bytes before the title, then only the artwork ID on resume.
         if let id = line.artworkId, let image = line.artwork {
-            artwork = (id, image, artwork?.id == id ? artwork?.track : nil)
+            artwork = (id, image, line.artworkData, artwork?.id == id ? artwork?.track : nil)
         }
+        let owner = resolveOwner(line.sourcePID)
         guard var media = line.media, !media.title.isEmpty else {
             dismissedTrack?.awaitingStop = false
+            if let previous = self.media?.ownerPID, owner?.pid != previous {
+                pendingClear?.cancel()
+                pendingClear = nil
+                publish(nil)
+                return
+            }
             // Coalesce a brief empty snapshot between a pause and its replacement metadata.
             if self.media != nil, pendingClear == nil {
                 pendingClear = Task { [weak self] in
@@ -415,6 +503,9 @@ final class MediaController {
             }
             return
         }
+        media.ownerPID = owner?.pid
+        media.app = owner?.name ?? ""
+        media.bundle = owner?.bundle ?? ""
         let track = TitleKey(media)
         if let dismissedTrack {
             // A player can keep reporting the dismissed item after stopping.
@@ -427,9 +518,6 @@ final class MediaController {
         }
         pendingClear?.cancel()
         pendingClear = nil
-        let application = NSRunningApplication(processIdentifier: media.pid)
-        media.app = application?.localizedName ?? ""
-        media.bundle = application?.bundleIdentifier ?? ""
         if let cached = artwork,
            line.artworkId.map({ $0 == cached.id }) ?? (cached.track == track) {
             artwork?.track = track
@@ -478,7 +566,7 @@ final class MediaController {
                         if var current = self.media, TitleKey(current) == key {
                             current.compactTitle = label
                             self.media = current
-                            self.onChange?(current)
+                            self.notify(current)
                         }
                     }
                 }
@@ -490,7 +578,7 @@ final class MediaController {
         }
         guard media != self.media else { return }
         self.media = media
-        onChange?(media)
+        notify(media)
     }
 
     private static func postMediaKey(_ key: Int32) {

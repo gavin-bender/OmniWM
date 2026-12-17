@@ -26,6 +26,7 @@ final class AudioSpectrumMonitor: ShellDeviceSource {
     var onChange: ((ShellSpectrum?) -> Void)?
     private let capture: AudioSpectrumCapture
     private var listening = false
+    private var wallpaper: ((Float) -> Void)?
     private var version = 0
 
     private lazy var engine = AudioSpectrumEngine(capture: capture) { [weak self] version, spectrum in
@@ -41,16 +42,35 @@ final class AudioSpectrumMonitor: ShellDeviceSource {
     func setListening(_ listening: Bool) {
         guard self.listening != listening else { return }
         self.listening = listening
-        version += 1
         value = listening ? ShellSpectrum() : nil
+        reconcile()
+    }
+
+    // The wallpaper can share a widget's audio tap, but it must never initiate a permission dialog.
+    func setWallpaperListener(_ listener: ((Float) -> Void)?) {
+        let changed = (wallpaper == nil) != (listener == nil)
+        wallpaper = listener
+        if changed { reconcile() }
+    }
+
+    private func reconcile() {
+        version += 1
         let version = version
+        let widget = listening
+        let active = widget || wallpaper != nil
         engineUpdate = Task { [engine] in
-            await engine.update(version: version, listening: listening)
+            await engine.update(version: version, listening: active, mayRequest: widget)
         }
     }
 
     private func received(_ spectrum: ShellSpectrum, version: Int) {
-        guard listening, version == self.version, spectrum != value else { return }
+        guard version == self.version else { return }
+        if let wallpaper {
+            let bass = spectrum.bars.prefix(18).max() ?? 0
+            let mid = spectrum.bars.dropFirst(18).prefix(24).max() ?? 0
+            wallpaper(spectrum.access == .granted ? min(1, max(0, bass * 0.7 + mid * 0.3)) : 0)
+        }
+        guard listening, spectrum != value else { return }
         value = spectrum
         onChange?(spectrum)
     }
@@ -67,6 +87,7 @@ actor AudioSpectrumEngine {
     private var version = 0
     private var listening = false
     private var requestingAccess = false
+    private var mayRequest = false
     private var answeredAccess = false
     private var source: (any AudioSpectrumSource)?
     private var analyzer: ShellSpectrumAnalyzer?
@@ -83,9 +104,10 @@ actor AudioSpectrumEngine {
         self.deliver = deliver
     }
 
-    func update(version: Int, listening: Bool) {
+    func update(version: Int, listening: Bool, mayRequest: Bool) {
         guard version > self.version else { return }
         self.version = version
+        self.mayRequest = mayRequest
         if listening, !self.listening { answeredAccess = false }
         self.listening = listening
         reported = nil
@@ -119,7 +141,7 @@ actor AudioSpectrumEngine {
 
     private func checkAccess() -> AppVolumeAccess {
         let status = capture.status()
-        guard status == .unknown else { return status }
+        guard status == .unknown, mayRequest else { return status }
         if answeredAccess { return .denied }
         if !requestingAccess {
             requestingAccess = capture.request { [weak self] in

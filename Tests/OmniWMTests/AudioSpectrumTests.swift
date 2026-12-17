@@ -223,6 +223,39 @@ final class AudioSpectrumTests: XCTestCase {
         asking.setListening(false)
     }
 
+    func testWallpaperNeverRequestsAccessAndSharesOneTapWithWidgets() async {
+        for status in [AppVolumeAccess.unknown, .denied] {
+            let fake = Captures(access: status)
+            let monitor = AudioSpectrumMonitor(capture: fake.capture)
+            monitor.setWallpaperListener { _ in }
+            await monitor.engineUpdate?.value
+            XCTAssertEqual(fake.requested.value, 0)
+            XCTAssertEqual(fake.opened.value, 0)
+            monitor.setWallpaperListener(nil)
+        }
+        let fake = Captures()
+        let monitor = AudioSpectrumMonitor(capture: fake.capture)
+        let (events, event) = boundedChanges()
+        var peak: Float = 0
+        monitor.setWallpaperListener { level in
+            peak = max(peak, level)
+            event.yield()
+        }
+        await events.wait { peak > 0 }
+        XCTAssertLessThanOrEqual(peak, 1)
+        XCTAssertNil(monitor.value)
+        monitor.setListening(true)
+        await monitor.engineUpdate?.value
+        monitor.setListening(false)
+        await monitor.engineUpdate?.value
+        XCTAssertEqual(fake.opened.value, 1)
+        XCTAssertEqual(fake.stopped.value, 0)
+        monitor.setWallpaperListener(nil)
+        await monitor.engineUpdate?.value
+        XCTAssertEqual(fake.stopped.value, 1)
+        XCTAssertEqual(fake.requested.value, 0)
+    }
+
     private final class SilentRefusal: Sendable {
         let requested = Counter()
         let opened = Counter()

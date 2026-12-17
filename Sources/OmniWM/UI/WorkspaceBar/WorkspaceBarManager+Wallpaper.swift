@@ -56,6 +56,7 @@ extension WorkspaceBarManager {
         else { return }
         backdrop.update(instance: instance, left: left, right: right) {
             let monitor = instance.monitor
+            if let image = controller?.desktopThemes.musicWallpaper(for: monitor.displayId) { return image }
             let pixels = OverviewWallpaperCache.bucketedPixelSize(monitor.frame.width * monitor.backingScale)
             // The desktop can still be transitioning after macOS accepts the new wallpaper.
             if let wallpaperURL,
@@ -99,10 +100,10 @@ extension WorkspaceBarManager {
                 }
             }
         }
-        if shellHost.config.desktopThemeName != nil { scheduleWallpaperLayoutRefresh() }
+        if shellHost.config.desktopThemeName != nil || shellHost.config.kaset.desktop { scheduleWallpaperLayoutRefresh() }
     }
 
-    func wallpaperDidChange(on display: CGDirectDisplayID, to url: URL) {
+    func wallpaperDidChange(on display: CGDirectDisplayID, to url: URL?) {
         wallpaperSamples?.images.removeValue(forKey: display)
         nativeBackdropWallpapers.invalidateCaptures()
         if let instance = barsByMonitor[.init(displayId: display)], let backdrop = instance.nativeBackdrop {
@@ -137,7 +138,8 @@ extension WorkspaceBarManager {
             var darkWallpaper: [WorkspaceBarIslandSlice: Bool] = [:]
             defer { instance.model.darkWallpaper = darkWallpaper }
             guard !panels.isEmpty,
-                  let image = instance.nativeBackdrop?.wallpaper ?? wallpaperSamples.image(for: monitor.displayId)
+                  let image = controller?.desktopThemes.musicWallpaper(for: monitor.displayId)
+                    ?? instance.nativeBackdrop?.wallpaper ?? wallpaperSamples.image(for: monitor.displayId)
             else { continue }
             for panel in panels {
                 guard let frame = panel.lastAppliedFrame else { continue }

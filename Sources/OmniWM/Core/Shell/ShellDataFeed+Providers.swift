@@ -152,13 +152,14 @@ extension ShellDataFeed {
 
     func listenToMedia(_ listening: Bool) {
         guard let media else { return }
-        media.setListening(listening)
         guard listening else {
-            media.onChange = nil
+            mediaSubscription?.cancel()
+            mediaSubscription = nil
             data.media = nil
             return
         }
-        media.onChange = { [weak self] value in
+        guard mediaSubscription == nil else { return }
+        mediaSubscription = media.subscribe { [weak self] value in
             guard let self, data.media != value else { return }
             data.media = value
             showLyrics(!paused && demands(.lyrics))

@@ -396,6 +396,7 @@ extension ShellWidgetHost {
                 permissions: permissions,
                 appVolumes: resources.appVolumes,
                 media: resources.media,
+                lyrics: resources.lyrics ?? LyricsController(),
                 calendar: resources.calendar,
                 devices: resources.devices,
                 notifications: resources.notifications,

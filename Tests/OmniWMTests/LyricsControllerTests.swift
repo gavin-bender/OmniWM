@@ -164,6 +164,47 @@ final class LyricsControllerTests: XCTestCase {
         XCTAssertNil(controller.lyrics)
     }
 
+    func testLockAndWidgetShareOneLookupAndLockedReadsNeverFetch() async {
+        let loads = Loads { _ in ShellLyrics(lrc: "[00:01]First\n[00:02.50]Second\n[00:05]") }
+        let permissions = ShellNetworkPermissions()
+        let controller = LyricsController(load: loads.load, permissions: permissions)
+        let item = ShellMedia(title: "Song", artist: "Artist", album: "Album", duration: 200)
+        var deliveries = 0
+        controller.onLoad = { _ in deliveries += 1 }
+        controller.prefetch(Self.song)
+        controller.show(Self.song)
+        await controller.task?.value
+        XCTAssertEqual(deliveries, 1)
+        controller.show(nil)
+        controller.prefetch(nil)
+        XCTAssertNil(controller.lyrics)
+        XCTAssertNil(controller.cachedCue(for: item, elapsed: 0)?.text)
+        XCTAssertEqual(controller.cachedCue(for: item, elapsed: 1)?.text, "First")
+        XCTAssertEqual(controller.cachedCue(for: item, elapsed: 2)?.next, 2.5)
+        XCTAssertEqual(controller.cachedCue(for: item, elapsed: 2.5)?.text, "Second")
+        XCTAssertNil(controller.cachedCue(for: item, elapsed: 5)?.text)
+        XCTAssertNil(controller.cachedCue(for: item, elapsed: .nan))
+        XCTAssertNil(controller.cachedCue(for: ShellMedia(title: "Skipped"), elapsed: 2))
+        var decisions = ShellPermissionDecisions()
+        decisions.services.lyrics = false
+        _ = permissions.update(decisions: decisions)
+        XCTAssertNil(controller.cachedCue(for: item, elapsed: 2))
+        controller.prefetch(Self.song)
+        XCTAssertNil(controller.task)
+        XCTAssertEqual(loads.tracks, [Self.song])
+    }
+
+    func testPrefetchDoesNotPublishToAnInactiveWidget() async {
+        let loads = Loads { _ in Self.synced }
+        let controller = LyricsController(load: loads.load)
+        controller.onLoad = { _ in XCTFail("A widget did not ask for lyrics") }
+        controller.prefetch(Self.song)
+        await controller.task?.value
+        controller.show(Self.song)
+        XCTAssertEqual(controller.lyrics, Self.synced)
+        XCTAssertEqual(loads.tracks.count, 1)
+    }
+
     func testATrackChangeCancelsTheEarlierRequest() async throws {
         let loads = Loads(held: true) { $0.title == "Song" ? Self.synced : .missing }
         let controller = LyricsController(load: loads.load)

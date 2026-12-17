@@ -27,7 +27,7 @@
 	<key>NSAppleEventsUsageDescription</key>
 	<string>OmniWM opens terminal sessions, applies selected terminal profiles and macOS text highlight colors, and shows log out, restart and shut down confirmations from shell widgets.</string>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>OmniWM uses system audio recording to set the volume of individual apps and to show audio visualizers in shell widgets.</string>
+	<string>OmniWM uses system audio recording for per-app volume, widget visualizers and optional audio-reactive wallpapers.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>OmniWM shows your Bluetooth devices and their battery levels in shell widgets.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>

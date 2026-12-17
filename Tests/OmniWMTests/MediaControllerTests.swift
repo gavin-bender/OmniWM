@@ -14,6 +14,7 @@ final class MediaControllerTests: XCTestCase {
 
     private final class Changes {
         var values: [ShellMedia?] = []
+        var subscription: MediaController.Subscription?
         let (arrivals, arrived) = boundedChanges()
     }
 
@@ -29,7 +30,8 @@ final class MediaControllerTests: XCTestCase {
 
     private func record(_ controller: MediaController) -> Changes {
         let changes = Changes()
-        controller.onChange = { media in
+        changes.subscription = controller.subscribe { [weak changes] media in
+            guard let changes else { return }
             changes.values.append(media)
             changes.arrived.yield()
         }
@@ -147,8 +149,7 @@ final class MediaControllerTests: XCTestCase {
             return "Short label"
         }
         let changes = record(controller)
-        controller.setListening(true)
-        defer { controller.setListening(false) }
+        defer { changes.subscription?.cancel() }
         await wait(in: changes) { $0.last??.compactTitle == "Short label" }
         controller.perform(.pause)
         await wait(in: changes) { $0.last??.playing == false }
@@ -178,8 +179,7 @@ final class MediaControllerTests: XCTestCase {
         }
         """#)
         let changes = record(controller)
-        controller.setListening(true)
-        defer { controller.setListening(false) }
+        defer { changes.subscription?.cancel() }
         await wait(in: changes) { $0.last??.title == "Song" }
         XCTAssertEqual(controller.media?.artwork, "media/a1")
         controller.perform(.pause)
@@ -206,8 +206,7 @@ final class MediaControllerTests: XCTestCase {
         }
         """#)
         let changes = record(controller)
-        controller.setListening(true)
-        defer { controller.setListening(false) }
+        defer { changes.subscription?.cancel() }
         await wait(in: changes) { $0.last??.playing == true }
         controller.perform(.pause)
         await wait(in: changes) { $0.last??.playing == false }
@@ -235,8 +234,7 @@ final class MediaControllerTests: XCTestCase {
         }
         """#)
         let changes = record(controller)
-        controller.setListening(true)
-        defer { controller.setListening(false) }
+        defer { changes.subscription?.cancel() }
         await wait(in: changes) { $0.last??.elapsed == 30 }
 
         controller.perform(.stop)
@@ -255,7 +253,6 @@ final class MediaControllerTests: XCTestCase {
         while (my $line = <STDIN>) { chomp $line; print qq({"title":"$line","pid":1,"artworkId":"a1"}\n); }
         """#)
         let changes = record(controller)
-        controller.setListening(true)
         await wait(in: changes) { $0.count >= 1 }
         XCTAssertEqual(controller.media?.title, "One")
         XCTAssertEqual(controller.media?.artwork, "media/a1")
@@ -269,10 +266,10 @@ final class MediaControllerTests: XCTestCase {
         XCTAssertEqual(controller.media?.title, "seek 5.0")
         XCTAssertEqual(controller.media?.artwork, "media/a1")
 
-        controller.setListening(false)
+        changes.subscription?.cancel()
         XCTAssertNil(controller.media)
         XCTAssertNil(controller.bitmap("media/a1"))
-        XCTAssertEqual(changes.values.count, 3)
+        XCTAssertEqual(changes.values.count, 2)
     }
 
     func testACommandToAnAdapterThatClosedItsInputIsLoggedInsteadOfRaisingSIGPIPE() async {
@@ -283,11 +280,10 @@ final class MediaControllerTests: XCTestCase {
         select(undef, undef, undef, undef);
         """#)
         let changes = record(controller)
-        controller.setListening(true)
         await wait(in: changes) { $0.last??.title == "closed" }
         controller.perform(.seek(seconds: 1))
         XCTAssertTrue(LogErrorTap.shared.dump().contains("seek 1.0 did not reach the Now Playing adapter"))
-        controller.setListening(false)
+        changes.subscription?.cancel()
     }
 
     func testACrashingAdapterRestartsAtMostThreeTimes() async throws {
@@ -304,22 +300,21 @@ final class MediaControllerTests: XCTestCase {
         exit 1;
         """#)
         let changes = record(controller)
-        controller.setListening(true)
         await wait(in: changes) { $0.last.map { $0 == nil } ?? false }
         XCTAssertEqual(changes.values.map { $0?.title }, ["run 1", "run 2", "run 3", "run 4", nil])
         XCTAssertEqual(try String(contentsOf: counter, encoding: .utf8).split(separator: "\n").count, 4)
-        controller.setListening(false)
+        changes.subscription?.cancel()
     }
 
     func testTheFeedListensToMediaOnlyWhileItIsRead() {
         let media = MediaController(adapter: nil)
         let feed = ShellDataFeed(media: media, deliver: { _ in })
         feed.start()
-        XCTAssertNil(media.onChange)
+        XCTAssertFalse(media.listening)
         feed.setDemand(ShellDataKey.media.bit, cadence: .of([(ShellDataKey.media.bit, nil)]))
-        XCTAssertNotNil(media.onChange)
+        XCTAssertTrue(media.listening)
         feed.setDemand(ShellDataKey.volume.bit, cadence: .of([(ShellDataKey.volume.bit, nil)]))
-        XCTAssertNil(media.onChange)
+        XCTAssertFalse(media.listening)
         XCTAssertNil(feed.current.media)
         feed.stop()
     }

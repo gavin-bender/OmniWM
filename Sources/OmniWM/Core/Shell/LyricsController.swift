@@ -153,6 +153,8 @@ final class LyricsController {
     private var permissions: ShellNetworkPermissions
     private var cache: [ShellLyricsTrack: ShellLyrics] = [:]
     private var track: ShellLyricsTrack?
+    private var widgetTrack: ShellLyricsTrack?
+    private var lockTrack: ShellLyricsTrack?
     private(set) var task: Task<Void, Never>?
     private(set) var lyrics: ShellLyrics?
     var onLoad: ((ShellLyrics) -> Void)?
@@ -173,11 +175,44 @@ final class LyricsController {
         task?.cancel()
         task = nil
         track = nil
+        widgetTrack = nil
+        lockTrack = nil
         lyrics = nil
         cache.removeAll(keepingCapacity: true)
     }
 
     func show(_ next: ShellLyricsTrack?) {
+        widgetTrack = next
+        select(widgetTrack ?? lockTrack)
+    }
+
+    // Both consumers observe the same Now Playing stream. Pausing the widget
+    // must not discard lines that were already fetched for the Lock Screen.
+    func prefetch(_ next: ShellLyricsTrack?) {
+        lockTrack = next
+        select(widgetTrack ?? lockTrack)
+    }
+
+    struct Cue {
+        let text: String?
+        let next: Double?
+    }
+
+    // Lookup only. A skip while locked cannot trigger a request or a prompt.
+    func cachedCue(for item: ShellMedia, elapsed: Double) -> Cue? {
+        guard permissions.access(.lyrics) == .ok, elapsed.isFinite, elapsed >= 0,
+              let key = ShellLyricsTrack(item), let lines = cache[key]?.lines, !lines.isEmpty else { return nil }
+        var lower = 0
+        var upper = lines.count
+        while lower < upper {
+            let mid = (lower + upper) / 2
+            if lines[mid].time <= elapsed { lower = mid + 1 } else { upper = mid }
+        }
+        let line = lower > 0 ? lines[lower - 1].text : ""
+        return Cue(text: line.isEmpty ? nil : line, next: lower < lines.count ? lines[lower].time : nil)
+    }
+
+    private func select(_ next: ShellLyricsTrack?) {
         let access = permissions.access(.lyrics)
         guard access == .ok else {
             invalidate()
@@ -198,6 +233,7 @@ final class LyricsController {
         }
         lyrics = .loading
         task = Task { [weak self, load, permissions] in
+            guard !Task.isCancelled, permissions.access(.lyrics) == .ok else { return }
             let result: ShellLyrics?
             do {
                 if let load { result = try await load(next) }
@@ -224,6 +260,6 @@ final class LyricsController {
         }
         let lyrics = result ?? .missing
         self.lyrics = lyrics
-        onLoad?(lyrics)
+        if widgetTrack == loaded { onLoad?(lyrics) }
     }
 }
