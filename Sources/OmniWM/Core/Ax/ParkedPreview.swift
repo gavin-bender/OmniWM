@@ -35,6 +35,16 @@ struct ParkedPreview: Codable {
         target = CGRect(x: tile.midX - width / 2, y: tile.midY - h / 2, width: width, height: h)
     }
 
+    /// Niri can position most of a column beyond the display edge. Only
+    /// on-screen portions need shielding, including those on other displays.
+    static func canCover(_ source: CGRect, with shield: CGRect, displays: [CGRect]) -> Bool {
+        guard !source.isEmpty, !shield.isEmpty, displays.contains(shield) else { return false }
+        return displays.allSatisfy { display in
+            let visible = source.intersection(display)
+            return visible.isEmpty || shield.contains(visible)
+        }
+    }
+
     func ownsTransform(_ geometry: Geometry) -> Bool {
         geometry.base == base && (geometry.matches(target) || previousTarget.map(geometry.matches) == true)
     }
@@ -66,10 +76,16 @@ struct ParkedPreviewTransport {
     var eligible: (UInt32, CGRect) -> Bool = { id, target in
         let sky = SkyLight.shared
         guard let info = sky.queryWindowInfo(id), info.id == id, info.level == 0, info.parentId == 0,
-              !info.hasModalTag, let app = NSRunningApplication(processIdentifier: info.pid), !app.isHidden,
-              let display = NSScreen.screens.first(where: {
-                  ScreenCoordinateSpace.toWindowServer(rect: $0.frame).contains(target)
-              })?.displayId else { return false }
+              !info.hasModalTag, let app = NSRunningApplication(processIdentifier: info.pid), !app.isHidden else {
+            return false
+        }
+        // A scrolling target can extend past a physical edge, but it must
+        // never spill onto another display behind a different panel.
+        let screens = NSScreen.screens
+        let frame = ScreenCoordinateSpace.toAppKit(rect: target)
+        guard let screen = screens.first(where: { $0.frame.intersects(frame) }),
+              ParkedPreview.canCover(frame, with: screen.frame, displays: screens.map(\.frame)),
+              let display = screen.displayId else { return false }
         let spaces = sky.spacesForWindow(id)
         guard spaces.count == 1, let space = spaces.first else { return false }
         let uuid = SkyLight.displayUUID(for: display)

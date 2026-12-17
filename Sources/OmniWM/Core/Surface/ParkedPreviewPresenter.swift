@@ -14,7 +14,7 @@ final class ParkedPreviewPresenter {
     private var task: Task<Void, Never>?
     private var destinations: [WindowToken: CGRect] = [:]
     private var mask: CAShapeLayer?
-    private var following: [UInt32: (handle: WindowHandle, rect: CGRect)] = [:]
+    private var following: [UInt32: (handle: WindowHandle, rect: CGRect, clip: CGRect)] = [:]
 
     private weak var loweredTerminal: QuakeTerminalWindow?
     private var pendingVerification: Task<Void, Never>?
@@ -54,17 +54,7 @@ final class ParkedPreviewPresenter {
     func sourceFrame(_ handle: WindowHandle, in screen: CGRect) -> CGRect? {
         guard allowsVisible, canLend(handle), let source = parks.visibleSource(handle.token) else { return nil }
         let frame = ScreenCoordinateSpace.toAppKit(rect: source)
-        return Self.canCover(frame, with: screen, displays: NSScreen.screens.map(\.frame)) ? frame : nil
-    }
-
-    /// Niri can position most of a column beyond the display edge. Only
-    /// on-screen portions need shielding, including those on other displays.
-    static func canCover(_ source: CGRect, with shield: CGRect, displays: [CGRect]) -> Bool {
-        guard !source.isEmpty, !shield.isEmpty, displays.contains(shield) else { return false }
-        return displays.allSatisfy { display in
-            let visible = source.intersection(display)
-            return visible.isEmpty || shield.contains(visible)
-        }
+        return ParkedPreview.canCover(frame, with: screen, displays: NSScreen.screens.map(\.frame)) ? frame : nil
     }
 
     private func coveredSource(_ handle: WindowHandle, in screen: CGRect) -> CGRect? {
@@ -120,7 +110,7 @@ final class ParkedPreviewPresenter {
 
     /// Overview is already opaque when its cards settle. Keep one session and
     /// one mask across scroll frames, including changes to the visible set.
-    func follow(in window: NSWindow, tiles: [(WindowHandle, CGRect)]) {
+    func follow(in window: NSWindow, tiles: [OverviewRealWindowTile]) {
         guard allowsVisible, window.isVisible, !window.ignoresMouseEvents,
               let layer = window.contentView?.layer, layer.mask === mask,
               panel == nil || panel === window else {
@@ -129,15 +119,22 @@ final class ParkedPreviewPresenter {
         }
         var handles: [UInt32: WindowHandle] = [:]
         var proposed: [WindowToken: CGRect] = [:]
-        for (handle, tile) in tiles where tile.width >= 24 && tile.height >= 24 && window.frame.contains(tile) {
-            guard let id = UInt32(exactly: handle.token.windowId), handles[id] == nil,
-                  !proposed.values.contains(where: { $0.intersects(tile) }), canLend(handle) else { continue }
+        var clips: [UInt32: CGRect] = [:]
+        let displays = NSScreen.screens.map(\.frame)
+        for tile in tiles {
+            let handle = tile.handle
+            guard tile.frame.width >= 24, tile.frame.height >= 24, window.frame.contains(tile.clip),
+                  ParkedPreview.canCover(tile.frame, with: window.frame, displays: displays),
+                  let id = UInt32(exactly: handle.token.windowId), handles[id] == nil,
+                  !proposed.values.contains(where: { $0.intersects(tile.frame) }), canLend(handle) else { continue }
             handles[id] = handle
-            proposed[handle.token] = tile
+            proposed[handle.token] = tile.frame
+            clips[id] = tile.clip
             if handles.count == 12 { break }
         }
         guard !proposed.isEmpty else { stop(); return }
         if destinations == proposed, following.count == handles.count,
+           following.allSatisfy({ clips[$0.key] == $0.value.clip }),
            following.allSatisfy({ handles[$0.key] === $0.value.handle }) { return }
         let key = session ?? UUID()
         session = key
@@ -151,7 +148,7 @@ final class ParkedPreviewPresenter {
             parks.endPreview(id, session: key)
         }
         for (id, handle) in handles {
-            guard let tile = proposed[handle.token], covers(tile) else { continue }
+            guard let tile = proposed[handle.token], let clip = clips[id], covers(clip) else { continue }
             let target = ScreenCoordinateSpace.toWindowServer(rect: tile.insetBy(dx: 2, dy: 2))
             if following[id]?.handle === handle {
                 moving[id] = target
@@ -173,9 +170,13 @@ final class ParkedPreviewPresenter {
         }
         following = [:]
         for (id, record) in records {
-            if let handle = handles[id] {
-                following[id] = (handle, ScreenCoordinateSpace.toAppKit(rect: record.target))
+            guard let handle = handles[id], let clip = clips[id] else { continue }
+            let aperture = ScreenCoordinateSpace.toAppKit(rect: record.target).intersection(clip)
+            guard aperture.width >= 4, aperture.height >= 4 else {
+                parks.endPreview(id, session: key)
+                continue
             }
+            following[id] = (handle, aperture, clip)
         }
         refreshFollowing(key, on: layer, retry: true)
         guard session == key, task == nil else { return }

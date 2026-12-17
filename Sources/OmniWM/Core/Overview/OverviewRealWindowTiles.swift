@@ -2,23 +2,31 @@
 
 import AppKit
 
+struct OverviewRealWindowTile {
+    let handle: WindowHandle
+    let frame: CGRect
+    let clip: CGRect
+}
+
 extension OverviewLayout {
-    /// All clipping and occlusion checks use content coordinates. Only the
-    /// final tiles move into the viewport, matching windowHit(at:).
-    func realWindowTiles(in bounds: CGRect) -> [(WindowHandle, CGRect)] {
-        let viewport = bounds.offsetBy(dx: 0, dy: scrollOffset)
-        let search = searchBarFrame.offsetBy(dx: 0, dy: scrollOffset)
-        var tiles: [(WindowHandle, CGRect)] = []
+    /// Size the window in the workspace, before applying any scrolling.
+    /// Only the aperture is clipped by the fixed search bar and display.
+    func realWindowTiles(in bounds: CGRect) -> [OverviewRealWindowTile] {
+        var viewport = bounds
+        if !searchBarFrame.isEmpty {
+            viewport.size.height = max(0, min(bounds.maxY, searchBarFrame.minY) - bounds.minY)
+        }
+        viewport = viewport.offsetBy(dx: 0, dy: scrollOffset)
+        var tiles: [OverviewRealWindowTile] = []
         for section in workspaceSections where section.ribbonFrame.isEmpty || section.ribbonFrame.intersects(viewport) {
             var obstacles = overflowPills(for: section).map(\.frame) + tabControls(for: section).map(\.frame)
-            if !search.isEmpty { obstacles.append(search) }
 
             // Cards are drawn back to front. A cutout in the entire panel
             // would also punch through a floating card drawn above this one.
             for item in section.windows.reversed() where item.isDisplayed {
                 let card = item.overviewFrame
                 let clip = section.clipFrame(for: item)
-                let visible = card.intersection(clip.isEmpty ? viewport : clip.intersection(viewport))
+                let visible = clip.isEmpty ? card : card.intersection(clip)
                 guard !visible.isEmpty else { continue }
                 defer { obstacles.append(visible) }
                 guard item.matchesSearch, !item.isNativeFullscreen else { continue }
@@ -32,7 +40,12 @@ extension OverviewLayout {
                     tile = Self.largestRemainder(of: tile, around: obstacle)
                 }
                 guard tile.width >= 32, tile.height >= 32 else { continue }
-                tiles.append((item.handle, tile.insetBy(dx: 4, dy: 4).offsetBy(dx: 0, dy: -scrollOffset)))
+                let frame = tile.insetBy(dx: 4, dy: 4)
+                let aperture = frame.intersection(viewport)
+                guard aperture.width >= 8, aperture.height >= 8 else { continue }
+                tiles.append(OverviewRealWindowTile(handle: item.handle,
+                                                    frame: frame.offsetBy(dx: 0, dy: -scrollOffset),
+                                                    clip: aperture.offsetBy(dx: 0, dy: -scrollOffset)))
             }
         }
         return tiles

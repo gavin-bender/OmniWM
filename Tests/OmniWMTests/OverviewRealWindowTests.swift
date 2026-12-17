@@ -31,7 +31,8 @@ struct OverviewRealWindowTests {
         var layout = layout([card], ribbon: ribbon)
         #expect(layout.realWindowTiles(in: bounds).isEmpty)
         layout.scrollOffset = -470
-        let (handle, tile) = try #require(layout.realWindowTiles(in: bounds).first)
+        let preview = try #require(layout.realWindowTiles(in: bounds).first)
+        let (handle, tile) = (preview.handle, preview.clip)
         #expect(handle === card.handle)
         #expect(bounds.contains(tile))
         #expect(ribbon.offsetBy(dx: 0, dy: 470).contains(tile))
@@ -47,7 +48,8 @@ struct OverviewRealWindowTests {
         layout.searchBarFrame = CGRect(x: 200, y: 540, width: 400, height: 42)
         let tiles = layout.realWindowTiles(in: bounds)
         #expect(tiles.count == 1)
-        let (handle, tile) = try #require(tiles.first)
+        let preview = try #require(tiles.first)
+        let (handle, tile) = (preview.handle, preview.clip)
         #expect(handle === back.handle)
         #expect(!tile.intersects(front.overviewFrame))
         #expect(!tile.intersects(layout.searchBarFrame))
@@ -59,21 +61,37 @@ struct OverviewRealWindowTests {
         var front = item(2, bounds)
         let shown = layout([back, front], ribbon: bounds).realWindowTiles(in: bounds)
         #expect(shown.count == 1)
-        #expect(shown.first?.0 === front.handle)
+        #expect(shown.first?.handle === front.handle)
         front.isNativeFullscreen = true
         #expect(layout([back, front], ribbon: bounds).realWindowTiles(in: bounds).isEmpty)
         front.isDisplayed = false
-        #expect(layout([back, front], ribbon: bounds).realWindowTiles(in: bounds).first?.0 === back.handle)
+        #expect(layout([back, front], ribbon: bounds).realWindowTiles(in: bounds).first?.handle === back.handle)
+    }
+
+    @Test func scrollingClipsTheApertureWithoutRescalingTheWindow() throws {
+        let card = item(1, CGRect(x: 40, y: 90, width: 420, height: 400))
+        var layout = layout([card], ribbon: bounds)
+        layout.searchBarFrame = CGRect(x: 200, y: 510, width: 400, height: 44)
+        let original = try #require(layout.realWindowTiles(in: bounds).first)
+        #expect(original.frame == original.clip)
+        for offset: CGFloat in [-100, -200, -300, 230, 340] {
+            layout.scrollOffset = offset
+            let tile = try #require(layout.realWindowTiles(in: bounds).first)
+            #expect(tile.frame == original.frame.offsetBy(dx: 0, dy: -offset))
+            #expect(tile.clip.height < tile.frame.height)
+            #expect(tile.clip.maxY <= layout.searchBarFrame.minY)
+            #expect(tile.clip.minY >= bounds.minY)
+        }
     }
 
     @Test func edgeColumnsRequireCoverageOnlyOnPhysicalDisplays() {
         let edge = CGRect(x: 770, y: 30, width: 430, height: 510)
         let next = bounds.offsetBy(dx: bounds.width, dy: 0)
-        #expect(ParkedPreviewPresenter.canCover(edge, with: bounds, displays: [bounds]))
-        #expect(!ParkedPreviewPresenter.canCover(edge, with: bounds, displays: [bounds, next]))
-        #expect(ParkedPreviewPresenter.canCover(bounds, with: bounds, displays: [bounds, next]))
-        #expect(!ParkedPreviewPresenter.canCover(edge, with: bounds, displays: []))
-        #expect(!ParkedPreviewPresenter.canCover(edge, with: edge, displays: [bounds]))
+        #expect(ParkedPreview.canCover(edge, with: bounds, displays: [bounds]))
+        #expect(!ParkedPreview.canCover(edge, with: bounds, displays: [bounds, next]))
+        #expect(ParkedPreview.canCover(bounds, with: bounds, displays: [bounds, next]))
+        #expect(!ParkedPreview.canCover(edge, with: bounds, displays: []))
+        #expect(!ParkedPreview.canCover(edge, with: edge, displays: [bounds]))
     }
 
     @Test func quakeRestoresItsLevelOnlyAfterTheLastPreviewSession() {

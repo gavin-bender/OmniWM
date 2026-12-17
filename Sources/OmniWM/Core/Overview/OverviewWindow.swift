@@ -256,8 +256,10 @@ final class OverviewWindow: NSPanel {
                 parked?.stop()
                 return
             }
-            let tiles = overlayView.layout.realWindowTiles(in: overlayView.bounds).map { handle, rect in
-                (handle, convertToScreen(overlayView.convert(rect, to: nil)))
+            let tiles = overlayView.layout.realWindowTiles(in: overlayView.bounds).map { tile in
+                OverviewRealWindowTile(handle: tile.handle,
+                                       frame: convertToScreen(overlayView.convert(tile.frame, to: nil)),
+                                       clip: convertToScreen(overlayView.convert(tile.clip, to: nil)))
             }
             parked?.follow(in: self, tiles: tiles)
         }
