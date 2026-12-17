@@ -54,6 +54,14 @@ final class WindowMoveIPCContractTests: XCTestCase {
         XCTAssertEqual(descriptor.arguments, ["opaque-id", "workspace"])
     }
 
+    func testNewWindowOnlyAcceptsTheManagedWindowIdentifier() throws {
+        let request = try parseWindowRequest(["window", "new-window", "ow_example"])
+        XCTAssertEqual(request, IPCWindowRequest(name: .newWindow, windowId: "ow_example"))
+        XCTAssertEqual(try JSONDecoder().decode(IPCWindowRequest.self, from: JSONEncoder().encode(request)), request)
+        XCTAssertNil(IPCWindowRequest(actionWords: ["new-window"]))
+        XCTAssertNil(IPCWindowRequest(actionWords: ["new-window", "ow_example", "other"]))
+    }
+
     func testParserBuildsWindowMove() throws {
         XCTAssertEqual(
             try parseWindowRequest(["window", "move-to-workspace", "ow_x", "3"]),

@@ -13,6 +13,19 @@ struct SettingsSidebar: View {
                 .frame(height: 28)
                 .padding(10)
             sidebarList
+            if BundledBeacon.shared.isBundled {
+                Divider()
+                Button {
+                    BundledBeacon.shared.openSettings()
+                } label: {
+                    Label(BundledBeacon.settingsTitle, systemImage: "capsule")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .padding(12)
+                .accessibilityIdentifier("settings.vorssaint")
+            }
         }
     }
 

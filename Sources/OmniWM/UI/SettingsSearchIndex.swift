@@ -368,6 +368,7 @@ extension SettingsSearchIndex {
         setting("Auto-Hide", section: .styles, tab: "behavior"),
         setting("Excluded Apps", section: .styles, tab: "apps"),
         setting("Icon Overrides", section: .styles, tab: "apps"),
+        setting("Suppress macOS Dynamic Island", section: .styles, tab: "island"),
         setting("Show Dynamic Island", section: .styles, tab: "island", anchor: "placement"),
         setting("Island Widgets", section: .styles, tab: "island"),
         setting("Component Regions", section: .styles, tab: "island"),

@@ -119,6 +119,7 @@ extension IPCWindowRequest {
             self.init(name: action, windowId: words[1], scratchpadIndex: index)
         case .focus,
              .navigate,
+             .newWindow,
              .summonRight,
              .close,
              .moveColumnToFirst,

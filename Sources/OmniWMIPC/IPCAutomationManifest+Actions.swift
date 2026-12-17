@@ -40,6 +40,12 @@ extension IPCAutomationManifest {
             arguments: ["opaque-id"]
         ),
         .init(
+            path: "window new-window <opaque-id>",
+            name: .newWindow,
+            summary: "Ask the managed window’s application to open a new window without activating the existing one.",
+            arguments: ["opaque-id"]
+        ),
+        .init(
             path: "window summon-right <opaque-id>",
             name: .summonRight,
             summary: "Summon a managed window to the right of the focused window.",

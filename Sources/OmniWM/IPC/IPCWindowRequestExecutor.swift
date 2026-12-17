@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
-import Foundation
+import AppKit
 import OmniWMIPC
 
 @MainActor
@@ -51,6 +51,10 @@ struct IPCWindowRequestExecutor {
             return controller.windowActionHandler.navigateToWindow(handle: handle)
                 ? .executed
                 : .notFound
+        case .newWindow:
+            guard let entry = controller.workspaceManager.entry(for: token) else { return .notFound }
+            guard entry.target.hostedMetadata == nil else { return .windowActionFailed }
+            return Self.requestNewWindow(pid: token.pid) ? .executed : .windowActionFailed
         case .summonRight:
             guard let handle = controller.workspaceManager.handle(for: token) else {
                 return .notFound
@@ -85,6 +89,28 @@ struct IPCWindowRequestExecutor {
         case .assignToScratchpad:
             return assignToScratchpad(request, token: token)
         }
+    }
+
+    // Use only a named, enabled command in the owning application's File menu.
+    // A global shortcut could reach the focused app or start a different action.
+    private static func requestNewWindow(pid: pid_t) -> Bool {
+        guard pid > 0, pid != getpid() else { return false }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.3)
+        guard let raw = app.getAttribute(kAXMenuBarAttribute),
+              CFGetTypeID(raw as CFTypeRef) == AXUIElementGetTypeID(),
+              let file = (raw as! AXUIElement).getChildren()?.first(where: {
+                  $0.getAttribute(kAXTitleAttribute) as? String == "File"
+              }),
+              let menu = file.getChildren()?.first,
+              let item = menu.getChildren()?.first(where: {
+                  $0.getAttribute(kAXTitleAttribute) as? String == "New Window"
+              }),
+              item.getAttribute(kAXEnabledAttribute) as? Bool == true,
+              item.getChildren() == nil else { return false }
+        let result = AXUIElementPerformAction(item, kAXPressAction as CFString)
+        // A timed-out action may already have been accepted. Never retry it.
+        return result == .success || result == .cannotComplete
     }
 
     private func toggleFloating(_ token: WindowToken) -> ExternalCommandResult {

@@ -112,6 +112,9 @@ elif [ "$SIGN_AND_NOTARIZE" = "dev" ]; then
     IDENTITY="-"
     echo "No '$SIGNING_IDENTITY' certificate found; using ad-hoc signing. macOS may request permissions again after rebuilding. See CONTRIBUTING.md for certificate setup." >&2
   fi
+  if [[ "$BUNDLE_ID" == "com.barut.OmniWM.dev" ]]; then
+    bash "$ROOT_DIR/Scripts/package-beacon.sh" "$APP_DIR" "$IDENTITY"
+  fi
   echo "Signing $APP_DIR for development (identity: $IDENTITY)..."
   codesign --force --sign "$IDENTITY" "$APP_DIR/Contents/Frameworks/libOmniWMNowPlaying.dylib"
   codesign --force --sign "$IDENTITY" "$APP_DIR/Contents/MacOS/omniwmctl"

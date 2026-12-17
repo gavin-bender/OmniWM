@@ -8,6 +8,7 @@ import SwiftUI
 enum StatusMenuControlPreview: Equatable {
     case focusedWindow
     case workspaceBar
+    case suppressedIsland
     case keepAwake
     case focusMouse
     case focusEdge
@@ -21,6 +22,7 @@ enum StatusMenuControlPreview: Equatable {
 enum StatusMenuControl: String, CaseIterable, Identifiable {
     case bordersEnabled
     case workspaceBarEnabled
+    case suppressMacOSDynamicIsland
     case preventSleepEnabled
     case focusFollowsMouse
     case focusCrossesMonitorAtEdge
@@ -40,6 +42,8 @@ enum StatusMenuControl: String, CaseIterable, Identifiable {
             "square.dashed"
         case .workspaceBarEnabled:
             "menubar.rectangle"
+        case .suppressMacOSDynamicIsland:
+            "capsule.fill"
         case .preventSleepEnabled:
             "moon.zzz"
         case .focusFollowsMouse:
@@ -65,6 +69,8 @@ enum StatusMenuControl: String, CaseIterable, Identifiable {
             String(localized: "Borders")
         case .workspaceBarEnabled:
             String(localized: "Workspace Bar")
+        case .suppressMacOSDynamicIsland:
+            String(localized: "Hide Island")
         case .preventSleepEnabled:
             String(localized: "Keep Awake")
         case .focusFollowsMouse:
@@ -90,6 +96,8 @@ enum StatusMenuControl: String, CaseIterable, Identifiable {
             String(localized: "Window Borders")
         case .workspaceBarEnabled:
             String(localized: "Workspace Bar")
+        case .suppressMacOSDynamicIsland:
+            String(localized: "Suppress macOS Dynamic Island")
         case .preventSleepEnabled:
             String(localized: "Keep Awake")
         case .focusFollowsMouse:
@@ -119,6 +127,8 @@ enum StatusMenuControl: String, CaseIterable, Identifiable {
             "Shows a colored outline around the currently focused managed window. Customize its appearance in Settings."
         case .workspaceBarEnabled:
             "Shows workspaces and their windows in a clickable bar on each display. Per-display overrides can change an individual bar."
+        case .suppressMacOSDynamicIsland:
+            "Auto-hides the macOS menu bar on all displays to suppress Live Activities on the built-in Dynamic Island."
         case .preventSleepEnabled:
             "Prevents idle display sleep while your user session is active. Manual sleep and closing the laptop lid still work."
         case .focusFollowsMouse:
@@ -144,6 +154,8 @@ enum StatusMenuControl: String, CaseIterable, Identifiable {
             .focusedWindow
         case .workspaceBarEnabled:
             .workspaceBar
+        case .suppressMacOSDynamicIsland:
+            .suppressedIsland
         case .preventSleepEnabled:
             .keepAwake
         case .focusFollowsMouse:

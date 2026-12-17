@@ -65,6 +65,8 @@ On first launch, grant **Accessibility** and **Input Monitoring** to **OmniWM De
 
 Edit code in your preferred editor, then run `make run` again to rebuild. You can also launch the installed Dev app from Finder.
 
+If a sibling `vorssaint-utils` checkout contains the Beacon launcher fork, Dev packaging builds it with `--beacon` and signs it inside `Contents/Helpers`. Set `OMNIWM_BEACON_SOURCE` to a custom checkout path or `off` to skip it. OmniWM starts Beacon after the permission check and closes it on exit. Quit any standalone Beacon first to free Option–Space. Enable OmniWM local IPC for workspace-aware app launching. Open **Vorssaint settings** from the OmniWM menu or Settings sidebar for the full Command Bar and Dynamic Island preferences. The bundled helper uses the host’s menu icon. The standalone build keeps its magnifying glass. The bundled Now Playing adapter is signed with Beacon. Search hides the island until dismissal and never changes menu-bar auto-hide. The **Hide Island** quick setting controls that independently.
+
 ### 6. Verify and Open a Pull Request
 
 For app code changes, run:

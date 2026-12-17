@@ -160,6 +160,13 @@ final class StatusMenuModel {
                 )
             ),
             ToggleTileSpec(
+                control: .suppressMacOSDynamicIsland,
+                isOn: Binding(
+                    get: { settings.island.suppressMacOSDynamicIsland },
+                    set: { controller?.setSuppressMacOSDynamicIsland($0) }
+                )
+            ),
+            ToggleTileSpec(
                 control: .preventSleepEnabled,
                 isOn: Binding(
                     get: { SleepPreventionManager.shared.awake.on },

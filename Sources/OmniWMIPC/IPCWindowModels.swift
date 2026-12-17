@@ -6,6 +6,7 @@ import Foundation
 public enum IPCWindowActionName: String, Codable, Equatable, Sendable {
     case focus
     case navigate
+    case newWindow = "new-window"
     case summonRight = "summon-right"
     case moveToWorkspace = "move-to-workspace"
     case close
@@ -84,6 +85,7 @@ public struct IPCWindowRequest: Codable, Equatable, Sendable {
         case .assignToScratchpad: .scratchpadIndex
         case .focus,
              .navigate,
+             .newWindow,
              .summonRight,
              .close,
              .moveColumnToFirst,

@@ -72,6 +72,7 @@ struct SettingsExport: Equatable {
 
     struct Island: Codable, Equatable {
         var enabled: Bool
+        var suppressMacOSDynamicIsland = false
     }
 
     struct Focus: Codable, Equatable {
@@ -280,6 +281,16 @@ private enum ClipboardCodingKey: String, CodingKey {
     case maxItemBytes
     case maxTotalBytes
     case ignoredTypes
+}
+
+extension SettingsExport.Island {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = Self.defaults()
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? defaults.enabled
+        suppressMacOSDynamicIsland = try container.decodeIfPresent(Bool.self, forKey: .suppressMacOSDynamicIsland)
+            ?? defaults.suppressMacOSDynamicIsland
+    }
 }
 
 extension SettingsExport.Focus {

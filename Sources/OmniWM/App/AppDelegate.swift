@@ -83,6 +83,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func applicationWillTerminate(_: Notification) {
+        BundledBeacon.shared.stop()
         settingsConfigNoticeController = nil
         statusBarController?.cleanup()
         if let controller = AppDelegate.sharedBootstrap?.controller {
@@ -190,6 +191,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         observeSettings(settings, controller: controller)
         statusBarController?.setup()
         startIPC(settings: settings, controller: controller)
+        BundledBeacon.shared.start()
         updateCoordinator.startAutomaticChecks()
 
         beginLaunchPresentation(runtimeState: runtimeState, controller: controller)

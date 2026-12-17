@@ -83,9 +83,14 @@ final class MenuBarAutohideHold {
         system.preference() == true
     }
 
-    func update(topBarMode: TopBarMode?, configuredHiding: Bool, sharesNativeIsland: Bool = false) {
-        let keepsMenu = topBarMode == .native || (sharesNativeIsland && topBarMode != .hidden)
-        update(hiding: !keepsMenu && (topBarMode != nil || configuredHiding))
+    func update(
+        topBarMode: TopBarMode?,
+        configuredHiding: Bool,
+        sharesNativeIsland: Bool = false,
+        suppressNativeIsland: Bool = false
+    ) {
+        let keepsMenu = topBarMode == .native || (sharesNativeIsland && topBarMode != .hidden && !suppressNativeIsland)
+        update(hiding: !keepsMenu && (suppressNativeIsland || topBarMode != nil || configuredHiding))
         modeRequestsMenu = keepsMenu
         _ = reconcileMenuAccess()
     }
@@ -211,7 +216,9 @@ extension WorkspaceBarManager {
         menuBarHold.update(
             topBarMode: controller.topBarMode,
             configuredHiding: hidesMenu,
-            sharesNativeIsland: sharesNativeIsland
+            sharesNativeIsland: sharesNativeIsland,
+            suppressNativeIsland: controller.settings.island.suppressMacOSDynamicIsland
+                && controller.workspaceManager.monitors.contains(where: \.hasNativeDynamicIsland)
         )
     }
 

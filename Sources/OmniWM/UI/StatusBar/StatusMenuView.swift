@@ -225,6 +225,11 @@ struct StatusMenuPrimaryView: View {
                     MenuActionRow(icon: StatusMenuItem.settings.icon, label: StatusMenuItem.settings.title) {
                         model.openSettings()
                     }
+                    if BundledBeacon.shared.isBundled {
+                        MenuActionRow(icon: "capsule", label: BundledBeacon.settingsTitle) {
+                            BundledBeacon.shared.openSettings()
+                        }
+                    }
                 }
                 if model.isMenuItemVisible(.appRules) {
                     MenuActionRow(icon: StatusMenuItem.appRules.icon, label: StatusMenuItem.appRules.title) {

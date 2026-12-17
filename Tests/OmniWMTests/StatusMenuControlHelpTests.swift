@@ -12,6 +12,7 @@ final class StatusMenuControlHelpTests: XCTestCase {
         let expectedIdentifiers: Set<String> = [
             "bordersEnabled",
             "workspaceBarEnabled",
+            "suppressMacOSDynamicIsland",
             "preventSleepEnabled",
             "focusFollowsMouse",
             "focusCrossesMonitorAtEdge",
@@ -41,6 +42,7 @@ final class StatusMenuControlHelpTests: XCTestCase {
         let expectedPreviews: [StatusMenuControl: StatusMenuControlPreview] = [
             .bordersEnabled: .focusedWindow,
             .workspaceBarEnabled: .workspaceBar,
+            .suppressMacOSDynamicIsland: .suppressedIsland,
             .preventSleepEnabled: .keepAwake,
             .focusFollowsMouse: .focusMouse,
             .focusCrossesMonitorAtEdge: .focusEdge,
@@ -385,6 +387,23 @@ final class StatusMenuControlHelpTests: XCTestCase {
         XCTAssertEqual(messages.count, 1)
         XCTAssertEqual(messages.first?.0, String(localized: "Unable to Save Shell Settings"))
         XCTAssertFalse(try XCTUnwrap(messages.first?.1).isEmpty)
+    }
+
+    func testIslandSuppressionTileSharesSettingsAndRoundTripsOlderConfigs() throws {
+        let fixture = makeStatusMenuModelFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let island = fixture.model.settings.island
+        let tile = try XCTUnwrap(fixture.model.visibleToggleTiles.first { $0.control == .suppressMacOSDynamicIsland })
+        island.apply(try JSONDecoder().decode(SettingsExport.Island.self, from: Data(#"{"enabled":true}"#.utf8)))
+        XCTAssertFalse(tile.isOn.wrappedValue)
+        tile.isOn.wrappedValue = true
+        XCTAssertTrue(island.enabled)
+        XCTAssertTrue(island.suppressMacOSDynamicIsland)
+        let saved = try JSONEncoder().encode(island.export())
+        island.suppressMacOSDynamicIsland = false
+        XCTAssertFalse(tile.isOn.wrappedValue)
+        island.apply(try JSONDecoder().decode(SettingsExport.Island.self, from: saved))
+        XCTAssertTrue(tile.isOn.wrappedValue)
     }
 
     func testFocusFollowsMouseTileDoesNotChangeRaisePreference() throws {

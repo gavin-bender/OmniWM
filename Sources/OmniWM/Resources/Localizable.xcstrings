@@ -2,7 +2,13 @@
   "sourceLanguage" : "en",
   "strings" : {
     "Back to OmniWM" : {},
+    "Always auto-hide the macOS menu bar to suppress Live Activities on the built-in display. This affects the menu bar on all displays." : {
+
+    },
     "Apple Intelligence is currently unavailable on this Mac. Check Apple Intelligence in System Settings." : {},
+    "Auto-hides the macOS menu bar on all displays to suppress Live Activities on the built-in Dynamic Island." : {
+
+    },
     "Automatic Naming" : {},
     "Automatically Name Workspaces with Apple Intelligence" : {},
     "Only app names and window titles are used to generate labels on this Mac. To replace a manual label, choose Set Automatic Name in the workspace menu." : {},
@@ -13,6 +19,9 @@
     "Applying %@…" : {},
     "ChatGPT Theme" : {},
     "ChatGPT’s Settings control was unavailable. The theme is saved." : {},
+    "Suppress macOS Dynamic Island" : {
+
+    },
     "Updating the open ChatGPT window…" : {},
     "Updated the open ChatGPT window." : {},
     "ChatGPT’s colors are saved. %@" : {},

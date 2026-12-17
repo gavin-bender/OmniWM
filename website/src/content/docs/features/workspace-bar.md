@@ -102,6 +102,8 @@ Overlapping placement reserves only the space below the menu bar reached by the 
 
 On a MacBook Pro with a PROLED XDR display, choose **Full Width**, **Overlapping Menu Bar**, and **Notch Mode → Dynamic Island** to share one row with Apple's Dynamic Island. OmniWM places its widgets on either side and fits the configured widget height within the native menu bar. A wallpaper-backed strip carries the selected bar appearance across the display and covers the native menus behind the widgets. macOS draws the interactive Island in the center. Keep pushing the pointer upward against the top edge for at least 0.4 seconds to reveal the native menu bar temporarily. The workspace bar returns once you close the menu and move the pointer away from the menu bar. You can also use **Switch Native and OmniWM Top Bars**. Other notched displays use the regular split-around-notch layout for this setting.
 
+To keep Live Activities hidden even when search is closed, turn on **Settings → Styles → Dynamic Island → Suppress macOS Dynamic Island** or click **Hide Island** in OmniWM’s status menu. Both controls save the same setting, `suppressMacOSDynamicIsland` under `[island]` in `settings.toml`. It defaults to off. While the built-in Dynamic Island display is connected, this uses macOS menu-bar auto-hide across all displays. The separate **Show Dynamic Island** switch controls OmniWM’s own widgets.
+
 ### Bottom and side placement
 
 ```toml
