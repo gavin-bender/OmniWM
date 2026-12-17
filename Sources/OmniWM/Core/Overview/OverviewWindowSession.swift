@@ -28,6 +28,7 @@ final class OverviewWindowSession {
 
     func beginDragPreview(for handle: WindowHandle, originalFrame: CGRect, cursorLocation: CGPoint) {
         endDragPreview()
+        for window in windows { window.draggingWindow = true }
         let ghost = OverviewDragGhost(originalFrame: originalFrame, ownedWindowRegistry: ownedWindowRegistry)
         dragPreview = (handle, ghost)
         ghost.updatePreview(previewForHandle?(handle))
@@ -54,9 +55,11 @@ final class OverviewWindowSession {
         guard let dragPreview else { return }
         self.dragPreview = nil
         dragPreview.ghost.destroy()
+        for window in windows { window.draggingWindow = false }
         onLayoutsUpdated?()
     }
 
+    private var wallpapers: [CGDirectDisplayID: WindowSwitcherWallpaper] = [:]
     private var windows: [OverviewWindow] = []
     private var windowsByDisplayId: [CGDirectDisplayID: OverviewWindow] = [:]
     var isTabPickerOpen: Bool {
@@ -84,11 +87,14 @@ final class OverviewWindowSession {
     func createWindows(controller: OverviewController, monitors: [Monitor], palette: OverviewRenderPalette) {
         closeWindows()
 
+        let host = PreviewCaptureMode.current.usesRealWindows ? controller.wmController : nil
+        wallpapers = wallpapers.filter { id, _ in host != nil && monitors.contains { $0.displayId == id } }
         for monitor in monitors {
-            let window = OverviewWindow(monitor: monitor, palette: palette)
-            if PreviewCaptureMode.current.usesRealWindows, let host = controller.wmController {
-                window.parked = ParkedPreviewPresenter(controller: host)
+            if host != nil, wallpapers[monitor.displayId] == nil {
+                wallpapers[monitor.displayId] = WindowSwitcherWallpaper()
             }
+            let window = OverviewWindow(monitor: monitor, palette: palette, realWindows: host,
+                                        wallpaper: wallpapers[monitor.displayId])
             window.previewForHandle = previewForHandle
             window.wallpaperForDisplay = wallpaperForDisplay
 

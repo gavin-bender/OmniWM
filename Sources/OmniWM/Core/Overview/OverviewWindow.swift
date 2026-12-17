@@ -8,8 +8,9 @@ import Foundation
 final class OverviewWindow: NSPanel {
     private let overlayView: OverviewView
     private let monitor: Monitor
-    var parked: ParkedPreviewPresenter? {
-        didSet { if parked != nil { contentView?.wantsLayer = true } }
+    private let parked: ParkedPreviewPresenter?
+    var draggingWindow = false {
+        didSet { scheduleParkedPreviews() }
     }
     private var pendingPreviews: Task<Void, Never>?
     private var settled = false
@@ -50,8 +51,10 @@ final class OverviewWindow: NSPanel {
         set { overlayView.layerRenderer.wallpaperForDisplay = newValue }
     }
 
-    init(monitor: Monitor, palette: OverviewRenderPalette = .default) {
+    init(monitor: Monitor, palette: OverviewRenderPalette = .default, realWindows: WMController? = nil,
+         wallpaper: WindowSwitcherWallpaper? = nil) {
         self.monitor = monitor
+        parked = realWindows.map { ParkedPreviewPresenter(controller: $0, allowsVisible: true) }
         overlayView = OverviewView(frame: .zero, displayId: monitor.displayId, palette: palette)
 
         super.init(
@@ -61,11 +64,11 @@ final class OverviewWindow: NSPanel {
             defer: false
         )
 
-        configurePanel()
+        configurePanel(realWindows: realWindows, wallpaper: wallpaper)
         bindOverlayEvents()
     }
 
-    private func configurePanel() {
+    private func configurePanel(realWindows: WMController?, wallpaper: WindowSwitcherWallpaper?) {
         isFloatingPanel = true
         isOpaque = false
         backgroundColor = .clear
@@ -83,17 +86,31 @@ final class OverviewWindow: NSPanel {
 
         let bounds = CGRect(origin: .zero, size: monitor.frame.size)
         let container = NSView(frame: bounds)
-        let glass = NSGlassEffectView(frame: bounds)
-        glass.style = .regular
-        glass.appearance = NSAppearance(named: .darkAqua)
-        glass.wantsLayer = true
-        glass.layer?.opacity = 0
-        glass.autoresizingMask = [.width, .height]
+        if let realWindows {
+            // An opaque shield hides the originals while they move. Its opacity
+            // follows the same gesture and animation as the glass backdrop.
+            container.wantsLayer = true
+            let palette = WindowSwitcherPalette(theme: realWindows.workspaceBarManager.commandPaletteConfig.theme,
+                                                dark: AppThemeService.liveSystemIsDark())
+            let shield = (wallpaper ?? WindowSwitcherWallpaper()).backdrop(
+                in: bounds, display: monitor.displayId, palette: palette
+            )
+            shield.opacity = 0
+            container.layer?.insertSublayer(shield, at: 0)
+            overlayView.layerRenderer.glassLayer = shield
+        } else {
+            let glass = NSGlassEffectView(frame: bounds)
+            glass.style = .regular
+            glass.appearance = NSAppearance(named: .darkAqua)
+            glass.wantsLayer = true
+            glass.layer?.opacity = 0
+            glass.autoresizingMask = [.width, .height]
+            container.addSubview(glass)
+            overlayView.layerRenderer.glassLayer = glass.layer
+        }
         overlayView.frame = bounds
         overlayView.autoresizingMask = [.width, .height]
-        container.addSubview(glass)
         container.addSubview(overlayView)
-        overlayView.layerRenderer.glassLayer = glass.layer
         contentView = container
     }
 
@@ -221,7 +238,7 @@ final class OverviewWindow: NSPanel {
     private func scheduleParkedPreviews() {
         guard parked != nil else { return }
         let renderer = overlayView.layerRenderer
-        guard settled, isVisible, renderer.activeTransition == nil else {
+        guard settled, !draggingWindow, isVisible, renderer.activeTransition == nil else {
             cancelParkedPreviews()
             return
         }
@@ -232,20 +249,15 @@ final class OverviewWindow: NSPanel {
                 try? await Task.sleep(for: .milliseconds(25))
             }
             guard !Task.isCancelled, let self, isVisible, settled else { return }
-            var tiles: [(WindowHandle, CGRect)] = []
-            for section in overlayView.layout.workspaceSections {
-                for item in section.windows where item.isDisplayed && item.matchesSearch && !item.isNativeFullscreen {
-                    guard let layer = renderer.windowLayers[item.handle]?.root, !layer.isHidden else { continue }
-                    let clip = section.clipFrame(for: item)
-                    guard clip.isEmpty || clip.contains(layer.frame) else { continue }
-                    let rect = layer.convert(layer.bounds, to: renderer.root)
-                    guard overlayView.bounds.contains(rect), !rect.intersects(overlayView.layout.searchBarFrame),
-                          rect.height > 96 else { continue }
-                    // Preserve the caption and close affordance above the real window.
-                    let tile = CGRect(x: rect.minX + 6, y: rect.minY + 46, width: rect.width - 12,
-                                      height: rect.height - 76)
-                    tiles.append((item.handle, convertToScreen(overlayView.convert(tile, to: nil))))
-                }
+            // AppKit may still have the previous scroll position in its layers.
+            // Derive the destinations from the same layout used for hit testing.
+            overlayView.displayIfNeeded()
+            guard renderer.glassLayer?.opacity == 1 else {
+                parked?.stop()
+                return
+            }
+            let tiles = overlayView.layout.realWindowTiles(in: overlayView.bounds).map { handle, rect in
+                (handle, convertToScreen(overlayView.convert(rect, to: nil)))
             }
             parked?.present(in: self, tiles: tiles)
         }

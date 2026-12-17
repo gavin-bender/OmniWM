@@ -13,6 +13,28 @@ final class WindowSwitcherWallpaper {
     private var blurred: CGImage?
     private var rendering: Task<Void, Never>?
 
+    func backdrop(in bounds: CGRect, display: CGDirectDisplayID?, palette: WindowSwitcherPalette) -> CALayer {
+        let gradient = CAGradientLayer()
+        gradient.frame = bounds
+        gradient.startPoint = CGPoint(x: 0, y: 1)
+        gradient.endPoint = CGPoint(x: 1, y: 0)
+        gradient.colors = palette.backdrop
+        for (point, color) in [
+            (CGPoint(x: 0.2, y: 0.9), palette.startGlow),
+            (CGPoint(x: 0.79, y: 0.17), palette.endGlow)
+        ] {
+            let glow = CAGradientLayer()
+            glow.frame = gradient.bounds
+            glow.type = .radial
+            glow.startPoint = point
+            glow.endPoint = CGPoint(x: point.x + 0.58, y: point.y + 0.74)
+            glow.colors = [color.cgColor, color.withAlphaComponent(0).cgColor]
+            gradient.addSublayer(glow)
+        }
+        if let display { apply(to: gradient, display: display, tint: palette.wallpaperTint) }
+        return gradient
+    }
+
     func apply(to backdrop: CALayer, display: CGDirectDisplayID, tint: [CGColor]) {
         let sample = display == CGMainDisplayID() ? WallpaperSample.shared.image(for: CGDisplayBounds(display)) : nil
         let image = sample ?? files.fileImage(for: display, maxPixelSize: 1024)
