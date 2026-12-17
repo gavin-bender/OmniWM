@@ -140,14 +140,6 @@ export type HiddenBarItem = {
     image: string?,
     w: number,
     h: number,
-    opensNatively: boolean?,
-}
-
-export type MenuBarApps = {
-    loading: boolean,
-    trusted: boolean,
-    items: { HiddenBarItem },
-    selected: string?,
 }
 
 export type HiddenBarMenuRow = {
@@ -732,7 +724,6 @@ export type Data = {
         cpuUnderLoad: boolean,
         thermalPressure: ("nominal" | "fair" | "serious" | "critical")?,
     }?,
-    menuBarApps: MenuBarApps,
 }
 
 export type Format = {

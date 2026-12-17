@@ -50,7 +50,6 @@ final class HiddenBarMenuSession {
     private let ownerIsCurrent: (MenuBarAppCandidate) -> Bool
     private let elementPID: (AXUIElement) -> pid_t?
     private let press: @MainActor (AXUIElement) -> AXError
-    private let allowsChangingLabel: Bool
     private var owner: MenuBarAppCandidate?
     private var levels: [Level] = []
     private var actions: [String: MenuItemSnapshot] = [:]
@@ -66,7 +65,6 @@ final class HiddenBarMenuSession {
 
     init(
         environment: MenuExtractorEnvironment = .live,
-        allowsChangingLabel: Bool = false,
         ownerIsCurrent: @escaping (MenuBarAppCandidate) -> Bool = { owner in
             guard let app = NSRunningApplication(processIdentifier: owner.pid) else { return false }
             return !app.isTerminated && app.bundleIdentifier == owner.bundleID
@@ -86,7 +84,6 @@ final class HiddenBarMenuSession {
         self.ownerIsCurrent = ownerIsCurrent
         self.elementPID = elementPID
         self.press = press
-        self.allowsChangingLabel = allowsChangingLabel
     }
 
     struct Target {
@@ -132,7 +129,7 @@ final class HiddenBarMenuSession {
             let freshTarget: ResolvedMenuBarItem? = if let cachedItems {
                 HiddenBarActivationPolicy.activationTarget(
                     for: key, cachedItems: cachedItems, cachedIcons: [:],
-                    freshItems: freshItems, freshIcons: [:], allowsChangingLabel: allowsChangingLabel
+                    freshItems: freshItems, freshIcons: [:]
                 )
             } else if key.ordinal == 0, freshItems.count == 1 {
                 freshItems.first
@@ -161,8 +158,7 @@ final class HiddenBarMenuSession {
         guard ownerIsCurrent(owner) else { return .unavailable }
         do {
             guard let element = try MenuBarItemLocator.menuTarget(
-                matching: target, cachedItems: cachedItems, environment: environment,
-                allowsChangingLabel: allowsChangingLabel
+                matching: target, cachedItems: cachedItems, environment: environment
             ), elementPID(element) == target.pid else {
                 Log.hiddenBar.error("AX menu item identity changed for \(owner.bundleID)")
                 return .unavailable
@@ -235,15 +231,6 @@ final class HiddenBarMenuSession {
 
     private func menuRoot(of element: AXUIElement) throws -> AXUIElement? {
         let deadline = MenuAXDeadline(start: environment.now(), timeout: 0.25)
-        do {
-            if let value = try environment.readAttribute(
-                element, "AXMenu" as CFString, deadline.remaining(at: environment.now())
-            ) {
-                guard let menu = AXUIElement.from(value as CFTypeRef) else { throw MenuExtractionError.invalidResponse }
-                return menu
-            }
-        } catch MenuExtractionError.ax(.attributeUnsupported), MenuExtractionError.ax(.noValue),
-                MenuExtractionError.ax(.cannotComplete) {}
         let value: Any?
         do {
             value = try environment.readAttribute(
@@ -274,7 +261,7 @@ final class HiddenBarMenuSession {
         guard let owner, let level = levels.last,
               ownerIsCurrent(owner), elementPID(level.root) == owner.pid
         else { throw MenuExtractionError.invalidResponse }
-        let snapshots = try reader.readStatusItemSnapshots(from: level.root)
+        let snapshots = try reader.readSubmenuSnapshots(from: level.root)
         guard ownerIsCurrent(owner) else { throw MenuExtractionError.invalidResponse }
         let generation = UUID().uuidString
         var rows: [HiddenBarMenuRow] = []

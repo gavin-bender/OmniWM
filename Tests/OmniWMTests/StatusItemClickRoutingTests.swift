@@ -25,6 +25,11 @@ final class StatusItemClickRoutingTests: XCTestCase {
                 row.expected,
                 "right=\(row.right) option=\(row.option)"
             )
+            XCTAssertEqual(
+                StatusBarController.clickRoute(isRightClick: row.right, optionHeld: row.option, offersReturn: true),
+                row.right || row.option ? .hiddenIconsBar : .returnToOmniWM,
+                "right=\(row.right) option=\(row.option) in Native mode"
+            )
         }
     }
 

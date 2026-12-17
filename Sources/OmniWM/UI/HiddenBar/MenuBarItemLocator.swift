@@ -21,20 +21,17 @@ struct ResolvedMenuBarItem: Sendable {
     let pid: pid_t
     let bounds: CGRect
     let semanticIdentity: MenuBarItemSemanticIdentity?
-    let hasMenu: Bool?
 
     init(
         key: MenuBarItemKey,
         pid: pid_t,
         bounds: CGRect,
-        semanticIdentity: MenuBarItemSemanticIdentity? = nil,
-        hasMenu: Bool? = nil
+        semanticIdentity: MenuBarItemSemanticIdentity? = nil
     ) {
         self.key = key
         self.pid = pid
         self.bounds = bounds
         self.semanticIdentity = semanticIdentity
-        self.hasMenu = hasMenu
     }
 }
 
@@ -52,9 +49,6 @@ struct MenuBarItemActivationCandidate: Sendable {
     let pid: pid_t
     let useAXPress: Bool
     var allowsClick = true
-    var allowsUnpositioned = false
-    var verifiesClickTarget = false
-    var menuBarFrames: [CGRect] = []
 }
 
 enum MenuBarItemActivation: Sendable {
@@ -72,8 +66,7 @@ enum MenuBarItemLocator {
     static func menuTarget(
         matching target: ResolvedMenuBarItem,
         cachedItems: [ResolvedMenuBarItem],
-        environment: MenuExtractorEnvironment,
-        allowsChangingLabel: Bool = false
+        environment: MenuExtractorEnvironment
     ) throws -> AXUIElement? {
         let deadline = MenuAXDeadline(start: environment.now(), timeout: 0.25)
         let children = try extrasChildren(pid: target.pid, environment: environment, deadline: deadline)
@@ -99,7 +92,7 @@ enum MenuBarItemLocator {
         }
         guard let match = HiddenBarActivationPolicy.activationTarget(
             for: target.key, cachedItems: cachedItems, cachedIcons: [:],
-            freshItems: freshItems, freshIcons: [:], allowsChangingLabel: allowsChangingLabel
+            freshItems: freshItems, freshIcons: [:]
         ) else { return nil }
         return children[match.key.ordinal]
     }
@@ -155,54 +148,6 @@ enum MenuBarItemLocator {
         return MenuBarItemResolution(itemsByBundleID: resolved)
     }
 
-    static func listItems(candidates: [MenuBarAppCandidate], job: RunLoopJob) throws -> MenuBarItemResolution {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(3))
-        let agent = HostedItemIndex()
-        var resolved: [String: [ResolvedMenuBarItem]] = [:]
-        let byBundle = Dictionary(grouping: candidates, by: \.bundleID)
-        for candidate in candidates where byBundle[candidate.bundleID]?.count == 1 {
-            try job.checkCancellation()
-            guard clock.now < deadline else { break }
-            guard let elements = itemElements(pid: candidate.pid, agent: agent, allowUnpositioned: true),
-                  !elements.isEmpty else { continue }
-            resolved[candidate.bundleID] = elements.enumerated().map { ordinal, item in
-                ResolvedMenuBarItem(
-                    key: MenuBarItemKey(bundleID: candidate.bundleID, ordinal: ordinal),
-                    pid: candidate.pid,
-                    bounds: item.frame,
-                    semanticIdentity: semanticIdentity(of: item.element, includesHelp: elements.count > 1),
-                    hasMenu: exposesMenu(item.element)
-                )
-            }
-        }
-        return MenuBarItemResolution(itemsByBundleID: resolved)
-    }
-
-    private static func exposesMenu(_ element: AXUIElement) -> Bool? {
-        AXUIElementSetMessagingTimeout(element, messagingTimeoutSeconds)
-        defer { AXUIElementSetMessagingTimeout(element, 0) }
-        var value: CFTypeRef?
-        let result = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value)
-        if result == .success, let children = value as? [AXUIElement] {
-            for child in children {
-                var role: CFTypeRef?
-                guard AXUIElementCopyAttributeValue(child, kAXRoleAttribute as CFString, &role) == .success else {
-                    return nil
-                }
-                if role as? String == kAXMenuRole as String { return true }
-            }
-        } else if result != .noValue, result != .attributeUnsupported {
-            return nil
-        }
-        var menu: CFTypeRef?
-        switch AXUIElementCopyAttributeValue(element, "AXMenu" as CFString, &menu) {
-        case .success: return menu.flatMap(AXUIElement.from) != nil
-        case .noValue, .attributeUnsupported: return false
-        default: return nil
-        }
-    }
-
     private static func resolveStableItems(
         bundleID: String,
         tracker: inout MenuBarItemSampleTracker,
@@ -245,31 +190,23 @@ enum MenuBarItemLocator {
             let agent = HostedItemIndex()
             for candidate in candidates where candidate.pid == target.pid {
                 try job.checkCancellation()
-                guard let elements = itemElements(
-                          pid: candidate.pid, agent: agent, allowUnpositioned: candidate.allowsUnpositioned
-                      ),
+                guard let elements = itemElements(pid: candidate.pid, agent: agent),
                       target.key.ordinal < elements.count
                 else {
                     previousFrames.removeValue(forKey: candidate.pid)
                     continue
                 }
                 let item = elements[target.key.ordinal]
-                guard candidate.verifiesClickTarget || item.frame == target.bounds else {
+                guard item.frame == target.bounds else {
                     previousFrames.removeValue(forKey: candidate.pid)
                     continue
                 }
                 if item.frame == previousFrames[candidate.pid] {
                     try job.checkCancellation()
-                    let identity = semanticIdentity(of: item.element, includesHelp: elements.count > 1)
-                    let mutableLabel = candidate.verifiesClickTarget && elements.count == 1
-                        && identity?.identifier == nil && target.semanticIdentity?.identifier == nil
-                    guard identity == target.semanticIdentity || mutableLabel else { return .unavailable }
-                    let verifiedClick = candidate.verifiesClickTarget && candidate.allowsClick
-                        && !item.frame.isEmpty && candidate.menuBarFrames.contains { $0.contains(item.frame) }
-                        && !HiddenBarClickForwarder.isCoveredByOwnWindow(item.frame.center) && hitsItem(item)
-                    if verifiedClick { return .clickFrame(item.frame) }
-                    if candidate.verifiesClickTarget, showMenu(of: item.element) { return .axPressed }
-                    if candidate.verifiesClickTarget || usesAXPress(for: candidate, hosted: item.hosted) {
+                    guard semanticIdentity(of: item.element, includesHelp: elements.count > 1) == target
+                        .semanticIdentity
+                    else { return .unavailable }
+                    if usesAXPress(for: candidate, hosted: item.hosted) {
                         if performAXAction(
                             item.element,
                             "AXPress" as CFString,
@@ -278,7 +215,6 @@ enum MenuBarItemLocator {
                             return .axPressed
                         }
                     }
-                    if candidate.verifiesClickTarget { return .unavailable }
                     return fallback(for: candidate, frame: item.frame, hosted: item.hosted)
                 }
                 previousFrames[candidate.pid] = item.frame
@@ -286,31 +222,6 @@ enum MenuBarItemLocator {
             Thread.sleep(forTimeInterval: settlePollInterval)
         }
         return .unavailable
-    }
-
-    private static func showMenu(of element: AXUIElement) -> Bool {
-        var actions: CFArray?
-        guard AXUIElementCopyActionNames(element, &actions) == .success,
-              let names = actions as? [String], names.contains(kAXShowMenuAction)
-        else { return false }
-        return performAXAction(element, kAXShowMenuAction as CFString, noteKey: "hiddenBarAXShowMenuFailed") == .success
-    }
-
-    private static func hitsItem(_ item: MenuBarItemElement) -> Bool {
-        var element: AXUIElement?
-        let point = CGPoint(x: item.frame.midX, y: item.frame.midY)
-        guard AXUIElementCopyElementAtPosition(
-            AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &element
-        ) == .success else { return false }
-        for _ in 0 ..< 3 {
-            guard let current = element else { return false }
-            if CFEqual(current, item.element) { return true }
-            var parent: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(current, kAXParentAttribute as CFString, &parent) == .success,
-                  let parent else { return false }
-            element = AXUIElement.from(parent)
-        }
-        return false
     }
 
     private static func itemSample(
@@ -341,16 +252,14 @@ enum MenuBarItemLocator {
         var hosted = false
     }
 
-    private static func itemElements(
-        pid: pid_t, agent: HostedItemIndex, allowUnpositioned: Bool = false
-    ) -> [MenuBarItemElement]? {
+    private static func itemElements(pid: pid_t, agent: HostedItemIndex) -> [MenuBarItemElement]? {
         let appElement = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appElement, messagingTimeoutSeconds)
         defer { AXUIElementSetMessagingTimeout(appElement, 0) }
 
         var extrasRef: CFTypeRef?
         let extrasResult = AXUIElementCopyAttributeValue(appElement, "AXExtrasMenuBar" as CFString, &extrasRef)
-        if extrasResult == .noValue || extrasResult == .attributeUnsupported { return agent.items(for: pid) }
+        if extrasResult == .noValue { return agent.items(for: pid) }
         guard extrasResult == .success,
               let extras = extrasRef, CFGetTypeID(extras) == AXUIElementGetTypeID()
         else { return nil }
@@ -364,8 +273,7 @@ enum MenuBarItemLocator {
         var items: [MenuBarItemElement] = []
         items.reserveCapacity(children.count)
         for child in children {
-            let frame = frame(of: child) ?? .zero
-            guard allowUnpositioned || !frame.isEmpty else { return nil }
+            guard let frame = frame(of: child), !frame.isEmpty else { return nil }
             items.append(MenuBarItemElement(
                 element: child,
                 frame: frame

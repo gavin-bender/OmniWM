@@ -45,6 +45,10 @@ extension WorkspaceBarManager {
         case .statusMenu:
             openStatusMenu(from: origin, controller: controller)
             return
+        case .showNativeMenuBar:
+            shellHost?.closeDrawer(animated: false)
+            controller.setTopBarMode(.native)
+            return
         case let .menu(content):
             openApplicationMenu(content, from: origin, controller: controller)
             return
@@ -54,11 +58,6 @@ extension WorkspaceBarManager {
         case let .hiddenBarActivate(item):
             if let key = MenuBarItemKey(shellID: item) {
                 showHiddenBarMenu(key, origin: origin)
-            }
-            return
-        case let .menuBarAppOpen(item):
-            if let key = MenuBarItemKey(shellID: item) {
-                showMenuBarApp(key, origin: origin)
             }
             return
         case let .command(command): route = { $0.handle(command) }

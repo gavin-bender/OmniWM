@@ -51,11 +51,6 @@ struct MenuAXReader {
         "AXTitle", "AXIdentifier", "AXRole", "AXRoleDescription", "AXEnabled",
         "AXMenuItemMarkChar", "AXMenuItemCmdChar", "AXMenuItemCmdModifiers", "AXChildren"
     ]
-    private static let statusItemAttributeKeys = itemAttributeKeys + ["AXDescription", "AXMenu"]
-    private static let optionalStatusMetadata: Set<String> = [
-        "AXIdentifier", "AXDescription", "AXRoleDescription", "AXMenu",
-        "AXMenuItemMarkChar", "AXMenuItemCmdChar", "AXMenuItemCmdModifiers"
-    ]
 
     private let environment: MenuExtractorEnvironment
     private let submenuTimeout: TimeInterval
@@ -70,11 +65,6 @@ struct MenuAXReader {
         return try readSnapshots(from: element, content: nil, deadline: deadline)
     }
 
-    func readStatusItemSnapshots(from element: AXUIElement) throws -> [MenuItemSnapshot] {
-        let deadline = MenuAXDeadline(start: environment.now(), timeout: submenuTimeout)
-        return try readSnapshots(from: element, content: nil, deadline: deadline, statusItem: true)
-    }
-
     func readMenuBarSnapshots(from element: AXUIElement, content: MenuContent) throws -> [MenuItemSnapshot] {
         let deadline = MenuAXDeadline(start: environment.now(), timeout: submenuTimeout)
         return try readSnapshots(from: element, content: content, deadline: deadline)
@@ -83,8 +73,7 @@ struct MenuAXReader {
     private func readSnapshots(
         from element: AXUIElement,
         content: MenuContent?,
-        deadline: MenuAXDeadline,
-        statusItem: Bool = false
+        deadline: MenuAXDeadline
     ) throws -> [MenuItemSnapshot] {
         let childrenValue = try environment.readAttribute(
             element,
@@ -97,8 +86,7 @@ struct MenuAXReader {
             throw MenuExtractionError.invalidResponse
         }
 
-        let names = statusItem ? Self.statusItemAttributeKeys : Self.itemAttributeKeys
-        let attributes = names as CFArray
+        let attributes = Self.itemAttributeKeys as CFArray
         var snapshots: [MenuItemSnapshot] = []
         snapshots.reserveCapacity(children.count)
 
@@ -109,11 +97,9 @@ struct MenuAXReader {
                 deadline.remaining(at: environment.now())
             )
             var decoded = try Self.decodeAttributeValues(
-                names: names,
-                values: values,
-                optionalMetadata: statusItem ? Self.optionalStatusMetadata : []
+                names: Self.itemAttributeKeys,
+                values: values
             )
-            if statusItem { Self.normalizeStatusItem(&decoded) }
             let role = try Self.validateMenuItemAttributes(&decoded)
             let isApple = Self.isAppleMenuItem(decoded)
             if content == .application, isApple { continue }
@@ -121,8 +107,7 @@ struct MenuAXReader {
             let submenuRoot = try readSubmenuRoot(
                 from: decoded,
                 role: role,
-                deadline: deadline,
-                statusItem: statusItem
+                deadline: deadline
             )
             if content == .apple {
                 guard let submenuRoot else { throw MenuExtractionError.invalidResponse }
@@ -149,31 +134,15 @@ struct MenuAXReader {
     private func readSubmenuRoot(
         from attributes: [String: Any],
         role: String,
-        deadline: MenuAXDeadline,
-        statusItem: Bool
+        deadline: MenuAXDeadline
     ) throws -> AXUIElement? {
-        guard role != "AXSeparator" else { return nil }
-        if statusItem, let menu = attributes["AXMenu"] as CFTypeRef? {
-            guard let root = AXUIElement.from(menu) else { throw MenuExtractionError.invalidResponse }
-            return root
+        guard role != "AXSeparator",
+              let childrenValue = attributes[kAXChildrenAttribute as String]
+        else {
+            return nil
         }
-        guard let childrenValue = attributes[kAXChildrenAttribute as String] else { return nil }
         guard let children = childrenValue as? [AXUIElement] else {
             throw MenuExtractionError.invalidResponse
-        }
-        if statusItem {
-            var submenu: AXUIElement?
-            for child in children {
-                guard let role = try environment.readAttribute(
-                    child, kAXRoleAttribute as CFString, deadline.remaining(at: environment.now())
-                ) as? String else { throw MenuExtractionError.invalidResponse }
-                switch role {
-                case kAXMenuRole where submenu == nil: submenu = child
-                case kAXImageRole, kAXStaticTextRole: break
-                default: throw MenuExtractionError.invalidResponse
-                }
-            }
-            return submenu
         }
         guard let submenuRoot = children.first else { return nil }
 
@@ -192,8 +161,7 @@ struct MenuAXReader {
 
     static func decodeAttributeValues(
         names: [String],
-        values: [Any],
-        optionalMetadata: Set<String> = []
+        values: [Any]
     ) throws -> [String: Any] {
         guard names.count == values.count else {
             throw MenuExtractionError.invalidResponse
@@ -202,29 +170,11 @@ struct MenuAXReader {
         var decoded: [String: Any] = [:]
         decoded.reserveCapacity(names.count)
         for (name, value) in zip(names, values) {
-            do {
-                if let value = try decodedAttributeValue(value) {
-                    decoded[name] = value
-                }
-            } catch MenuExtractionError.ax(.cannotComplete) where optionalMetadata.contains(name) {
-                continue
+            if let value = try decodedAttributeValue(value) {
+                decoded[name] = value
             }
         }
         return decoded
-    }
-
-    private static func normalizeStatusItem(_ attributes: inout [String: Any]) {
-        guard attributes[kAXRoleAttribute] as? String == kAXMenuItemRole,
-              (attributes[kAXTitleAttribute] as? String ?? "").isEmpty
-        else { return }
-        if let label = attributes[kAXDescriptionAttribute] as? String, !label.isEmpty {
-            attributes[kAXTitleAttribute] = label
-        } else if attributes[kAXEnabledAttribute] as? Bool != true,
-                  attributes["AXMenu"] == nil,
-                  (attributes[kAXChildrenAttribute] as? [AXUIElement] ?? []).isEmpty
-        {
-            attributes[kAXRoleAttribute] = "AXSeparator"
-        }
     }
 
     private static func decodedAttributeValue(_ value: Any) throws -> Any? {

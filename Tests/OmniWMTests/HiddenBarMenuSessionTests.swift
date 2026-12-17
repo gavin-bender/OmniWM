@@ -57,7 +57,7 @@ private final class HiddenBarMenuFixture {
         )
     }
 
-    func session(allowsChangingLabel: Bool = false) -> HiddenBarMenuSession {
+    func session() -> HiddenBarMenuSession {
         HiddenBarMenuSession(
             environment: MenuExtractorEnvironment(
                 now: { 0 },
@@ -80,7 +80,6 @@ private final class HiddenBarMenuFixture {
                     return names.map { attributes[ObjectIdentifier(element)]?[$0] ?? NSNull() }
                 }
             ),
-            allowsChangingLabel: allowsChangingLabel,
             ownerIsCurrent: { [self] _ in ownerCurrent },
             elementPID: { [self] _ in expectedPID },
             press: { [self] element in
@@ -117,46 +116,6 @@ final class HiddenBarMenuSessionTests: XCTestCase {
         XCTAssertNil(page.backID)
         XCTAssertEqual(session.bundleID, "com.example.menu")
         XCTAssertTrue(fixture.pressed.isEmpty)
-    }
-
-    func testExplicitStatusMenuKeepsDescribedRowsAndDecoratedSubmenus() throws {
-        let fixture = HiddenBarMenuFixture()
-        let icon = fixture.node(["AXRole": "AXImage"])
-        let child = fixture.item("Child")
-        let submenu = fixture.node(["AXRole": "AXMenu", "AXChildren": [child]])
-        var error = AXError.cannotComplete
-        let unavailableShortcut = try XCTUnwrap(AXValueCreate(.axError, &error))
-        let command = fixture.node([
-            "AXDescription": "Options", "AXRole": "AXMenuItem", "AXEnabled": true,
-            "AXChildren": [icon, submenu], "AXMenuItemCmdChar": unavailableShortcut
-        ])
-        let separator = fixture.node(["AXRole": "AXMenuItem", "AXEnabled": false])
-        fixture.attributes[ObjectIdentifier(fixture.status)]?["AXMenu"] = fixture.root
-        fixture.setChildren([], of: fixture.status)
-        fixture.setChildren([command, separator])
-        let session = fixture.session()
-        XCTAssertEqual(session.open(target: fixture.target(), cachedItems: [fixture.target()]), .menu)
-        let rows = try XCTUnwrap(session.page?.rows)
-        XCTAssertEqual(rows.map(\.title), ["Options", ""])
-        XCTAssertTrue(rows[1].separator)
-        XCTAssertNil(rows[0].shortcut)
-        XCTAssertEqual(session.select(id: rows[0].id), .updated)
-        XCTAssertEqual(session.page?.rows.first?.title, "Child")
-    }
-
-    func testChangingLabelOfSoleStatusItemDoesNotInvalidateItsMenu() {
-        let fixture = HiddenBarMenuFixture()
-        fixture.attributes[ObjectIdentifier(fixture.status)]?["AXIdentifier"] = nil
-        fixture.attributes[ObjectIdentifier(fixture.status)]?["AXTitle"] = "9:42"
-        let target = ResolvedMenuBarItem(
-            key: fixture.target().key, pid: 1234, bounds: .zero,
-            semanticIdentity: .init(identifier: nil, title: "9:41", accessibilityDescription: nil, help: nil)
-        )
-        let session = fixture.session(allowsChangingLabel: true)
-        XCTAssertEqual(session.open(target: target, cachedItems: [target]), .menu)
-        let other = fixture.node(["AXTitle": "Another item"])
-        fixture.setChildren([fixture.status, other], of: fixture.extras)
-        XCTAssertEqual(session.open(target: target, cachedItems: [target]), .unavailable)
     }
 
     func testIdentitySurvivesReorderingWithoutGeometry() {

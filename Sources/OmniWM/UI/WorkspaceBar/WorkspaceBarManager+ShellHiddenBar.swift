@@ -32,95 +32,12 @@ extension WorkspaceBarManager {
             hiddenBar.activate(key)
             return
         }
-        presentMenuBarDropdown(
-            host: host, anchor: anchor, monitor: origin.monitor, session: hiddenBar.menuSession,
-            open: { hiddenBar.openMenu(key, onOpen: $0) },
-            activate: { [weak host] in
-                host?.closePopout(animated: false)
-                hiddenBar.activate(key)
-            },
-            onClose: { [weak self] in self?.updateShellHiddenBarPlacement() }
-        )
-    }
-
-    func showMenuBarApp(_ key: MenuBarItemKey, origin: ShellCommandOrigin) {
-        guard origin.widget == "control-center", let host = shellHost, let feed = host.feed,
-              let parent = host.popout, parent.widget == origin.widget, parent.key.monitor == origin.monitor,
-              let anchor = origin.anchor else { return }
-        let monitor = origin.monitor
-        let anchorSource = origin.anchorSource
-        let apps = shellMenuBarApps
-        if feed.data.menuBarApps.selected == key.shellID {
-            host.closeHiddenBarMenu()
-            return
-        }
-        let isCurrent: @MainActor @Sendable () -> Bool = { [weak host, weak parent] in
-            guard let host, let parent else { return false }
-            return host.popout === parent && host.feed?.data.menuBarApps.selected == key.shellID
-        }
-        let handoff = MenuBarAppHandoff(isCurrent: isCurrent) { [weak host] opened in
-            guard let host, isCurrent() else { return }
-            if opened {
-                host.closePopout(animated: false, restoreFocus: false)
-            } else {
-                host.hiddenBarMenu?.update(page: Self.unavailableHiddenBarMenu)
-            }
-        }
-        let visible = apps.item(for: key)
-        let hidden = feed.data.hiddenBar
-        if visible?.target.bounds.isEmpty != false, hidden.enabled, hidden.available,
-           hidden.items.contains(where: { $0.id == key.shellID }),
-           let controller = controller?.hiddenBarController
-        {
-            presentMenuBarDropdown(
-                host: host, anchor: anchor, monitor: monitor, session: controller.menuSession,
-                appItem: key, anchorSource: anchorSource,
-                open: { controller.openMenu(key, onOpen: $0) },
-                activate: { controller.activate(key, handoff: handoff) }
-            )
-            return
-        }
-        guard let item = visible, feed.data.menuBarApps.items.contains(where: { $0.id == key.shellID })
-        else { return }
-        let activate: () -> Void = { [weak self] in
-            guard let self else { return }
-            apps.activate(
-                item, hold: menuBarHold, onCursorWarp: controller?.hiddenBarController.onCursorWarp,
-                handoff: handoff
-            )
-        }
-        presentMenuBarDropdown(
-            host: host, anchor: anchor, monitor: monitor, session: apps.menuSession,
-            appItem: key, anchorSource: anchorSource, retriesNatively: true,
-            open: { apps.open(item, hold: menuBarHold, onOpen: $0) },
-            activate: activate
-        )
-    }
-
-    private func presentMenuBarDropdown(
-        host: ShellWidgetHost,
-        anchor: ShellAnchor,
-        monitor: Monitor.ID,
-        session: HiddenBarMenuSession,
-        appItem: MenuBarItemKey? = nil,
-        anchorSource: ShellAnchorSource? = nil,
-        retriesNatively: Bool = false,
-        open: (@escaping (HiddenBarMenuSession.OpenResult) -> Void) -> Void,
-        activate: @escaping () -> Void,
-        onClose: @escaping () -> Void = {}
-    ) {
-        let keepsParent = appItem != nil
-        let data = host.feed?.data
-        let appTitle = appItem.flatMap { key in
-            data?.menuBarApps.items.first(where: { $0.id == key.shellID })?.name
-                ?? data?.hiddenBar.items.first(where: { $0.id == key.shellID })?.name
-        }
+        host.closeHiddenBarMenu()
+        let session = hiddenBar.menuSession
         let shown = host.showHiddenBarMenu(
             Self.hiddenBarMenuMessage("Loading…"),
             anchor: anchor,
-            on: monitor,
-            dismissWithinParent: keepsParent,
-            anchorSource: anchorSource,
+            on: origin.monitor,
             onSelect: { [weak host, weak session] id in
                 guard let host, let session else { return }
                 switch session.select(id: id) {
@@ -129,48 +46,32 @@ extension WorkspaceBarManager {
                         host.hiddenBarMenu?.update(page: page)
                     }
                 case .performed:
-                    if keepsParent { host.closeHiddenBarMenu() }
-                    else { host.closePopout(animated: false) }
+                    host.closePopout(animated: false)
                 case .unavailable:
-                    if keepsParent { activate() }
-                    else { host.hiddenBarMenu?.update(page: Self.unavailableHiddenBarMenu) }
+                    host.hiddenBarMenu?.update(page: Self.unavailableHiddenBarMenu)
                 case .ignored:
                     break
                 }
             },
-            onClose: { [weak host, weak session, weak apps = shellMenuBarApps] in
+            onClose: { [weak self, weak session] in
                 session?.close()
-                if keepsParent, let host { apps?.select(nil, host: host) }
-                onClose()
+                self?.updateShellHiddenBarPlacement()
             }
         )
-        guard shown, let menu = host.hiddenBarMenu else {
+        if !shown {
             session.close()
             return
         }
-        if let appItem { shellMenuBarApps.select(appItem, host: host) }
-        open { [weak host, weak menu, weak session] result in
-            guard let host, let menu, let session, host.hiddenBarMenu === menu else { return }
+        hiddenBar.openMenu(key) { [weak host, weak hiddenBar] result in
+            guard let host, let hiddenBar else { return }
             switch result {
             case .menu:
-                guard let page = session.page else { return }
-                if keepsParent, !page.rows.contains(where: { !$0.separator }) {
-                    activate()
-                } else {
-                    menu.update(page: HiddenBarMenuPage(
-                        title: page.title ?? appTitle,
-                        rows: page.rows,
-                        backID: page.backID
-                    ))
-                }
+                if let page = hiddenBar.menuSession.page { host.hiddenBarMenu?.update(page: page) }
             case .noMenu:
-                activate()
+                host.closePopout(animated: false)
+                hiddenBar.activate(key)
             case .unavailable:
-                if retriesNatively || (keepsParent && session.lastOpenFailedReading) {
-                    activate()
-                } else {
-                    menu.update(page: Self.unavailableHiddenBarMenu)
-                }
+                host.hiddenBarMenu?.update(page: Self.unavailableHiddenBarMenu)
             }
         }
     }

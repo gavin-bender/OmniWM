@@ -18,11 +18,6 @@ struct MenuBarHideHold: Codable, Equatable {
 
 @MainActor
 final class MenuBarAutohideHold {
-    enum AccessSource: Hashable {
-        case hiddenBar
-        case temporary(UUID)
-    }
-
     struct System {
         let preference: @MainActor () -> Bool?
         let apply: @MainActor (Bool?) -> Bool
@@ -69,7 +64,7 @@ final class MenuBarAutohideHold {
     private var request: Bool?
     private var deferredRequest: Bool?
     private var menuAccess = false
-    private var panelRequestsMenu: Set<AccessSource> = []
+    private var panelRequestsMenu = false
     private var modeRequestsMenu = false
 
     init(system: System = .live, runtimeState: RuntimeStateStore) {
@@ -88,18 +83,6 @@ final class MenuBarAutohideHold {
         system.preference() == true
     }
 
-    var needsTemporaryMenuAccess: Bool {
-        nativeAutoHideEnabled || (deferredRequest ?? request) == true
-            || runtimeState.menuBarHideHold?.previous == true
-    }
-
-    func acquireMenuAccessIfHidden() -> (@MainActor () -> Void)? {
-        guard needsTemporaryMenuAccess else { return nil }
-        let source = AccessSource.temporary(UUID())
-        guard setMenuAccess(true, source: source) else { return nil }
-        return { [weak self] in self?.setMenuAccess(false, source: source) }
-    }
-
     func update(topBarMode: TopBarMode?, configuredHiding: Bool, sharesNativeIsland: Bool = false) {
         let keepsMenu = topBarMode == .native || (sharesNativeIsland && topBarMode != .hidden)
         update(hiding: !keepsMenu && (topBarMode != nil || configuredHiding))
@@ -116,16 +99,15 @@ final class MenuBarAutohideHold {
     }
 
     @discardableResult
-    func setMenuAccess(_ active: Bool, source: AccessSource = .hiddenBar) -> Bool {
-        if active { panelRequestsMenu.insert(source) }
-        else { panelRequestsMenu.remove(source) }
+    func setMenuAccess(_ active: Bool) -> Bool {
+        panelRequestsMenu = active
         let applied = reconcileMenuAccess()
-        if active, !applied { panelRequestsMenu.remove(source) }
+        if active, !applied { panelRequestsMenu = false }
         return applied
     }
 
     private func reconcileMenuAccess() -> Bool {
-        let active = !panelRequestsMenu.isEmpty || modeRequestsMenu
+        let active = panelRequestsMenu || modeRequestsMenu
         guard menuAccess != active else { return true }
         if active {
             let current = system.preference()

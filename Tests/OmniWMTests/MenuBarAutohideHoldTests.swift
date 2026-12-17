@@ -84,42 +84,6 @@ final class MenuBarAutohideHoldTests: XCTestCase {
         }
     }
 
-    func testMenuBarAppsKeepTheBarAvailableUntilTheirLastOperationFinishes() throws {
-        let menu = FakeMenuBarAutohide()
-        let state = store()
-        let hold = MenuBarAutohideHold(system: menu.system, runtimeState: state)
-        XCTAssertNil(hold.acquireMenuAccessIfHidden())
-        hold.update(hiding: true)
-
-        let finishScan = try XCTUnwrap(hold.acquireMenuAccessIfHidden())
-        let finishPopover = try XCTUnwrap(hold.acquireMenuAccessIfHidden())
-        XCTAssertTrue(hold.setMenuAccess(true))
-        XCTAssertEqual(menu.calls, [true, false])
-
-        finishScan()
-        XCTAssertTrue(hold.setMenuAccess(false))
-        XCTAssertEqual(menu.preference, false)
-        finishPopover()
-        XCTAssertEqual(menu.calls, [true, false, true])
-        XCTAssertEqual(state.menuBarHideHold, MenuBarHideHold(previous: false))
-    }
-
-    func testMenuBarAppsRespectTheNativeAutoHidePreferenceBetweenOperations() throws {
-        let menu = FakeMenuBarAutohide()
-        menu.preference = true
-        let state = store()
-        let hold = MenuBarAutohideHold(system: menu.system, runtimeState: state)
-        hold.update(hiding: false)
-
-        let finishScan = try XCTUnwrap(hold.acquireMenuAccessIfHidden())
-        let finishRead = try XCTUnwrap(hold.acquireMenuAccessIfHidden())
-        finishScan()
-        XCTAssertEqual(menu.preference, false)
-        finishRead()
-        XCTAssertEqual(menu.calls, [false, true])
-        XCTAssertNil(state.menuBarHideHold)
-    }
-
     func testSharingTheNativeIslandKeepsTheMenuVisibleUntilReplacementOrHiddenMode() {
         let menu = FakeMenuBarAutohide()
         menu.preference = nil

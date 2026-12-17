@@ -94,10 +94,14 @@ final class StatusBarController: NSObject {
     enum StatusItemClickRoute {
         case hiddenIconsBar
         case menu
+        case returnToOmniWM
     }
 
-    nonisolated static func clickRoute(isRightClick: Bool, optionHeld: Bool) -> StatusItemClickRoute {
-        isRightClick || optionHeld ? .hiddenIconsBar : .menu
+    nonisolated static func clickRoute(
+        isRightClick: Bool, optionHeld: Bool, offersReturn: Bool = false
+    ) -> StatusItemClickRoute {
+        if isRightClick || optionHeld { return .hiddenIconsBar }
+        return offersReturn ? .returnToOmniWM : .menu
     }
 
     nonisolated static func labeledImagePosition(
@@ -122,7 +126,8 @@ final class StatusBarController: NSObject {
         routeClick(
             route: Self.clickRoute(
                 isRightClick: event?.type == .rightMouseUp,
-                optionHeld: event?.modifierFlags.contains(.option) == true
+                optionHeld: event?.modifierFlags.contains(.option) == true,
+                offersReturn: anchor === statusButton && controller?.topBarMode == .native
             ),
             anchorFrame: window.convertToScreen(anchor.convert(anchor.bounds, to: nil)),
             screen: window.screen,
@@ -147,6 +152,9 @@ final class StatusBarController: NSObject {
         case .menu:
             hiddenBarController.dismissPanel()
             menuHost?.toggle(anchorFrame: anchorFrame, screen: screen, edge: edge)
+        case .returnToOmniWM:
+            dismissPanel()
+            controller?.setTopBarMode(.omniWM)
         }
     }
 
@@ -277,6 +285,17 @@ final class StatusBarController: NSObject {
         let hasStateIcon = controller?.traceCaptureStatus.profile != nil || controller?.isSecureInputIndicated == true
             || modeTitle != nil
         updateButtonAppearance(button, controller: controller, summary: summary, hasStateIcon: hasStateIcon)
+
+        if controller?.topBarMode == .native {
+            let title = String(localized: "Back to OmniWM")
+            if !hasStateIcon { button.image = Self.menuIcon }
+            button.title = " \(title)"
+            button.imagePosition = .imageLeft
+            button.toolTip = title
+            button.setAccessibilityLabel(title)
+            button.setAccessibilityHelp(nil)
+            return
+        }
 
         guard let summary else {
             button.title = modeTitle.map { " \($0)" } ?? ""

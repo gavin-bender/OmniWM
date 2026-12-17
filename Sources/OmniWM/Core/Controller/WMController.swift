@@ -125,7 +125,13 @@ final class WMController {
     @ObservationIgnored
     let floatDemotionTracker = FloatDemotionTracker()
     @ObservationIgnored
-    var topBarMode: TopBarMode?
+    var topBarMode: TopBarMode? {
+        didSet {
+            if (oldValue == .native) != (topBarMode == .native) {
+                refreshStatusBar()
+            }
+        }
+    }
     var hiddenWorkspaceBarMonitorIds: Set<Monitor.ID> = []
     private(set) var immersiveWorkspaceIds: Set<WorkspaceDescriptor.ID> = []
     @ObservationIgnored

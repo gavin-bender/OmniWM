@@ -1,6 +1,7 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Back to OmniWM" : {},
     "Apple Intelligence is currently unavailable on this Mac. Check Apple Intelligence in System Settings." : {},
     "Automatic Naming" : {},
     "Automatically Name Workspaces with Apple Intelligence" : {},
@@ -158362,7 +158363,6 @@
     "Managed by Homebrew" : {
 
     },
-    "Menu Bar Apps" : { "extractionState" : "manual" },
     "Menu Bar" : {
 
     },

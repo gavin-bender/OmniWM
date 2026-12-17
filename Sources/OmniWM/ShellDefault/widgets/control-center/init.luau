@@ -20,7 +20,6 @@ local TABS = {
     { id = "calendar", symbol = "calendar", label = omniwm.l10n("Calendar") },
     { id = "weather", symbol = "cloud.sun.fill", label = omniwm.l10n("Weather") },
     { id = "system", symbol = "gauge.with.needle", label = omniwm.l10n("System") },
-    { id = "apps", symbol = "macwindow", label = omniwm.l10n("Menu Bar Apps") },
 }
 local GAUGES = {
     { key = "cpu", label = omniwm.l10n("CPU") },
@@ -144,63 +143,6 @@ local function overview(ctx)
     return ui.column(rows)
 end
 
-local function menuBarAppTile(item, width, selected)
-    local scale = math.min(1, 24 / math.max(1, item.h), (width - 12) / math.max(1, item.w))
-    local icon = if item.image then ui.image{ image = item.image, w = item.w * scale, h = item.h * scale }
-        else ui.icon{ app = string.match(item.id, "^(.*)#%d+$"), w = 20, h = 20, placeholder = "app.dashed" }
-    return ui.column{
-        key = item.id, w = width, h = 68, pad = 5, gap = 4, radius = look.radius(10),
-        fill = if selected then "foreground/0.12" else nil, hover = look.hover, help = item.name,
-        onClick = "menu-bar-apps open " .. item.id,
-        ui.stack{ w = width - 10, h = 32,
-            ui.box{ w = math.min(width - 10, math.max(32, item.w * scale + 8)), h = 32,
-                radius = look.radius(9), fill = "foreground/0.08" },
-            icon },
-        ui.row{ gap = 3,
-            look.text{ text = item.name, size = 11, weight = "medium", maxWidth = width - 24 },
-            look.glyph{ name = if item.opensNatively then "arrow.up.right" else "chevron.down",
-                w = 8, h = 8, color = "secondaryForeground" } },
-    }
-end
-
-local function menuBarApps(ctx)
-    local apps = ctx.data.menuBarApps
-    local hidden = ctx.data.hiddenBar
-    local items, hiddenIDs = {}, {}
-    if hidden and hidden.enabled and hidden.available then
-        for _, item in hidden.items do hiddenIDs[item.id] = item end
-    end
-    for _, item in (apps and apps.items or {}) do
-        items[#items + 1] = item
-        hiddenIDs[item.id] = nil
-    end
-    if hidden and hidden.enabled and hidden.available then
-        for _, item in hidden.items do
-            if hiddenIDs[item.id] then items[#items + 1] = item end
-        end
-    end
-    if #items == 0 then
-        local message = if apps and not apps.trusted then omniwm.l10n("Allow Accessibility access to show menu bar apps.")
-            elseif not apps or apps.loading then omniwm.l10n("Loading…")
-            else omniwm.l10n("No menu bar apps found")
-        return card{ look.text{ text = message, size = 12, color = "secondaryForeground", maxWidth = INNER } }
-    end
-
-    local columns, gap, rowHeight = 4, 5, 68
-    local width = (CONTENT - gap * (columns - 1)) / columns
-    local rows = { w = CONTENT, h = math.min(3, math.ceil(#items / columns)) * (rowHeight + gap) - gap,
-        gap = gap, center = false, scroll = true }
-    for first = 1, #items, columns do
-        local row = { key = items[first].id, gap = gap, w = CONTENT }
-        for index = first, math.min(first + columns - 1, #items) do
-            local item = items[index]
-            row[#row + 1] = menuBarAppTile(item, width, apps and apps.selected == item.id)
-        end
-        rows[#rows + 1] = ui.row(row)
-    end
-    return ui.column(rows)
-end
-
 local SECTIONS = {
     overview = overview,
     audio = function(ctx)
@@ -216,7 +158,6 @@ local SECTIONS = {
         return weather.content(ctx, true, CONTENT)
     end,
     system = systemTab,
-    apps = menuBarApps,
 }
 
 local function selected(ctx): string
@@ -242,6 +183,7 @@ end
 function popout(ctx: Context)
     local current = selected(ctx)
     local tabs = { w = CONTENT, gap = 4 }
+    local buttonWidth = (CONTENT - tabs.gap * #TABS) / (#TABS + 1)
     local title = omniwm.l10n("Control Center")
     for _, tab in TABS do
         local active = tab.id == current
@@ -250,12 +192,10 @@ function popout(ctx: Context)
         end
         tabs[#tabs + 1] = look.button(tab.symbol, function(state)
             state.state.tab = tab.id
-        end, { w = (CONTENT - 4 * (#TABS - 1)) / #TABS, h = 30,
-            help = tab.label, fill = if active then "foreground/0.10" else nil })
+        end, { w = buttonWidth, h = 30, help = tab.label, fill = if active then "foreground/0.10" else nil })
     end
-    local heading = if current == "apps" then ui.row{ w = CONTENT, gap = 8,
-        look.heading(title), ui.box{ grow = 1 }, look.button("xmark", ui.popout, { w = 26, h = 26, help = omniwm.l10n("Close") })
-    } else look.heading(title)
-    local props = { w = CONTENT + 28, heading, ui.row(tabs), SECTIONS[current](ctx) }
+    tabs[#tabs + 1] = look.button("macwindow", "menu-bar show",
+        { w = buttonWidth, h = 30, help = omniwm.l10n("Menu Bar Apps") })
+    local props = { w = CONTENT + 28, look.heading(title), ui.row(tabs), SECTIONS[current](ctx) }
     return look.controlCenterPanel and look.controlCenterPanel(ctx, props) or look.panel(ctx, props)
 end

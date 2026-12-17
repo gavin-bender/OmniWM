@@ -91,7 +91,6 @@ enum ShellWidgetSettingsModel {
         "calendar": "Calendar",
         "weather": "Weather",
         "system": "System",
-        "apps": "Menu Bar Apps",
         "commands": "Commands",
         "windows": "Windows",
         "menu": "Menu",

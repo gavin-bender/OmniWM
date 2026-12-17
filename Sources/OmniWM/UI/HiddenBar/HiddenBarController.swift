@@ -162,8 +162,8 @@ final class HiddenBarController {
         shellDrawer.show(currentGlyphs(), monitorId, placement)
     }
 
-    func activate(_ key: MenuBarItemKey, handoff: MenuBarAppHandoff? = nil) {
-        if !activateHiddenItem(key, handoff: handoff) { handoff?.complete(false) }
+    func activate(_ key: MenuBarItemKey) {
+        activateHiddenItem(key)
     }
 
     func openMenu(
@@ -288,10 +288,10 @@ final class HiddenBarController {
 }
 
 extension HiddenBarController {
-    private func activateHiddenItem(_ key: MenuBarItemKey, handoff: MenuBarAppHandoff?) -> Bool {
+    private func activateHiddenItem(_ key: MenuBarItemKey) {
         guard settings.effectiveHiddenBarEnabled, hider.available,
               Set(settings.hiddenBar.hiddenBundleIDs).contains(key.bundleID)
-        else { return false }
+        else { return }
         let cachedItems = iconCache.resolvedSnapshot(for: key.bundleID)
         let cachedItem = cachedItems?.first { $0.key == key }
         let cachedIcons = iconCache.icons.filter { $0.key.bundleID == key.bundleID }
@@ -300,7 +300,7 @@ extension HiddenBarController {
             selectedItem: cachedItem,
             cachedItems: cachedItems,
             runningCandidates: HiddenBarRunningAppsSnapshot.current().candidates
-        ) else { return false }
+        ) else { return }
         reconcealment.cancel(reason: .cancelled)
         guard temporarilyReveal(key.bundleID, ownerPID: owner.pid) else {
             cancelActivationIfInvalid(
@@ -313,7 +313,7 @@ extension HiddenBarController {
             ) {
                 reconcealment.schedule(intervalSeconds: settings.hiddenBar.resolvedRehideIntervalSeconds)
             }
-            return false
+            return
         }
         activationTask?.cancel()
         activationGeneration += 1
@@ -327,11 +327,9 @@ extension HiddenBarController {
                 key: key,
                 owner: owner,
                 cachedItems: cachedItems,
-                cachedIcons: cachedIcons,
-                handoff: handoff
+                cachedIcons: cachedIcons
             )
         }
-        return true
     }
 
     private func resolveAndActivate(
@@ -339,13 +337,8 @@ extension HiddenBarController {
         key: MenuBarItemKey,
         owner: HiddenBarActivationOwner,
         cachedItems: [ResolvedMenuBarItem]?,
-        cachedIcons: [MenuBarItemKey: CapturedIcon],
-        handoff: MenuBarAppHandoff?
+        cachedIcons: [MenuBarItemKey: CapturedIcon]
     ) async {
-        var presented = false
-        defer {
-            if !presented, !Task.isCancelled { handoff?.complete(false) }
-        }
         guard let freshItems = await resolveRevealedItems(
             for: key.bundleID,
             owner: owner,
@@ -387,15 +380,7 @@ extension HiddenBarController {
             return
         }
         if let target {
-            if let handoff {
-                if let presentation = await forwarder.openMenuBarApp(target, handoff: handoff) {
-                    presented = true
-                    handoff.complete(true)
-                    await itemService.waitWhilePresenting(presentation)
-                }
-            } else {
-                await forwarder.forward(to: target)
-            }
+            await forwarder.forward(to: target)
         }
         finishActivation(activation)
     }

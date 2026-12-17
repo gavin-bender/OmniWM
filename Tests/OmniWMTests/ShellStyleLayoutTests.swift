@@ -3250,8 +3250,7 @@ final class ShellStyleLayoutTests: XCTestCase {
                 "weather",
                 [XCTUnwrap(weather.place), XCTUnwrap(weather.hours.first).label, XCTUnwrap(weather.days.first).label]
             ),
-            ("system", [label("CPU"), system.host.hostname]),
-            ("apps", [label("Loading…")])
+            ("system", [label("CPU"), system.host.hostname])
         ]
         for capsule in [false, true] {
             var bar = fixture(config, height: 40, vertical: false)

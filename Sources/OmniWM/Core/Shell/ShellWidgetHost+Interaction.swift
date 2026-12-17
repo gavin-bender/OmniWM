@@ -46,7 +46,7 @@ extension ShellWidgetHost {
             invokeHandler(click, view: view, key: key, for: state, from: surface)
             return
         }
-        runCommand(click, view: view, key: key, for: state, from: surface)
+        runCommand(click, view: view, key: key, for: state)
     }
 
     private func invokeHandler(
@@ -90,10 +90,7 @@ extension ShellWidgetHost {
         }
     }
 
-    private func runCommand(
-        _ click: ShellClick, view: ShellWidgetView, key: ShellBarKey, for state: WidgetState,
-        from surface: ShellWidgetSurface?
-    ) {
+    private func runCommand(_ click: ShellClick, view: ShellWidgetView, key: ShellBarKey, for state: WidgetState) {
         let command = state.text.string(click.action)
         guard let parsed = ShellAction(command) else {
             report(
@@ -105,7 +102,7 @@ extension ShellWidgetHost {
             )
             return
         }
-        if view == .popout, case let .wm(request) = parsed, !request.keepsPopoutOpen {
+        if view == .popout, case let .wm(request) = parsed, !request.isHiddenBarActivation {
             closePopout()
         }
         run(
@@ -116,10 +113,7 @@ extension ShellWidgetHost {
                 event: click.event,
                 widget: state.name,
                 command: command,
-                island: key.placement == .island,
-                anchorSource: click.source == .none ? nil : surface.map {
-                    ShellAnchorSource(surface: $0, element: click.source)
-                }
+                island: key.placement == .island
             ),
             for: state
         )
@@ -281,23 +275,17 @@ extension ShellWidgetHost {
         _ page: HiddenBarMenuPage,
         anchor: ShellAnchor,
         on monitor: Monitor.ID,
-        dismissWithinParent: Bool = false,
-        anchorSource: ShellAnchorSource? = nil,
         onSelect: @escaping @MainActor (String) -> Void,
         onClose: @escaping @MainActor () -> Void
     ) -> Bool {
         closeHiddenBarMenu()
         let center = CGPoint(x: anchor.frame.midX, y: anchor.frame.midY)
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(center) }) ?? popout?.screen,
+        guard let screen = popout?.screen ?? NSScreen.screens.first(where: { $0.frame.contains(center) }),
               let url = config.widget("hidden-bar-menu") ?? ShellConfig.bundledWidget("hidden-bar-menu")
         else { return false }
         var dismiss: (@MainActor @Sendable () -> Void)?
         if popout == nil {
             dismiss = { [weak self] in self?.closeHiddenBarMenu() }
-        }
-        var companionDismiss: (@MainActor () -> Void)?
-        if dismissWithinParent {
-            companionDismiss = { [weak self] in self?.closeHiddenBarMenu() }
         }
         let state = WidgetState(name: "hidden-bar-menu", sourceURL: url)
         do {
@@ -320,9 +308,7 @@ extension ShellWidgetHost {
                 onProviderApprovals: { [weak self] in self?.recordProviderApprovals($0) },
                 onSelect: onSelect,
                 onFailure: { [weak self] in self?.closeHiddenBarMenu() },
-                onDismiss: dismiss,
-                onCompanionDismiss: companionDismiss,
-                anchorSource: anchorSource
+                onDismiss: dismiss
             )
             if let menu = hiddenBarMenu {
                 connectSurfaceFocus(menu.popout.surface) { [weak self, weak menu] in self?.hiddenBarMenu === menu }
@@ -334,9 +320,9 @@ extension ShellWidgetHost {
         }
     }
 
-    func closeHiddenBarMenu(restoreFocus: Bool = true) {
+    func closeHiddenBarMenu() {
         let menu = hiddenBarMenu
-        if let menu { releaseShellFocus(from: menu.popout.surface, restore: restoreFocus) }
+        if let menu { releaseShellFocus(from: menu.popout.surface, restore: true) }
         hiddenBarMenu = nil
         menu?.close()
         let onClose = onHiddenBarMenuClose

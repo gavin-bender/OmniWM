@@ -196,6 +196,23 @@ final class StatusBarLayoutTests: XCTestCase {
         }
     }
 
+    func testNativeModeShowsReturnButtonAndPrimaryClickRestoresOmniWM() throws {
+        let controller = WindowAdmissionTestSupport.controller(prefix: "StatusBarReturn")
+        let (statusBar, button) = try makeStatusBar(for: controller, showIcon: false)
+        let originalTitle = button.title
+        let returnTitle = String(localized: "Back to OmniWM")
+        XCTAssertNotEqual(originalTitle, " " + returnTitle)
+
+        controller.topBarMode = .native
+        XCTAssertEqual(button.title, " " + returnTitle)
+        XCTAssertEqual(button.accessibilityLabel(), returnTitle)
+        statusBar.routeClick(event: nil, anchor: button)
+
+        XCTAssertEqual(controller.topBarMode, .omniWM)
+        XCTAssertEqual(button.title, originalTitle)
+        XCTAssertEqual(button.accessibilityLabel(), "OmniWM")
+    }
+
     private func makeStatusBar(
         for controller: WMController,
         showIcon: Bool

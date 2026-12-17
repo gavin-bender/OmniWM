@@ -98,7 +98,6 @@ extension WorkspaceBarManager {
         lastBars = []
         lastIslands = []
         notificationBadges.onLabelsChange = nil
-        if let host { shellMenuBarApps.stop(host: host) }
         host?.stop()
         controller?.appThemeShellIsOff { [weak self] in self?.appThemeFallbackTheme() ?? .native }
         setShellBadgeDemand(false)
@@ -106,7 +105,6 @@ extension WorkspaceBarManager {
     }
 
     func flushShellForQuit() async {
-        if let shellHost { shellMenuBarApps.stop(host: shellHost) }
         shellHost?.stop()
         await shellConfiguration.flush()
         await ShellWidgetHost.flushRetiredWork()
@@ -148,10 +146,6 @@ extension WorkspaceBarManager {
         observeShellHost(host)
         shellHost = host
         host.onBadgesDemandChange = { [weak self] in self?.setShellBadgeDemand($0) }
-        host.onMenuBarAppsDemand = { [weak self, weak host] demanded in
-            guard let self, let host else { return }
-            shellMenuBarApps.setDemand(demanded, host: host, hold: menuBarHold)
-        }
         host.onBadgeRefresh = { [weak self] in self?.notificationBadges.readNow() }
         notificationBadges.onLabelsChange = { [weak self] in
             guard let self else { return }

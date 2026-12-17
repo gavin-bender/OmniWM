@@ -212,10 +212,10 @@ extension ShellWidgetHost {
         widgets[widget]?.mailbox?.yield(.log(message))
     }
 
-    func closePopout(animated: Bool = true, restoreFocus: Bool = true) {
-        closeHiddenBarMenu(restoreFocus: restoreFocus)
+    func closePopout(animated: Bool = true) {
+        closeHiddenBarMenu()
         guard let popout else { return }
-        releaseShellFocus(from: popout.surface, restore: restoreFocus)
+        releaseShellFocus(from: popout.surface, restore: true)
         self.popout = nil
         finishClosing()
         let finished = popout.close(animated: animated) { [weak self, weak popout] in

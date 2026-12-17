@@ -111,7 +111,7 @@ extension MenuBarItemLocator {
             extrasValue = try environment.readAttribute(
                 app, "AXExtrasMenuBar" as CFString, deadline.remaining(at: environment.now())
             )
-        } catch MenuExtractionError.ax(.noValue), MenuExtractionError.ax(.attributeUnsupported) {
+        } catch MenuExtractionError.ax(.noValue) {
             extrasValue = nil
         }
         guard let extrasValue, let extras = AXUIElement.from(extrasValue as CFTypeRef) else {

@@ -48,6 +48,12 @@ struct ShellRootSettings: Equatable, Sendable {
     func values(applying configured: [String: ShellComponentValue]) throws -> [String: ShellComponentValue] {
         var result = options.compactMapValues(\.defaultValue)
         for (key, value) in configured {
+            if widget == "control-center", key == "tab", value == .string("apps"),
+               let option = options[key], !option.accepts(value), option.accepts(.string("overview"))
+            {
+                result[key] = .string("overview")
+                continue
+            }
             guard let option = options[key], option.accepts(value) else {
                 throw ShellComponentCatalog.Failure("Invalid root setting \(key) for \(widget)")
             }

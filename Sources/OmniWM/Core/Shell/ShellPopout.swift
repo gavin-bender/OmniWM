@@ -74,11 +74,8 @@ final class ShellPopout {
     let screen: NSScreen
     private let resources: ShellResources
     private let fitsAroundAnchor: Bool
-    private let dropdownEdge: PopupAttachment.Edge?
-    private let onDropdownAnchorLost: (@MainActor () -> Void)?
     private let dismissal = PanelDismissalMonitor()
     private weak var companion: ShellPopout?
-    private var companionEscape: (() -> Void)?
     private var opened = false
     private var onClosed: (@MainActor () -> Void)?
     private var geometry: ShellPopoutGeometry?
@@ -96,8 +93,6 @@ final class ShellPopout {
         drawer: ShellPopoutDrawer? = nil,
         tracksDismissal: Bool = true,
         fitsAroundAnchor: Bool = false,
-        dropdownEdge: PopupAttachment.Edge? = nil,
-        onDropdownAnchorLost: (@MainActor () -> Void)? = nil,
         onDismiss: @escaping @MainActor () -> Void
     ) {
         self.widget = widget
@@ -108,8 +103,6 @@ final class ShellPopout {
         self.screen = screen
         self.resources = resources
         self.fitsAroundAnchor = fitsAroundAnchor
-        self.dropdownEdge = dropdownEdge
-        self.onDropdownAnchorLost = onDropdownAnchorLost
         surface = ShellWidgetSurface(scale: screen.backingScaleFactor, resources: resources, directories: directories)
         guard let drawer else {
             let panel = ShellPopoutPanel(content: surface.view)
@@ -157,10 +150,6 @@ final class ShellPopout {
             containsPanelPoint: { [weak self] panel, point in
                 self?.contains(screenPoint: point, in: panel) ?? true
             },
-            onEscape: { [weak self] in
-                if let escape = self?.companionEscape { escape() }
-                else { onDismiss() }
-            },
             shouldHandleEscape: { [weak self] in self?.surface.hasFocusedTextInput != true },
             shouldDismissOnScreenChange: { [weak self] in self?.companion == nil },
             onDismiss: onDismiss
@@ -190,9 +179,8 @@ final class ShellPopout {
         drawer.move(to: placement)
     }
 
-    func setCompanion(_ companion: ShellPopout?, onEscape: (() -> Void)? = nil) {
+    func setCompanion(_ companion: ShellPopout?) {
         self.companion = companion
-        companionEscape = onEscape
         dismissal.updatePanels([panel] + (companion.map { [$0.panel] } ?? []))
     }
 
@@ -237,7 +225,6 @@ final class ShellPopout {
                 return true
             }
             place(panel, size: size, morph: opening ? nil : surface.rootAnimation)
-            companion?.repositionDropdown()
         case let .drawer(drawer):
             guard size.width > 0, size.height > 0 else {
                 drawer.close(animated: false)
@@ -254,27 +241,10 @@ final class ShellPopout {
     }
 
     private func place(_ panel: ShellPopoutPanel, size: CGSize, morph: ShellAnimation?) {
-        var anchor = self.anchor
-        if dropdownEdge != nil, let source {
-            guard let surface = source.surface, surface.shownFrame(of: source.element) != nil,
-                  let live = surface.liveAnchor(of: source.element)
-            else {
-                onDropdownAnchorLost?()
-                return
-            }
-            anchor = ShellAnchor(frame: live.frame, level: live.level)
-        }
         let gap = surface.attaches ? 0 : PopupAttachment.gap
-        let attachment: PopupAttachment
-        if let dropdownEdge {
-            attachment = PopupAttachment(sourceFrame: anchor.frame, edge: dropdownEdge)
-        } else if fitsAroundAnchor {
-            attachment = Self.fittedAttachment(
-                anchor: anchor, size: size, visibleFrame: screen.visibleFrame, gap: gap, prefersBelow: edge == .below
-            )
-        } else {
-            attachment = Self.attachment(anchor: anchor, edge: edge, screen: screen.frame)
-        }
+        let attachment = fitsAroundAnchor
+            ? Self.fittedAttachment(anchor: anchor, size: size, visibleFrame: screen.visibleFrame, gap: gap)
+            : Self.attachment(anchor: anchor, edge: edge, screen: screen.frame)
         let fitted = Self.fitted(size, attachment: attachment, visibleFrame: screen.visibleFrame, gap: gap)
         surface.setRootLimit(fitted == size ? nil : fitted)
         let geometry = ShellPopoutGeometry.make(
@@ -294,11 +264,6 @@ final class ShellPopout {
             morph: morph
         )
         updatePassThrough(panel)
-    }
-
-    private func repositionDropdown() {
-        guard dropdownEdge != nil, case let .popover(panel) = chrome, panel.isVisible else { return }
-        place(panel, size: surface.naturalSize, morph: nil)
     }
 
     var isShaped: Bool {
@@ -427,10 +392,9 @@ extension ShellPopout {
         anchor: ShellAnchor,
         size: CGSize,
         visibleFrame: CGRect,
-        gap: CGFloat = PopupAttachment.gap,
-        prefersBelow: Bool = false
+        gap: CGFloat = PopupAttachment.gap
     ) -> PopupAttachment {
-        let below = prefersBelow || anchor.frame.midY > visibleFrame.midY
+        let below = anchor.frame.midY > visibleFrame.midY
         let preferred = PopupAttachment(sourceFrame: anchor.frame, edge: below ? .below : .above)
         let opposite = PopupAttachment(sourceFrame: anchor.frame, edge: below ? .above : .below)
         let available = preferred.availableSize(in: visibleFrame, gap: gap).height
