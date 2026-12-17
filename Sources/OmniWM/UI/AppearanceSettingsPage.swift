@@ -96,8 +96,20 @@ struct AppearanceSettingsPage: View {
                         : String(localized: "Turns OmniWM-authored animations on or off live without relaunching.")
                 )
 
-                Toggle("Capture-Free Workspace Swipes", isOn: $settings.captureFreeWorkspaceSwipes)
+                Picker("Screen capture", selection: $settings.previewCaptureMode) {
+                    Text("Wallpaper only").tag(PreviewCaptureMode.limited)
+                    Text("Never").tag(PreviewCaptureMode.never)
+                    Text("Live capture").tag(PreviewCaptureMode.continuous)
+                }
+                .id("Screen capture")
+                SettingsCaption(localized: "Relaunch to apply. Wallpaper only samples the main wallpaper at launch and on palette scheme changes with existing permission. Never also skips that sample. Both use live parked windows where available and icons elsewhere. Live capture restores all screen-based previews.")
+
+                Toggle("Capture-Free Workspace Swipes", isOn: Binding(
+                    get: { settings.usesLiveWorkspaceSwipes },
+                    set: { settings.captureFreeWorkspaceSwipes = $0 }
+                ))
                     .id("Capture-Free Workspace Swipes")
+                    .disabled(PreviewCaptureMode.requiresLiveSwipes)
                 SettingsCaption(
                     localized: "Drag to move live windows. Quick or repeated swipes switch on release. With a compatible yabai-sb Dock service, vertical swipes and horizontal column drags use the compositor."
                 )

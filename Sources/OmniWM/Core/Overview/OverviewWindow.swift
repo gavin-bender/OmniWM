@@ -8,6 +8,11 @@ import Foundation
 final class OverviewWindow: NSPanel {
     private let overlayView: OverviewView
     private let monitor: Monitor
+    var parked: ParkedPreviewPresenter? {
+        didSet { if parked != nil { contentView?.wantsLayer = true } }
+    }
+    private var pendingPreviews: Task<Void, Never>?
+    private var settled = false
 
     var monitorId: Monitor.ID {
         monitor.id
@@ -172,9 +177,11 @@ final class OverviewWindow: NSPanel {
         } else {
             orderFrontRegardless()
         }
+        scheduleParkedPreviews()
     }
 
     func hide() {
+        cancelParkedPreviews()
         overlayView.closeTabPicker()
         orderOut(nil)
         overlayView.cancelAnimation()
@@ -191,6 +198,7 @@ final class OverviewWindow: NSPanel {
         selection: OverviewSelection? = nil,
         update: OverviewLayoutUpdate = .preserve
     ) {
+        settled = state.isOpen && !state.isAnimating && layout.dragTarget == nil
         overlayView.updateLayout(
             layout,
             state: state,
@@ -201,6 +209,46 @@ final class OverviewWindow: NSPanel {
             selection: selection,
             update: update
         )
+        scheduleParkedPreviews()
+    }
+
+    private func cancelParkedPreviews() {
+        pendingPreviews?.cancel()
+        pendingPreviews = nil
+        parked?.stop()
+    }
+
+    private func scheduleParkedPreviews() {
+        guard parked != nil else { return }
+        let renderer = overlayView.layerRenderer
+        guard settled, isVisible, renderer.activeTransition == nil else {
+            cancelParkedPreviews()
+            return
+        }
+        pendingPreviews?.cancel()
+        if renderer.isReflowing { parked?.stop() }
+        pendingPreviews = Task { @MainActor [weak self] in
+            while renderer.isReflowing && !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+            guard !Task.isCancelled, let self, isVisible, settled else { return }
+            var tiles: [(WindowHandle, CGRect)] = []
+            for section in overlayView.layout.workspaceSections {
+                for item in section.windows where item.isDisplayed && item.matchesSearch && !item.isNativeFullscreen {
+                    guard let layer = renderer.windowLayers[item.handle]?.root, !layer.isHidden else { continue }
+                    let clip = section.clipFrame(for: item)
+                    guard clip.isEmpty || clip.contains(layer.frame) else { continue }
+                    let rect = layer.convert(layer.bounds, to: renderer.root)
+                    guard overlayView.bounds.contains(rect), !rect.intersects(overlayView.layout.searchBarFrame),
+                          rect.height > 96 else { continue }
+                    // Preserve the caption and close affordance above the real window.
+                    let tile = CGRect(x: rect.minX + 6, y: rect.minY + 46, width: rect.width - 12,
+                                      height: rect.height - 76)
+                    tiles.append((item.handle, convertToScreen(overlayView.convert(tile, to: nil))))
+                }
+            }
+            parked?.present(in: self, tiles: tiles)
+        }
     }
 
     func updatePreview(_ frame: OverviewPreviewFrame?, for handle: WindowHandle, animated: Bool = true) {
@@ -208,7 +256,8 @@ final class OverviewWindow: NSPanel {
     }
 
     func installAnimation(_ transition: OverviewNativeTransition, completion: OverviewAnimationCompletion) -> Bool {
-        overlayView.installAnimation(transition, completion: completion)
+        cancelParkedPreviews()
+        return overlayView.installAnimation(transition, completion: completion)
     }
 
     func cancelAnimation() {

@@ -34,7 +34,7 @@ extension WorkspaceSwipePresentation {
                           focusedWindow: focusedWindow, fromSwipe: queuedInput == .releasedSwipe), after: predecessor)
             return true
         }
-        let live = controller.settings.captureFreeWorkspaceSwipes
+        let live = controller.settings.usesLiveWorkspaceSwipes
         let preview = live ? nil : previewSurface(controller, for: monitorId)
         if let preview, !preview.hasCaptureAccess() { return false }
         if let existing, predecessor == nil { cancel(existing, reason: "keyboard") }

@@ -113,7 +113,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let runtimeState = RuntimeStateStore(directory: OmniWMStoragePaths.live.stateDirectory)
         runtimeStateStore = runtimeState
-        let windowController = LaunchPermissionsWindowController(runtimeState: runtimeState)
+        PreviewCaptureMode.beginSession(runtimeState.previewCaptureMode)
+        let windowController = LaunchPermissionsWindowController(
+            runtimeState: runtimeState, showsRecordingPermission: PreviewCaptureMode.current.allowsCapture
+        )
         guard windowController.needsPrompt else {
             finishBootstrap(runtimeState: runtimeState)
             return
@@ -148,6 +151,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             persistence: SettingsFilePersistence(directory: storagePaths.configDirectory),
             runtimeState: runtimeState
         )
+        WallpaperSample.shared.refresh()
         let menuBarHold = MenuBarAutohideHold(runtimeState: runtimeState)
         let hiddenBarController = HiddenBarController.live(
             settings: settings,

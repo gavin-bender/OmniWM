@@ -41,9 +41,13 @@ enum HiddenBarGlyphProjection {
                         size: size
                     ))
                 } else {
+                    let identity = iconCache.resolvedSnapshot(for: bundleID)?.first { $0.key == item.key }?.semanticIdentity
+                    let label = resolved.count > 1
+                        ? identity?.title ?? identity?.accessibilityDescription ?? "\(name) \(item.key.ordinal + 1)"
+                        : name
                     glyphs.append(HiddenBarGlyph(
                         key: item.key,
-                        name: name,
+                        name: label,
                         image: app.icon,
                         size: CGSize(width: 16, height: 16)
                     ))

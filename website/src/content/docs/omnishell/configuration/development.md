@@ -101,7 +101,7 @@ The query shows widget state and errors, plus mistakes in `shell.toml` and theme
 | Bluetooth | Bluetooth, asked from the Bluetooth widget |
 | Audio spectrum | System Audio Recording, like per-app volume |
 | Log out, restart and shut down | Automation of loginwindow, asked the first time |
-| Wallpaper theme | None; with Screen Recording already allowed, live and dynamic wallpapers are read as shown |
+| Wallpaper theme | No permission required. Wallpaper only can reuse one authorized main wallpaper sample at launch or on a palette scheme change. Live capture can refresh rendered wallpaper with Screen Recording permission. |
 
 Now Playing needs no permission.
 

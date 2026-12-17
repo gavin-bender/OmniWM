@@ -16,7 +16,7 @@ extension NiriLayoutHandler {
         engine.alwaysCenterSingleColumn = alwaysCenterSingleColumn
         engine.renderStyle.tabIndicatorWidth = controller.tabRailStyle.reservedWidth
         engine.animationClock = controller.animationClock
-        engine.edgePicturesAvailable = ScreenCapturePermissionMonitor.shared.isGranted
+        engine.edgePicturesAvailable = PreviewCaptureMode.current.supportsEdgeTiles
         controller.niriEngine = engine
 
         syncMonitorsToNiriEngine()

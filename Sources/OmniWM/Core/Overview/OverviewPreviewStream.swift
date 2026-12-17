@@ -98,6 +98,7 @@ final class OverviewNativePreviewStream: OverviewPreviewStreamControl {
     }
 
     init(window: SCWindow, pixelWidth: Int, pixelHeight: Int, output: OverviewPreviewStream) throws {
+        guard PreviewCaptureMode.current.allowsCapture else { throw CancellationError() }
         self.window = window
         self.output = output
         thumbnailSize = CGSize(width: pixelWidth, height: pixelHeight)

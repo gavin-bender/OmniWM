@@ -28,7 +28,7 @@ struct WindowSwitcherSettingsTab: View {
                     }
                     Toggle("Show Switcher Footer", isOn: Bindable(settings.windowSwitcher).showFooter)
                     SettingsCaption(
-                        localized: "The footer shows the scope button and window count. S changes scope; W closes the selected window."
+                        localized: "Show the scope button and window count. Press S to change scope and W to close the selected window."
                     )
                 }
                 if settings.windowSwitcher.enabled, controller.hotkeysEnabled,
@@ -40,7 +40,7 @@ struct WindowSwitcherSettingsTab: View {
                     )
                 }
                 SettingsCaption(
-                    localized: "Previews require Screen Recording permission. Disable matching shortcuts in AltTab."
+                    localized: "Hold the shortcut to preview eligible windows with a compatible Dock service. Tap to switch immediately. Live capture in Appearance uses Screen Recording for thumbnails. Disable matching shortcuts in AltTab."
                 )
             }
         }

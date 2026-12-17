@@ -303,13 +303,18 @@ final class NiriEdgePictures {
 
 extension WMController {
     func makeEdgePictures() -> NiriEdgePictures {
+        let useIcons = PreviewCaptureMode.current.usesRealWindows
+        let artwork: NiriEdgePictures.Capture = { token, completion in
+            completion(PreviewArtwork.icon(for: token.pid))
+            return nil
+        }
         let pictures = NiriEdgePictures(
-            prepareStream: NiriPictureStreamSession.prepareNative,
+            capture: useIcons ? artwork : NiriEdgePictures.captureWindow,
+            prepareStream: useIcons ? nil : NiriPictureStreamSession.prepareNative,
             orderingWindowId: { [weak self] in self?.workspaceManager.nativeManagedFocusToken?.windowId },
             displayFrames: { [weak self] in self?.workspaceManager.monitors.map(\.frame) ?? [] },
             isCaptureEligible: { [weak self] token in
-                self?.workspaceManager.entry(for: token)?.axRef != nil && ScreenCapturePermissionMonitor.shared
-                    .isGranted
+                self?.workspaceManager.entry(for: token)?.axRef != nil && PreviewCaptureMode.current.supportsEdgeTiles
             },
             isOverviewOpen: { [weak self] in self?.windowActionHandler.overviewState.isOpen == true },
             activate: { [weak self] in self?.activateEdgePicture($0, in: $1) }

@@ -171,6 +171,14 @@ final class SettingsStore {
         }
     }
 
+    var previewCaptureMode: PreviewCaptureMode = .limited {
+        didSet { runtimeState.previewCaptureMode = previewCaptureMode }
+    }
+
+    var usesLiveWorkspaceSwipes: Bool {
+        PreviewCaptureMode.requiresLiveSwipes || captureFreeWorkspaceSwipes
+    }
+
     var captureFreeWorkspaceSwipes = SettingsStore.defaultExport.captureFreeWorkspaceSwipes {
         didSet {
             guard oldValue != captureFreeWorkspaceSwipes else { return }
@@ -257,6 +265,7 @@ final class SettingsStore {
         self.persistence = persistence
         self.runtimeState = runtimeState
         self.autosaveEnabled = autosaveEnabled
+        previewCaptureMode = runtimeState.previewCaptureMode
         commandPaletteLastMode = runtimeState.commandPaletteLastMode
         monitorSetupStatus = runtimeState.monitorSetupStatus
         isApplyingRuntimeState = true

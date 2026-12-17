@@ -13,7 +13,7 @@
 #import <sys/un.h>
 #import <unistd.h>
 
-// yabai-sb 2.1.45, osax/common.h and SAPayload. Connect only to the logged-in user's Dock.
+// yabai-sb, osax/common.h and SAPayload. Connect only to the logged-in user's Dock.
 static bool dockAddress(struct sockaddr_un *addr) {
     *addr = (struct sockaddr_un){.sun_family = AF_UNIX};
     struct passwd *user = getpwuid(getuid());
@@ -42,8 +42,14 @@ static int connectDock(const struct sockaddr_un *addr) {
 }
 
 static int openDock(void) {
+#ifdef OMNIWM_BATCH_FIXTURE
+    // Standalone benchmark only. Its peer can only operate on its own panels.
+    extern int openPanelFixture(void);
+    return openPanelFixture();
+#else
     struct sockaddr_un addr;
     return dockAddress(&addr) ? connectDock(&addr) : -1;
+#endif
 }
 
 static bool reply(int fd, void *buf, size_t bytes) {
@@ -58,13 +64,56 @@ static bool reply(int fd, void *buf, size_t bytes) {
     return true;
 }
 
-bool omniwm_dock_slide_available(void) {
+static bool dockSupports(bool batch) {
     int fd = openDock();
     if (fd < 0) return false;
     const uint8_t query[] = {1, 0, 1};
     uint8_t answer[12];
     bool ok = write(fd, query, sizeof(query)) == sizeof(query)
-        && reply(fd, answer, sizeof(answer)) && !memcmp(answer, "2.1.45", 7) && answer[11] == '\n';
+        && reply(fd, answer, sizeof(answer)) && answer[11] == '\n';
+    close(fd);
+    if (!ok) return false;
+    if (!memcmp(answer, "2.1.45", 7)) return !batch;
+    if (memcmp(answer, "2.1.46", 7)) return false;
+    uint32_t attributes;
+    memcpy(&attributes, answer + 7, sizeof(attributes));
+    return !batch || (attributes & 0x10000) != 0;
+}
+
+bool omniwm_dock_slide_available(void) {
+    return dockSupports(false);
+}
+
+bool omniwm_dock_batch_available(void) {
+    return dockSupports(true);
+}
+
+// One native-endian frame, including a two-byte length and one-byte opcode.
+// Never retry a frame after an ambiguous reply, as it may already be visible.
+bool omniwm_dock_batch_submit(const OmniWMDockTransform *transforms, size_t count) {
+    enum { limit = 255 };
+    _Static_assert(sizeof(OmniWMDockTransform) == 16, "Unexpected transform layout");
+    if (!count || count > limit) return false;
+    for (size_t i = 0; i < count; ++i) {
+        OmniWMDockTransform t = transforms[i];
+        if (!t.window || !(fabsf(t.x) <= 1000000 && fabsf(t.y) <= 1000000 &&
+                           t.scale >= 1.f / 256 && t.scale <= 1)) return false;
+        for (size_t j = 0; j < i; ++j)
+            if (transforms[j].window == t.window) return false;
+    }
+    uint8_t request[7 + limit * sizeof(*transforms)];
+    uint16_t length = (uint16_t)(5 + count * sizeof(*transforms));
+    uint32_t number = (uint32_t)count;
+    memcpy(request, &length, sizeof(length));
+    request[2] = 0x16;
+    memcpy(request + 3, &number, sizeof(number));
+    memcpy(request + 7, transforms, count * sizeof(*transforms));
+    int fd = openDock();
+    if (fd < 0) return false;
+    size_t size = sizeof(length) + length;
+    uint8_t ack;
+    // A partial frame cannot dispatch. Close immediately on a short write.
+    bool ok = write(fd, request, size) == (ssize_t)size && reply(fd, &ack, 1) && ack == 0;
     close(fd);
     return ok;
 }
@@ -115,7 +164,7 @@ static int queueRequest(const struct sockaddr_un *addr, const void *request, siz
 
 // yabai-sb 2.1.45 WINDOW_ORDER_LIST with a single window. A relative
 // window of zero orders it out (0) or back into its existing level (-1).
-bool omniwm_dock_order_parked_window(uint32_t window, bool visible) {
+static bool orderParkedWindow(uint32_t window, int32_t order) {
     struct __attribute__((packed)) {
         uint16_t length;
         uint8_t opcode;
@@ -123,13 +172,21 @@ bool omniwm_dock_order_parked_window(uint32_t window, bool visible) {
         uint32_t window;
         int32_t order;
         uint32_t relative;
-    } request = {17, 0x14, 1, window, visible ? -1 : 0, 0};
+    } request = {17, 0x14, 1, window, order, 0};
     int fd = queueRequest(NULL, &request, sizeof(request));
     if (fd < 0) return false;
     uint8_t ack;
     bool accepted = reply(fd, &ack, sizeof(ack)) && ack == 0;
     close(fd);
     return accepted;
+}
+
+bool omniwm_dock_order_parked_window(uint32_t window, bool visible) {
+    return orderParkedWindow(window, visible ? -1 : 0);
+}
+
+bool omniwm_dock_show_parked_preview(uint32_t window) {
+    return orderParkedWindow(window, 1);
 }
 
 // WINDOW_MOVE updates the physical origin in a single compositor operation. An

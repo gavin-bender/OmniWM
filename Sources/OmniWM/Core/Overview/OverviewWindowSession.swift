@@ -31,6 +31,13 @@ final class OverviewWindowSession {
         let ghost = OverviewDragGhost(originalFrame: originalFrame, ownedWindowRegistry: ownedWindowRegistry)
         dragPreview = (handle, ghost)
         ghost.updatePreview(previewForHandle?(handle))
+        if PreviewCaptureMode.current.usesRealWindows, ghost.preview == nil {
+            ghost.thumbnail.contents = PreviewArtwork.icon(for: handle.pid)
+            ghost.thumbnail.contentsGravity = .resizeAspect
+            let frame = ghost.thumbnail.frame
+            let side = min(64, frame.width, frame.height)
+            ghost.thumbnail.frame = CGRect(x: frame.midX - side / 2, y: frame.midY - side / 2, width: side, height: side)
+        }
         ghost.showAt(cursorLocation: cursorLocation)
         onLayoutsUpdated?()
     }
@@ -79,6 +86,9 @@ final class OverviewWindowSession {
 
         for monitor in monitors {
             let window = OverviewWindow(monitor: monitor, palette: palette)
+            if PreviewCaptureMode.current.usesRealWindows, let host = controller.wmController {
+                window.parked = ParkedPreviewPresenter(controller: host)
+            }
             window.previewForHandle = previewForHandle
             window.wallpaperForDisplay = wallpaperForDisplay
 

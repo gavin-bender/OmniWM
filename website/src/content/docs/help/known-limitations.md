@@ -18,8 +18,8 @@ installing so you can decide whether it fits your system and workflow.
 
 - **Accessibility** is required to discover, focus, move, and resize application windows.
 - **Input Monitoring** is required for global hotkeys and optional System Hyper Trigger keys or mouse buttons.
-- **Screen Recording is optional.** Without it, OmniWM still tiles windows. Overview thumbnails, drag previews, and
-  captured Hidden Bar glyphs are unavailable. Wallpaper previews fall back to macOS's image URL, which may show the system default image instead of a native solid colour.
+- **Screen Recording is optional.** **Unreleased** builds default to **Wallpaper only**. With existing permission, OmniWM may sample the main wallpaper once at launch and once per wallpaper palette scheme change. Choose **Never** in **Settings → Appearance → Screen capture** to skip these samples. Choose **Live capture** for captured previews and individual menu-bar glyphs. Relaunch after changing this per-Mac setting.
+- **Live previews have limits.** The two restricted modes can show a parked window with a compatible yabai-sb Dock service on the current Space. The switcher temporarily scales eligible visible windows under its panel. Minimized windows stay minimized until selected. Cards may show a title or app icon, drag and edge indicators use app artwork, and snapshot resizing uses glass. Wallpaper files may differ from a dynamic desktop or a solid colour.
 - **Full Disk Access is optional.** Hidden Bar concealment and the [OmniShell Notifications widget](/features/workspace-bar/#notifications) use it. Without it, Hidden Bar is unavailable and the notification feed can report a storage-access error. Notification replies and dismissal also require Accessibility.
 
 See the [installation guide](/guides/install/) for the exact setup sequence.

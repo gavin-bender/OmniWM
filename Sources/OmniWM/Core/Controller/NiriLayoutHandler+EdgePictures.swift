@@ -7,7 +7,7 @@ import QuartzCore
 extension NiriLayoutHandler {
     func edgePictureState(for input: WorkspaceRefreshInput) -> NiriEdgePictureState {
         guard input.isActiveWorkspace, input.monitor.orientation == .vertical, let controller else { return .none }
-        let available = ScreenCapturePermissionMonitor.shared.isGranted
+        let available = PreviewCaptureMode.current.supportsEdgeTiles
         let cached = controller.niriEdgePictures.readyTokens
         var ready: Set<WindowToken> = []
         var parkedAbove: Set<WindowToken> = []

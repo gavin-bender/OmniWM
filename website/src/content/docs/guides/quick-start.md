@@ -24,8 +24,8 @@ These guides follow current `main`. Features newer than the latest [GitHub relea
 1. Launch OmniWM from your Applications folder.
 2. In **System Settings > Desktop & Dock > Mission Control**, turn **ON** `Displays have separate Spaces`, then log out of macOS and back in for the change to take effect (skip the logout if it was already on). OmniWM pauses window management until this setting is enabled.
 3. Grant **Accessibility** and **Input Monitoring** in the launch permissions window.
-4. Optionally grant **Screen Recording** for capture-derived visuals such as Overview thumbnails.
-5. Return to OmniWM’s permissions window and click **Start OmniWM** or **Continue Without Screen Recording**. If a required permission still appears missing, click **Check Again**.
+4. Return to OmniWM’s permissions window and click **Start OmniWM**. If a required permission still appears missing, click **Check Again**.
+5. **Unreleased** builds default to **Wallpaper only**. For captured thumbnails and menu-bar glyphs choose **Settings → Appearance → Screen capture → Live capture**, relaunch and optionally grant **Screen Recording**. Choose **Never** to skip wallpaper samples too. See [preview limits](/help/known-limitations/).
 
 Your windows now tile automatically in orientation-aware Niri containers: monitors using horizontal orientation show columns that scroll left and right, while vertical orientation shows rows that scroll up and down.
 

@@ -153,6 +153,10 @@ final class WindowSwitcherTile: NSView {
             unavailable.stringValue = String(localized: "Minimized")
             return
         }
+        if !hasCaptureAccess, PreviewCaptureMode.current.usesRealWindows {
+            unavailable.stringValue = item.appName
+            return
+        }
         unavailable.stringValue = !hasCaptureAccess
             ? String(localized: "Screen Recording permission required")
             : (pending ? String(localized: "Loading preview…") : String(localized: "Preview unavailable"))

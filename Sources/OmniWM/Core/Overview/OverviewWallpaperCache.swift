@@ -24,6 +24,7 @@ final class OverviewWallpaperCache {
     private var images: [Key: (image: CGImage, modified: Date?, bytes: Int?)] = [:]
     private var urlsByDisplay: [CGDirectDisplayID: URL] = [:]
     private var capturesByDisplay: [CGDirectDisplayID: Capture] = [:]
+    private var wallpaperRevision = WallpaperSample.shared.revision
     var captureWallpaper: (CGRect) -> CGImage?
     var desktopImageURL: (CGDirectDisplayID) -> URL? = { displayId in
         NSScreen.screens.first { $0.displayId == displayId }
@@ -36,6 +37,7 @@ final class OverviewWallpaperCache {
     }
 
     init(captureWallpaper: @escaping (CGRect) -> CGImage? = { frame in
+        guard PreviewCaptureMode.current.allowsCapture else { return WallpaperSample.shared.image(for: frame) }
         guard ScreenCapturePermissionMonitor.shared.isGranted else { return nil }
         return SkyLight.shared.captureWallpaper(in: frame)
     }) {
@@ -43,6 +45,10 @@ final class OverviewWallpaperCache {
     }
 
     func image(for displayId: CGDirectDisplayID, maxPixelSize: Int, frame: CGRect? = nil) -> CGImage? {
+        if wallpaperRevision != WallpaperSample.shared.revision {
+            invalidateCaptures()
+            wallpaperRevision = WallpaperSample.shared.revision
+        }
         let frame = frame ?? CGDisplayBounds(displayId)
         if !frame.isEmpty, let image = capturedImage(for: displayId, frame: frame, maxPixelSize: maxPixelSize) {
             return image

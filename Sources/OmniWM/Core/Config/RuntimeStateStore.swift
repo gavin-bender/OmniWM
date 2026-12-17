@@ -61,6 +61,7 @@ struct RuntimeState: Codable, Equatable, Sendable {
     var quakeTerminalCustomFrame: RuntimeQuakeTerminalFrame?
     var welcomePresented: Bool?
     var screenRecordingPromptDeclined: Bool?
+    var previewCaptureMode: PreviewCaptureMode?
     var monitorSetupStatus: MonitorSetupStatus?
     var launchOverlayPlayedVersion: String?
     var appVolumes: [String: AppVolumeSetting]?
@@ -389,6 +390,15 @@ final class RuntimeStateStore {
 }
 
 extension RuntimeStateStore {
+    var previewCaptureMode: PreviewCaptureMode {
+        get { state.previewCaptureMode ?? .limited }
+        set {
+            guard previewCaptureMode != newValue else { return }
+            state.previewCaptureMode = newValue
+            scheduleSave()
+        }
+    }
+
     var screenRecordingPromptDeclined: Bool {
         get { state.screenRecordingPromptDeclined ?? false }
         set {

@@ -46,7 +46,7 @@ extension SkyLight {
                 return sample
             }
             guard observedSize.hasFinitePositiveDimensions(),
-                  let captureWindowList, CGPreflightScreenCaptureAccess()
+                  let captureWindowList, PreviewCaptureMode.current.allowsCapture, CGPreflightScreenCaptureAccess()
             else { return nil }
             var windowId = wid
             guard let images = captureWindowList(cid, &windowId, 1, (1 << 11) | (1 << 8) | (1 << 19))?

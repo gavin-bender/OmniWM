@@ -49,7 +49,13 @@ final class DragGhostController {
         if let shared = previews.sharedPreview(for: token)?.frame {
             show(shared.surface, contentsRect: shared.contentsRect, holding: shared, size: size)
         }
-        guard captureAccessAllowed() else { return }
+        guard captureAccessAllowed() else {
+            if PreviewCaptureMode.current.usesRealWindows, let icon = PreviewArtwork.icon(for: token.pid) {
+                let side = min(72, size.width, size.height)
+                show(icon, contentsRect: Self.unitRect, holding: nil, size: CGSize(width: side, height: side))
+            }
+            return
+        }
         captureTask = Task { [weak self, captureImage] in
             guard let image = await captureImage(token, pixelSize) else { return }
             guard let self, isActive, !Task.isCancelled else { return }
@@ -104,7 +110,7 @@ final class DragGhostController {
         pixelSize: CGSize,
         previews: PreviewCaptureCoordinator
     ) async -> CGImage? {
-        guard let window = await previews.window(for: token).window else {
+        guard PreviewCaptureMode.current.allowsCapture, let window = await previews.window(for: token).window else {
             FallbackFiringRecorder.shared.note(.capture, "dragGhostWindowMapMiss")
             return nil
         }

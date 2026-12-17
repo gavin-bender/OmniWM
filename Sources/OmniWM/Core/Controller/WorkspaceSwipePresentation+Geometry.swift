@@ -5,7 +5,7 @@ import AppKit
 
 extension WorkspaceSwipePresentation {
     func warmPreviews() {
-        guard controller?.settings.captureFreeWorkspaceSwipes != true, preparation == nil,
+        guard controller?.settings.usesLiveWorkspaceSwipes != true, preparation == nil,
               let controller, controller.hasStartedServices,
               controller.motionPolicy.animationsEnabled,
               controller.settings.gestures.workspaceSwipeEnabled
@@ -99,7 +99,7 @@ extension WorkspaceSwipePresentation {
             frames = [:]
         }
         let live = active && liveFrames
-        let liveBounds = live && controller.settings.captureFreeWorkspaceSwipes
+        let liveBounds = live && controller.settings.usesLiveWorkspaceSwipes
             ? SkyLight.shared.getWindowBounds(entries.compactMap { $0.axRef.map { UInt32($0.windowId) } }) : [:]
         func currentFrame(_ entry: WindowState) -> CGRect? {
             if let check = pendingPhysicalRestores[entry.token], check.workspace == entry.workspaceId,
@@ -111,7 +111,7 @@ extension WorkspaceSwipePresentation {
         }
         let config = controller.resolvedBorderConfig()
         let immersive = controller.immersiveWorkspaceIds.contains(id)
-        let borderToken: WindowToken? = if config.enabled, !controller.settings.captureFreeWorkspaceSwipes,
+        let borderToken: WindowToken? = if config.enabled, !controller.settings.usesLiveWorkspaceSwipes,
                                            !immersive {
             active ? controller.surfaceReconciler.appliedScene.border?.token
                 : focusedWindow?.id ?? controller.workspaceManager.resolveWorkspaceFocusToken(in: id)

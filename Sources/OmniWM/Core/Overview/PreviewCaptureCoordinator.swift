@@ -61,7 +61,8 @@ final class PreviewCaptureCoordinator {
         ownedWindowRegistry: OwnedWindowRegistry = .shared,
         sleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         discoverWindows: @escaping WindowDiscovery = {
-            try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false).windows
+            guard PreviewCaptureMode.current.allowsCapture else { return [] }
+            return try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false).windows
         }
     ) {
         self.ownedWindowRegistry = ownedWindowRegistry

@@ -12,6 +12,18 @@ typedef struct {
     bool resetFirst, apply;
 } OmniWMDockSlideMove;
 
+// Absolute presentation in WindowServer points. A scale of 1 at the original
+// origin restores a window that started with an unmodified transform.
+typedef struct {
+    uint32_t window;
+    float x, y, scale;
+} OmniWMDockTransform;
+
+// Probe once before starting a session. Acceptance only confirms dispatch.
+// Verify geometry before handing control back, including after a lost reply.
+bool omniwm_dock_batch_available(void);
+bool omniwm_dock_batch_submit(const OmniWMDockTransform *_Nonnull transforms, size_t count);
+
 typedef struct {
     uint32_t window;
     CGPoint target;
@@ -24,6 +36,7 @@ void omniwm_dock_slide_move_windows(OmniWMPhysicalSlideMove *_Nonnull moves, siz
 void omniwm_dock_slide_enqueue_windows(OmniWMPhysicalSlideMove *_Nonnull moves, size_t count);
 bool omniwm_dock_slide_available(void);
 bool omniwm_dock_order_parked_window(uint32_t window, bool visible);
+bool omniwm_dock_show_parked_preview(uint32_t window);
 bool omniwm_dock_slide_move_window(uint32_t window, CGPoint target);
 bool omniwm_dock_scroll_window(uint32_t window, CGRect target);
 bool omniwm_dock_slide_transform(uint32_t window, CGAffineTransform *_Nonnull transform);

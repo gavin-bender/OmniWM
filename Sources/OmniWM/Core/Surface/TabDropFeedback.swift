@@ -30,12 +30,16 @@ final class TabDropFeedback {
             clearPreview()
             previewToken = token
             if let token, ScreenCapturePermissionMonitor.shared.isGranted {
+                panel.contentView?.layer?.contentsGravity = .resize
                 capture = Task { [weak self] in
                     let size = CGSize(width: max(1, frame.width.rounded()), height: max(1, frame.height.rounded()))
                     let image = await DragGhostController.captureWindowImage(token: token, pixelSize: size, previews: .shared)
                     guard !Task.isCancelled, self?.previewToken == token else { return }
                     self?.panel?.contentView?.layer?.contents = image
                 }
+            } else if let token, PreviewCaptureMode.current.usesRealWindows {
+                panel.contentView?.layer?.contentsGravity = .center
+                panel.contentView?.layer?.contents = PreviewArtwork.icon(for: token.pid)
             }
         }
         panel.alphaValue = token == nil ? 1 : 0.82

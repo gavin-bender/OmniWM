@@ -38,7 +38,7 @@ extension NiriLayoutHandler {
         _ updates: [AXFrameApplicationTarget], plan: WorkspaceLayoutPlan
     ) -> [AXFrameApplicationTarget] {
         guard plan.isAnimationTick, plan.isActiveWorkspace, plan.monitor.orientation == .horizontal, !plan.isInteractiveResize,
-              let controller, controller.settings.captureFreeWorkspaceSwipes,
+              let controller, controller.settings.usesLiveWorkspaceSwipes,
               controller.workspaceManager.animationDriver.trackpadGestureActive(in: plan.workspaceId),
               let session = controller.workspaceManager.animationDriver.gestureSessionID(in: plan.workspaceId),
               scrollAnimationByDisplay[plan.monitor.displayId] == plan.workspaceId else { return updates }

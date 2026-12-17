@@ -142,7 +142,7 @@ struct MouseTrackpadSettingsTab: View {
             .id("Resize Preview")
 
             SettingsCaption(
-                localized: "Applies to modifier-based mouse resizing, trackpad resize gestures, and Niri keyboard resizing. Native edge or corner drags bypass previews; Dwindle neighbours always resize live. Window Snapshot stretches a still image and needs Screen Recording. Glass Placeholder shows app icons without capture. With either preview, windows get their final size when resizing ends."
+                localized: "Applies to modifier-based mouse resizing, trackpad resize gestures, and Niri keyboard resizing. Native edge or corner drags bypass previews. Dwindle neighbours always resize live. Window Snapshot needs Live capture in Appearance and Screen Recording permission. Otherwise it uses Glass Placeholder with app icons. Both apply the final size when resizing ends."
             )
         }
         .id("Mouse Move & Resize")

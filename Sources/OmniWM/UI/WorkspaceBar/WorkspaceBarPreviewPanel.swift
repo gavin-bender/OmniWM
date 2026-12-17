@@ -14,10 +14,13 @@ final class WorkspaceBarPreviewPanel: NSPanel {
     private let effectView = NSVisualEffectView()
     private var tiles: [WorkspaceBarPreviewTile] = []
     private var trackingArea: NSTrackingArea?
+    private let parked: ParkedPreviewPresenter?
     var onSelect: (WindowHandle) -> Void = { _ in }
     var onPointerInside: (Bool) -> Void = { _ in }
 
-    init(ownedWindowRegistry: OwnedWindowRegistry, surfaceId: String = "workspace-bar-hover-preview") {
+    init(ownedWindowRegistry: OwnedWindowRegistry, surfaceId: String = "workspace-bar-hover-preview",
+         controller: WMController? = nil) {
+        parked = controller.map { ParkedPreviewPresenter(controller: $0) }
         self.surfaceId = surfaceId
         self.ownedWindowRegistry = ownedWindowRegistry
         super.init(
@@ -60,11 +63,15 @@ final class WorkspaceBarPreviewPanel: NSPanel {
         showsThumbnails: Bool,
         cachedPreview: (WindowHandle) -> OverviewPreviewFrame?
     ) {
+        parked?.stop()
+        let borrow = !showsThumbnails && windows.contains { parked?.eligible($0.handle) == true }
         refreshAppearance()
+        if borrow { effectView.blendingMode = .withinWindow }
         guard let size = layoutTiles(
             windows,
             overflowCount: overflowCount,
-            showsThumbnails: showsThumbnails,
+            showsThumbnails: showsThumbnails || borrow,
+            interactive: windows.count > 1 || borrow,
             maximumSize: target.attachment.availableSize(in: target.visibleFrame),
             cachedPreview: cachedPreview
         ) else {
@@ -72,7 +79,7 @@ final class WorkspaceBarPreviewPanel: NSPanel {
             return
         }
         level = NSWindow.Level(rawValue: target.level.rawValue + 1)
-        ignoresMouseEvents = windows.count <= 1
+        ignoresMouseEvents = windows.count <= 1 && !borrow
         setFrame(
             target.attachment.frame(size: size, visibleFrame: target.visibleFrame),
             display: true
@@ -83,18 +90,24 @@ final class WorkspaceBarPreviewPanel: NSPanel {
             surfaceId: surfaceId,
             policy: SurfacePolicy(
                 kind: .workspaceBar,
-                hitTestPolicy: windows.count > 1 ? .interactive : .passthrough,
+                hitTestPolicy: ignoresMouseEvents ? .passthrough : .interactive,
                 capturePolicy: .excluded,
                 suppressesManagedFocusRecovery: false
             )
         )
         orderFrontRegardless()
+        if borrow {
+            parked?.present(in: self, tiles: tiles.map { tile in
+                (tile.handle, convertToScreen(tile.convert(tile.thumbnailBounds, to: nil)))
+            })
+        }
     }
 
     private func layoutTiles(
         _ windows: [WorkspaceBarHoverTarget.Window],
         overflowCount: Int,
         showsThumbnails: Bool,
+        interactive: Bool,
         maximumSize: CGSize,
         cachedPreview: (WindowHandle) -> OverviewPreviewFrame?
     ) -> CGSize? {
@@ -129,7 +142,7 @@ final class WorkspaceBarPreviewPanel: NSPanel {
             let tile = WorkspaceBarPreviewTile(
                 window: window,
                 thumbnailSize: thumbnailSize,
-                isSelectable: windows.count > 1
+                isSelectable: interactive
             )
             tile.frame = CGRect(
                 origin: CGPoint(x: Self.padding + CGFloat(index) * (tileSize.width + Self.padding), y: Self.padding),
@@ -154,6 +167,7 @@ final class WorkspaceBarPreviewPanel: NSPanel {
     }
 
     func hide() {
+        parked?.stop()
         guard isVisible else { return }
         orderOut(nil)
         ownedWindowRegistry.unregister(surfaceId: surfaceId)
@@ -192,7 +206,7 @@ final class WorkspaceBarPreviewPanel: NSPanel {
 private final class WorkspaceBarPreviewTile: NSView {
     let handle: WindowHandle
     private let thumbnail = CALayer()
-    private let thumbnailBounds: CGRect
+    let thumbnailBounds: CGRect
     private let iconView = NSImageView()
     private let isSelectable: Bool
     private var preview: OverviewPreviewFrame?

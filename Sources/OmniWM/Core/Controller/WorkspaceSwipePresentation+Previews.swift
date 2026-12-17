@@ -97,7 +97,7 @@ extension WorkspaceSwipePresentation {
         if let slide = flight?.liveSlide {
             renderer = slide.followsDisplayLink ? "dock" : "hosted"
         } else {
-            renderer = controller?.settings.captureFreeWorkspaceSwipes == true ? "none" : "preview"
+            renderer = controller?.settings.usesLiveWorkspaceSwipes == true ? "none" : "preview"
         }
         TrackpadScrollTrace.record(.workspacePresentation(
             renderer: renderer,

@@ -16,6 +16,9 @@ struct WindowSwitcherItem {
 final class WindowSwitcherController {
     private weak var controller: WMController?
     private let panel: WindowSwitcherPanel
+    private let stage: WindowSwitcherStage?
+    private var hold: Task<Void, Never>?
+    private var columns = 1
     private let capture: OverviewThumbnailCapture
     private var previews = WindowSwitcherPreviews()
     private var previewHandles: [WindowHandle] = []
@@ -45,6 +48,8 @@ final class WindowSwitcherController {
         self.modifierFlags = modifierFlags
         self.armExternalSession = armExternalSession
         panel = WindowSwitcherPanel(ownedWindowRegistry: controller.ownedWindowRegistry)
+        stage = previewCapture == nil && PreviewCaptureMode.current.usesRealWindows
+            ? WindowSwitcherStage(controller: controller) : nil
         capture = previewCapture ?? OverviewThumbnailCapture(consumer: .windowSwitcher)
         capture.onPreview = { [weak self] handle, frame in
             guard let self, isVisible else { return }
@@ -59,12 +64,26 @@ final class WindowSwitcherController {
         }
         panel.onCycleScope = { [weak self] in self?.handle(.cycleScope) }
         panel.onClose = { [weak self] token in self?.close(token) }
+        stage?.onSelect = panel.onSelect
+        stage?.onClose = panel.onClose
+        stage?.onScope = panel.onCycleScope
+        stage?.onCancel = { [weak self] in self?.handle(.cancel) }
+        stage?.onPage = { [weak self] direction in
+            guard let self, isVisible, let selected = selection.selected,
+                  let index = selection.tokens.firstIndex(of: selected) else { return }
+            let count = WindowSwitcherStageLayout.pageSize
+            let page = index / count + direction
+            guard page >= 0, page * count < selection.tokens.count else { return }
+            selection.select(selection.tokens[min(index + direction * count, selection.tokens.count - 1)])
+            render()
+        }
         panel.onVisibleItemsChanged = { [weak self] displayed in self?.captureVisibleItems(displayed) }
     }
 
     func handle(_ action: WindowSwitcherAction, generation: UInt64? = nil) {
         if case .begin = action {
             if isVisible { dismiss() }
+            stage?.hide(commitPending: true)
             if let generation { self.generation = generation }
         } else if let generation, generation != self.generation {
             return
@@ -87,14 +106,14 @@ final class WindowSwitcherController {
         case let .moveRow(reverse):
             guard isVisible else { return }
             reconcileItems()
-            selection.moveRow(columns: panel.columns, reverse: reverse)
+            selection.moveRow(columns: stage == nil ? panel.columns : columns, reverse: reverse)
             render()
         case .close:
             if let token = selection.selected { close(token) }
         case .commit:
             commit(focusOrigin: .keyboardOrProgrammatic)
         case .cancel:
-            dismiss()
+            if isVisible { finish(animated: true) }
         }
     }
 
@@ -110,7 +129,7 @@ final class WindowSwitcherController {
         workspaceId = controller.activeWorkspace()?.id
         visibleWorkspaceIds = controller.workspaceManager.visibleWorkspaceIds()
         scope = initialScope ?? controller.settings.windowSwitcher.scope
-        screenFrame = monitor.visibleFrame
+        screenFrame = stage == nil ? monitor.visibleFrame : monitor.frame
         scale = NSScreen.screens.first { $0.displayId == monitor.displayId }?.backingScaleFactor ?? 2
         let current = controller.focusedOrFrontmostWindowTokenForAutomation(
             preferFrontmostWhenExternalOrOwnedFocusActive: true
@@ -122,8 +141,18 @@ final class WindowSwitcherController {
         )
         isVisible = true
         controller.focusPolicyEngine.beginLease(owner: .windowSwitcher, reason: "window_switcher", duration: nil)
+        if stage != nil {
+            // Give quick chords a focus-only path. Never order the shield or
+            // submit transforms until the user actually holds the modifier.
+            hold = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(90))
+                guard !Task.isCancelled, let self, isVisible else { return }
+                hold = nil
+                render()
+            }
+        }
         dismissalMonitor.start(
-            panels: [panel],
+            panels: [stage as NSPanel? ?? panel],
             isExemptWindow: { _ in false },
             onDismiss: { [weak self] in self?.dismiss() }
         )
@@ -222,6 +251,18 @@ final class WindowSwitcherController {
     private func render() {
         guard let controller else { return }
         let visibleItems = scopedItems()
+        if let stage {
+            let footer = controller.settings.windowSwitcher.showFooter
+            let layout = WindowSwitcherStageLayout(
+                size: screenFrame.size, count: visibleItems.count,
+                selected: visibleItems.firstIndex { $0.handle.id == selection.selected } ?? 0, footer: footer
+            )
+            columns = layout.columns
+            guard hold == nil else { return }
+            stage.display(.init(items: visibleItems, selected: selection.selected, scope: scope,
+                                hasCaptureAccess: false, showsFooter: footer), screen: screenFrame, layout: layout)
+            return
+        }
         let hasCaptureAccess = ScreenCapturePermissionMonitor.shared.isGranted
         panel.prepare(
             content: WindowSwitcherPanel.Content(
@@ -268,7 +309,7 @@ final class WindowSwitcherController {
     }
 
     private func presentWhenReady() {
-        guard isVisible, !isReconcilingPreviews else { return }
+        guard stage == nil, isVisible, !isReconcilingPreviews else { return }
         let pending = capture.hasPendingFirstFrames
         panel.setCapturePending(pending)
         guard previews.isReady(for: previewHandles) || !pending else { return }
@@ -293,9 +334,11 @@ final class WindowSwitcherController {
     private func commit(focusOrigin: ManagedFocusOrigin) {
         guard isVisible else { return }
         let target = scopedItems().first { $0.handle.id == selection.selected }?.handle
-        dismiss()
-        guard let target else { return }
-        activate(target, focusOrigin: focusOrigin)
+        finish(animated: true) { [weak self] in
+            guard let self, let target, let controller, !controller.isLockScreenActive,
+                  controller.workspaceManager.handle(for: target.id) === target else { return }
+            activate(target, focusOrigin: focusOrigin)
+        }
     }
 
     private func activate(_ target: WindowHandle, focusOrigin: ManagedFocusOrigin) {
@@ -309,9 +352,17 @@ final class WindowSwitcherController {
         dismiss()
         capture.releaseCache(reason: .shutdown)
         panel.close()
+        stage?.close()
     }
 
     func dismiss() {
+        finish(animated: false)
+    }
+
+    private func finish(animated: Bool, activate: @escaping () -> Void = {}) {
+        hold?.cancel()
+        hold = nil
+        if !animated { stage?.hide() }
         controller?.hotkeys.cancelWindowSwitcherSession(generation: generation)
         capture.clear()
         if controller?.settings.windowSwitcher.enabled != true || controller?.isLockScreenActive == true {
@@ -323,9 +374,14 @@ final class WindowSwitcherController {
         selection = WindowSwitcherSelection()
         guard isVisible else { return }
         isVisible = false
-        panel.hide()
-        controller?.focusPolicyEngine.endLease(owner: .windowSwitcher)
         dismissalMonitor.stop()
+        controller?.focusPolicyEngine.endLease(owner: .windowSwitcher)
+        if let stage, animated {
+            stage.exit(activate: activate)
+        } else {
+            if stage == nil { panel.hide() }
+            activate()
+        }
     }
 }
 

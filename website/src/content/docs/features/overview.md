@@ -28,5 +28,5 @@ Turn Overview off in Settings. Its shortcut, mouse button, gesture, and commands
 - A successful move keeps the moved window selected and activates its destination workspace and monitor behind Overview.
 
 :::note
-Thumbnails require the optional Screen Recording permission. Without it, Overview still works — the cards simply render without window pictures.
+**Unreleased** builds can show live cards for windows OmniWM has parked on the current macOS Space with a compatible yabai-sb Dock service. Visible originals stay in place. Cards without a preview remain selectable. For captured thumbnails, choose **Settings → Appearance → Screen capture → Live capture**, relaunch and grant Screen Recording. See [preview limits](/help/known-limitations/).
 :::

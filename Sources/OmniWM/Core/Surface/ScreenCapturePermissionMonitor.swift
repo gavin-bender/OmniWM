@@ -6,7 +6,9 @@ import ScreenCaptureKit
 
 @MainActor
 final class ScreenCapturePermissionMonitor {
-    static let shared = ScreenCapturePermissionMonitor()
+    static let shared = ScreenCapturePermissionMonitor(preflight: {
+        PreviewCaptureMode.current.allowsCapture && CGPreflightScreenCaptureAccess()
+    })
 
     private let preflight: @MainActor () -> Bool
     private let notificationCenter: NotificationCenter

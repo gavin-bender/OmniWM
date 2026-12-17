@@ -101,6 +101,9 @@ enum SystemAPIProbes {
     }
 
     static func captureProbe() async -> PrivateAPISelfTest {
+        guard PreviewCaptureMode.current.allowsCapture else {
+            return PrivateAPISelfTest("SCShareableContent", .inconclusive, "Capture disabled by preference")
+        }
         guard CGPreflightScreenCaptureAccess() else {
             return PrivateAPISelfTest("SCShareableContent", .inconclusive, "Screen Recording not granted")
         }

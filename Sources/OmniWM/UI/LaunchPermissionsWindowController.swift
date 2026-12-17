@@ -129,7 +129,11 @@ final class LaunchPermissionsModel {
     @ObservationIgnored private let environment: LaunchPermissionEnvironment
     @ObservationIgnored private let runtimeState: RuntimeStateStore
 
-    init(environment: LaunchPermissionEnvironment = .live, runtimeState: RuntimeStateStore) {
+    let showsRecordingPermission: Bool
+
+    init(environment: LaunchPermissionEnvironment = .live, runtimeState: RuntimeStateStore,
+         showsRecordingPermission: Bool = true) {
+        self.showsRecordingPermission = showsRecordingPermission
         self.environment = environment
         self.runtimeState = runtimeState
         screenRecordingDeclined = runtimeState.screenRecordingPromptDeclined
@@ -137,11 +141,11 @@ final class LaunchPermissionsModel {
     }
 
     var needsPrompt: Bool {
-        snapshot.needsPrompt(screenRecordingDeclined: runtimeState.screenRecordingPromptDeclined)
+        snapshot.needsPrompt(screenRecordingDeclined: !showsRecordingPermission || runtimeState.screenRecordingPromptDeclined)
     }
 
     var primaryActionTitle: String {
-        snapshot.screenRecordingGranted
+        !showsRecordingPermission || snapshot.screenRecordingGranted
             ? String(localized: "Start OmniWM")
             : String(localized: "Continue Without Screen Recording")
     }
@@ -154,7 +158,9 @@ final class LaunchPermissionsModel {
         switch kind {
         case .accessibility: environment.requestAccessibility()
         case .inputMonitoring: environment.requestInputMonitoring()
-        case .screenRecording: environment.requestScreenRecording()
+        case .screenRecording:
+            guard showsRecordingPermission else { return }
+            environment.requestScreenRecording()
         }
         refresh()
     }
@@ -162,7 +168,7 @@ final class LaunchPermissionsModel {
     func confirmStart() -> Bool {
         refresh()
         guard snapshot.requiredGranted else { return false }
-        runtimeState.screenRecordingPromptDeclined = screenRecordingDeclined
+        if showsRecordingPermission { runtimeState.screenRecordingPromptDeclined = screenRecordingDeclined }
         return true
     }
 }
@@ -177,10 +183,12 @@ final class LaunchPermissionsWindowController {
     init(
         environment: LaunchPermissionEnvironment = .live,
         ownedWindowRegistry: OwnedWindowRegistry = .shared,
-        runtimeState: RuntimeStateStore
+        runtimeState: RuntimeStateStore,
+        showsRecordingPermission: Bool = true
     ) {
         presenter = HostedWindowPresenter(ownedWindowRegistry: ownedWindowRegistry)
-        model = LaunchPermissionsModel(environment: environment, runtimeState: runtimeState)
+        model = LaunchPermissionsModel(environment: environment, runtimeState: runtimeState,
+                                       showsRecordingPermission: showsRecordingPermission)
     }
 
     var needsPrompt: Bool {
@@ -246,7 +254,9 @@ struct LaunchPermissionsView: View {
                 Label("OmniWM Permissions", systemImage: "checkmark.shield")
                     .font(.title2.bold())
                     .accessibilityHeading(.h1)
-                Text("Grant the required permissions to start OmniWM. Screen Recording is optional.")
+                Text(model.showsRecordingPermission
+                     ? "Grant the required permissions to start OmniWM. Screen Recording is optional."
+                     : "Grant the required permissions to start OmniWM.")
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -256,14 +266,14 @@ struct LaunchPermissionsView: View {
 
             ScrollView {
                 VStack(spacing: 12) {
-                    ForEach(LaunchPermissionKind.allCases) { kind in
+                    ForEach(LaunchPermissionKind.allCases.filter { model.showsRecordingPermission || $0 != .screenRecording }) { kind in
                         LaunchPermissionRow(
                             kind: kind,
                             granted: model.snapshot.isGranted(kind),
                             onRequest: { model.request(kind) }
                         )
                     }
-                    if !model.snapshot.screenRecordingGranted {
+                    if model.showsRecordingPermission && !model.snapshot.screenRecordingGranted {
                         Toggle("Don't ask about Screen Recording again", isOn: $model.screenRecordingDeclined)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }

@@ -7,7 +7,7 @@ import Foundation
 extension SkyLight {
     func windowPictureDeferred(for token: WindowToken) async throws -> CGImage? {
         try Task.checkCancellation()
-        guard let wid = UInt32(exactly: token.windowId), wid != 0,
+        guard PreviewCaptureMode.current.allowsCapture, let wid = UInt32(exactly: token.windowId), wid != 0,
               let connection = windowInfoConnection(),
               let captureWindowList = surfaces.captureWindowList
         else { return nil }

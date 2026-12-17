@@ -49,17 +49,19 @@ Watching for the modifier release uses OmniWM's input event tap, which needs Inp
 - **Omni Layout** (default): windows follow Niri column and tile order or Dwindle tree order within each workspace, with floating windows afterward. Visible Workspaces and All Workspaces group them in workspace-bar order.
 - **Last Used**: windows appear from most recently focused to least recently focused across the selected scope. Windows without focus history follow afterward in Omni layout order.
 
-Visible Workspaces and All Workspaces show a workspace badge using the same name or emoji as the bar.
+Visible Workspaces and All Workspaces include the workspace name on each card. Hover over a card to see the full window title. **Show Switcher Footer** controls the scope button and count as well as the keyboard hints.
 
-**Show Switcher Footer** controls the scope button and window count together. Turning it off removes the footer; S still changes scope.
+### Wallpaper only and Never
 
-Previews fill each card and stay sharp. A short, subtle fade behind the bottom caption and a text shadow improve readability. Absolute paths are shortened to their final component; hovering over the card shows the full original title.
+Tap either shortcut to switch immediately. Holding the modifier opens a full-display grid on the interaction monitor. It shows up to 12 windows per page. Scroll to change pages or keep cycling with the keyboard. The transition respects Reduce Motion.
 
-Cards wrap into additional rows at maximum width. When the grid exceeds the available screen height, scroll vertically with a mouse or trackpad. Keyboard navigation brings the selected card into view. Only visible, non-minimized cards request previews. Capture streams stop when the switcher closes, while a bounded thumbnail cache remains available for the next opening. Cached previews appear immediately and stay the same for the rest of that opening; the cache refreshes for the next opening. Minimized windows keep their last captured preview, or show a Minimized label if none is available.
+With a compatible yabai-sb Dock service, OmniWM temporarily scales eligible windows into the grid behind an input panel. The switcher does not record the screen. Windows on the active display return to their original positions before the selected window receives focus. Escape restores them without switching.
 
-:::note
-Thumbnails require Screen Recording permission. Without it, window titles and keyboard selection remain available. Some offscreen or native fullscreen windows may show an unavailable-preview label.
-:::
+Minimized windows, windows on another display and windows that cannot be safely presented still have selectable cards with app icons and titles.
+
+### Live capture
+
+Choosing **Live capture** in **Settings → Appearance → Screen capture** and relaunching keeps the compact, scrolling switcher. This mode uses Screen Recording permission and may trigger the macOS indicator. It refreshes captured thumbnails for the next opening. Minimized windows keep their last captured preview if available.
 
 ## Configuration
 

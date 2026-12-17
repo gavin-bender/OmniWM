@@ -95,7 +95,7 @@ final class WorkspaceSwipePresentation {
             return false
         }
         self.preparation = preparation
-        if controller.settings.captureFreeWorkspaceSwipes { return false }
+        if controller.settings.usesLiveWorkspaceSwipes { return false }
         let surface = previewSurface(controller, for: monitorId)
         surface.captureSource(monitor: preparation.monitor, workingFrame: preparation.frame)
         surface.warm(
@@ -139,7 +139,7 @@ final class WorkspaceSwipePresentation {
             }
             return refuseOrFallBack(from: predecessor, axis: axis, cumulative: cumulative)
         }
-        if controller.settings.captureFreeWorkspaceSwipes {
+        if controller.settings.usesLiveWorkspaceSwipes {
             let flight = Flight(preparation: preparation, destination: destination, axis: axis, cumulative: cumulative,
                                 isNext: isNext, timestamp: timestamp, recognitionMovement: recognitionMovement,
                                 directTouch: directTouch, captureFree: true)

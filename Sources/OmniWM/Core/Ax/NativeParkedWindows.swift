@@ -20,6 +20,10 @@ final class NativeParkedWindows {
     private var records: [UInt32: Owner] = [:]
     private var unconfirmedOrders: Set<UInt32> = []
     private var active = false
+    private let previewKey = "nativeParkedWindowPreviews"
+    private var previews: [UInt32: ParkedPreview] = [:]
+    private var cleanupTasks: [UInt32: Task<Void, Never>] = [:]
+    var previewTransport = ParkedPreviewTransport()
 
     init(defaults: UserDefaults = .standard,
          owner: @escaping @MainActor (UInt32) -> Owner? = NativeParkedWindows.windowOwner,
@@ -55,6 +59,10 @@ final class NativeParkedWindows {
            let previous = try? JSONDecoder().decode([UInt32: Owner].self, from: data) {
             records = previous
         }
+        if let data = defaults.data(forKey: previewKey),
+           let previous = try? JSONDecoder().decode([UInt32: ParkedPreview].self, from: data) {
+            previews = previous.filter { $0.value.borrowedVisible || records[$0.key] == $0.value.owner }
+        }
         active = available()
         if active { restoreAll() }
     }
@@ -71,6 +79,9 @@ final class NativeParkedWindows {
 
     func hide(_ token: WindowToken) {
         guard active, let id = UInt32(exactly: token.windowId) else { return }
+        if let preview = previews[id], preview.owner.pid == token.pid {
+            guard endPreview(id, session: preview.session), preview.borrowedVisible else { return }
+        }
         if let saved = records[id] {
             guard unconfirmedOrders.contains(id), saved.pid == token.pid, owner(id) == saved else { return }
         } else {
@@ -105,6 +116,9 @@ final class NativeParkedWindows {
     }
 
     private func restoreAll() {
+        for (id, preview) in previews where preview.borrowedVisible {
+            endPreview(id, session: preview.session)
+        }
         for id in Array(records.keys) { restore(id) }
     }
 
@@ -119,6 +133,7 @@ final class NativeParkedWindows {
             return
         }
         if current == saved {
+            if let preview = previews[id], !endPreview(id, session: preview.session, reveal: true) { return }
             // Queue the reveal behind the hide even if WindowServer still
             // reports the pre-hide state during a rapid workspace switch.
             guard available() else { return }
@@ -133,10 +148,155 @@ final class NativeParkedWindows {
     }
 
     private func save() {
+        let remaining = previews.filter { $0.value.borrowedVisible || records[$0.key] == $0.value.owner }
+        if remaining.count != previews.count {
+            previews = remaining
+            savePreviews()
+        }
         if records.isEmpty {
             defaults.removeObject(forKey: key)
         } else if let data = try? JSONEncoder().encode(records) {
             defaults.set(data, forKey: key)
         }
+    }
+}
+
+extension NativeParkedWindows {
+    private func savePreviews() {
+        if previews.isEmpty {
+            defaults.removeObject(forKey: previewKey)
+        } else if let data = try? JSONEncoder().encode(previews) {
+            defaults.set(data, forKey: previewKey)
+        }
+    }
+
+    func canPreview(_ token: WindowToken) -> Bool {
+        guard active, let id = UInt32(exactly: token.windowId), owns(token),
+              previews[id] == nil, !unconfirmedOrders.contains(id) else { return false }
+        return orderedIn(id) == false && stillExists(token)
+    }
+
+    // Only the full-display switcher can supply a covered source frame.
+    // Never acquire parking ownership or change ordering for these windows.
+    func visibleSource(_ token: WindowToken) -> CGRect? {
+        guard active, let id = UInt32(exactly: token.windowId), records[id] == nil,
+              previews[id] == nil, orderedIn(id) == true, owner(id)?.pid == token.pid,
+              let geometry = previewTransport.geometry(id), geometry.atBase else { return nil }
+        return geometry.base
+    }
+
+    // Keep the native parking record throughout a preview. Normal layout
+    // reveal, hiding again, shutdown and crash recovery all converge on endPreview.
+    func stagePreviews(_ targets: [WindowToken: CGRect], session: UUID,
+                       coveredSources: [WindowToken: CGRect] = [:]) -> [UInt32: ParkedPreview] {
+        guard active, !targets.isEmpty, targets.count <= 255, available() else { return [:] }
+        let batch = previewTransport.batchAvailable()
+        var staged: [UInt32: ParkedPreview] = [:]
+        for (token, rect) in targets {
+            guard let id = UInt32(exactly: token.windowId), staged[id] == nil else { continue }
+            let source = coveredSources[token]
+            let identity: Owner?
+            if let source {
+                guard visibleSource(token) == source else { continue }
+                identity = owner(id)
+            } else {
+                guard canPreview(token) else { continue }
+                identity = records[id]
+            }
+            guard let identity, identity.pid == token.pid, previewTransport.eligible(id, rect),
+                  let geometry = previewTransport.geometry(id), geometry.atBase,
+                  source == nil || source == geometry.base,
+                  let preview = ParkedPreview(session: session, owner: identity, base: geometry.base,
+                                              tile: rect, batch: batch, borrowedVisible: source != nil) else { continue }
+            staged[id] = preview
+        }
+        guard !staged.isEmpty else { return [:] }
+        previews.merge(staged) { old, _ in old }
+        savePreviews()
+        guard previewTransport.submit(staged, false) else {
+            endPreviews(session)
+            return [:]
+        }
+        return staged
+    }
+
+    func previewMatches(_ id: UInt32, session: UUID, visible: Bool) -> Bool {
+        guard let record = previews[id], record.session == session,
+              owner(id) == record.owner, orderedIn(id) == visible,
+              let geometry = previewTransport.geometry(id), geometry.base == record.base else { return false }
+        return geometry.matches(record.target)
+    }
+
+    func showPreview(_ id: UInt32, session: UUID) -> Bool {
+        guard let preview = previews[id],
+              previewMatches(id, session: session, visible: preview.borrowedVisible),
+              previewTransport.eligible(id, preview.target) else { return false }
+        return preview.borrowedVisible || previewTransport.show(id)
+    }
+
+    func endPreviews(_ session: UUID) {
+        for (id, preview) in previews where preview.session == session {
+            // A pending workspace activation takes precedence over panel dismissal.
+            if cleanupTasks[id] == nil { endPreview(id, session: session) }
+        }
+    }
+
+    @discardableResult
+    func endPreview(_ id: UInt32, session: UUID, reveal: Bool = false) -> Bool {
+        guard previews[id]?.session == session else { return true }
+        cleanupTasks.removeValue(forKey: id)?.cancel()
+        if resetPreview(id, session: session) { return true }
+        cleanupTasks[id] = Task { @MainActor [weak self] in
+            for delay in [30, 100, 300] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard !Task.isCancelled, let self else { return }
+                guard previews[id]?.session == session else { break }
+                if resetPreview(id, session: session) {
+                    if reveal { restore(id) }
+                    break
+                }
+            }
+            self?.cleanupTasks[id] = nil
+        }
+        return false
+    }
+
+    private func resetPreview(_ id: UInt32, session: UUID) -> Bool {
+        guard let preview = previews[id], preview.session == session else { return true }
+        let current = owner(id)
+        if preview.borrowedVisible {
+            if current == preview.owner {
+                guard available(), let geometry = previewTransport.geometry(id) else { return false }
+                if !geometry.atBase {
+                    // Never toggle a transform belonging to another animation.
+                    guard geometry.base == preview.base, geometry.matches(preview.target),
+                          owner(id) == preview.owner, previewTransport.submit([id: preview], true),
+                          previewTransport.geometry(id)?.atBase == true else { return false }
+                }
+            } else if current == nil, NSRunningApplication(processIdentifier: preview.owner.pid)?.launchDate == preview.owner.launchDate {
+                return false
+            }
+            previews[id] = nil
+            savePreviews()
+            return true
+        }
+        guard current == preview.owner, available() else { return false }
+        // Queue the hide even after a lost reveal acknowledgement. The service
+        // processes it after any earlier request for this window.
+        guard order(id, false), orderedIn(id) == false,
+              let geometry = previewTransport.geometry(id) else { return false }
+        // An absolute batch may still be pending even when the read returns
+        // the baseline. Queue its inverse in order. Never retry a legacy
+        // toggle unless the preview transform is still present.
+        let absolute = preview.batch && geometry.base == preview.base && previewTransport.batchAvailable()
+        if absolute || !geometry.atBase {
+            guard absolute || !preview.batch,
+                  geometry.atBase || geometry.matches(preview.target), owner(id) == preview.owner,
+                  previewTransport.submit([id: preview], true),
+                  previewTransport.geometry(id)?.atBase == true else { return false }
+        }
+        previews[id] = nil
+        savePreviews()
+        return true
     }
 }

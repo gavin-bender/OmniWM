@@ -5,8 +5,10 @@ import CoreGraphics
 import Foundation
 
 extension SkyLight {
-    func captureWallpaper(in frame: CGRect) -> CGImage? {
-        guard let capture = surfaces.captureWindowList,
+    func captureWallpaper(in frame: CGRect, oneTimeSample: Bool = false) -> CGImage? {
+        let mode = PreviewCaptureMode.current
+        guard mode.allowsCapture || (mode == .limited && oneTimeSample),
+              let capture = surfaces.captureWindowList,
               let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]],
               let wallpaper = Self.wallpaperWindow(in: windows, frame: frame)
         else { return nil }

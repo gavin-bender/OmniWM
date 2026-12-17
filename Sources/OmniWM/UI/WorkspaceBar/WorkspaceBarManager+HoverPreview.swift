@@ -31,7 +31,7 @@ extension WorkspaceBarManager {
                 maximumRetainedBytes: 24 * 1_024 * 1_024
             ),
             makePanel: { [weak controller] in
-                controller.map { WorkspaceBarPreviewPanel(ownedWindowRegistry: $0.ownedWindowRegistry) }
+                controller.map { WorkspaceBarPreviewPanel(ownedWindowRegistry: $0.ownedWindowRegistry, controller: $0) }
             }
         )
         preview.onSelect = { [weak controller] handle in

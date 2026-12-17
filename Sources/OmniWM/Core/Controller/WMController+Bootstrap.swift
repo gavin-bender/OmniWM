@@ -92,6 +92,7 @@ extension WMController {
         secureInputIndicator.openHotkeysSettings = { [weak self] in
             self?.statusBarController?.openSettings(section: .hotkeys)
         }
+        tabRailManager.previewHost = self
         tabRailManager.resolvePreviewHandle = { [weak self] token in self?.workspaceManager.handle(for: token) }
         tabRailManager.ringOrderedAbove = { [weak self] in self?.surfaceReconciler.ringWindowId(orderedAbove: $0) }
         tabRailManager.onTabAction = { [weak self] info, token, action in

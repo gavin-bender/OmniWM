@@ -57,7 +57,7 @@ extension MouseEventHandler {
                 recognitionMovement: SwipeEvent(
                     delta: Double(gain * axis.workspaceMovement(x: metrics.rawDeltaX, y: metrics.rawDeltaY, isTouchScreen: isTouchScreen)),
                     timestamp: metrics.previousTimestamp
-                ), directTouch: isTouchScreen && controller.settings.captureFreeWorkspaceSwipes
+                ), directTouch: isTouchScreen && controller.settings.usesLiveWorkspaceSwipes
             ) { state.workspaceSwipeFired = true }
         } else {
             controller.layoutRefreshController.workspaceSwipe.otherGestureRecognized(on: lockedContext.monitorId)
@@ -148,7 +148,7 @@ extension MouseEventHandler {
     }
 
     private func liveWorkspaceGain(for axis: WorkspaceSwipeAxis, monitor: Monitor, directTouch: Bool) -> CGFloat {
-        guard controller?.settings.captureFreeWorkspaceSwipes == true, directTouch else { return 1 }
+        guard controller?.settings.usesLiveWorkspaceSwipes == true, directTouch else { return 1 }
         let dimension = axis == .horizontal ? monitor.frame.width : monitor.frame.height
         let travel = (axis == .horizontal ? monitor.visibleFrame.width : monitor.visibleFrame.height) * 1.1
         return dimension * WorkspaceSwipeMotion.travelUnits / (GestureEventSnapshot.normalizedPositionToGestureUnits * max(1, travel))

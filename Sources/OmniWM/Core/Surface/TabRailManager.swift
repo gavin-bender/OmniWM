@@ -19,6 +19,7 @@ final class TabRailManager {
     }
 
     var resolvePreviewHandle: ((WindowToken) -> WindowHandle?)?
+    weak var previewHost: WMController?
     var onSelect: SelectionHandler?
     var ringOrderedAbove: (@MainActor (UInt32) -> UInt32?)?
 
@@ -176,10 +177,14 @@ final class TabRailManager {
         if previewController == nil {
             previewController = WorkspaceBarHoverPreviewController(
                 capture: OverviewThumbnailCapture(consumer: .tabHover, maximumRetainedBytes: 24 * 1_024 * 1_024),
-                makePanel: { [ownedWindowRegistry] in
-                    WorkspaceBarPreviewPanel(ownedWindowRegistry: ownedWindowRegistry, surfaceId: "tab-hover-preview")
+                makePanel: { [weak self, ownedWindowRegistry] in
+                    WorkspaceBarPreviewPanel(ownedWindowRegistry: ownedWindowRegistry, surfaceId: "tab-hover-preview",
+                                             controller: self?.previewHost)
                 }
             )
+        }
+        previewController?.onSelect = { [weak self] handle in
+            self?.previewHost?.focusWindowFromBar(handle: handle)
         }
         previewOwner = owner
         previewController?.hoverBegan(target)

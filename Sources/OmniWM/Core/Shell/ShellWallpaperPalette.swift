@@ -178,6 +178,9 @@ extension ShellWallpaperPalette {
         for displayId: CGDirectDisplayID,
         aerial: Bool,
         capture: (CGDirectDisplayID) -> CGImage? = { displayId in
+            guard PreviewCaptureMode.current.allowsCapture else {
+                return WallpaperSample.shared.image(for: CGDisplayBounds(displayId))
+            }
             guard ScreenCapturePermissionMonitor.shared.isGranted else { return nil }
             let frame = CGDisplayBounds(displayId)
             return SkyLight.shared.captureWallpaper(in: frame).flatMap {
@@ -384,6 +387,7 @@ final class ShellWallpaperPaletteWriter {
     func setScheme(_ next: ShellWallpaperScheme) {
         guard next != scheme else { return }
         scheme = next
+        WallpaperSample.shared.refresh()
         refresh()
     }
 

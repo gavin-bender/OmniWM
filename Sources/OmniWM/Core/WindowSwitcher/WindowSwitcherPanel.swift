@@ -29,6 +29,15 @@ final class WindowSwitcherPanel: NSPanel {
     }()
 
     private let ownedWindowRegistry: OwnedWindowRegistry
+    var parked: ParkedPreviewPresenter? {
+        didSet {
+            oldValue?.stop()
+            // Reserve the layer mask for the preview cutouts.
+            effectView.maskImage = parked == nil ? Self.backgroundMask : nil
+            effectView.layer?.cornerRadius = parked == nil ? 0 : 16
+            effectView.layer?.masksToBounds = parked != nil
+        }
+    }
     private let effectView = NSVisualEffectView()
     private var tiles: [WindowSwitcherTile] = []
     private let scrollView = NSScrollView()
@@ -97,6 +106,7 @@ final class WindowSwitcherPanel: NSPanel {
         guard !isVisible else { return }
         orderFrontRegardless()
         tiles.forEach { $0.refreshHover() }
+        updateParkedPreviews()
     }
 
     func updateContent(_ content: Content, screenFrame: CGRect) {
@@ -149,7 +159,7 @@ final class WindowSwitcherPanel: NSPanel {
     private func updateMaterial() {
         let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         effectView.material = reduceTransparency ? .windowBackground : .hudWindow
-        effectView.blendingMode = reduceTransparency ? .withinWindow : .behindWindow
+        effectView.blendingMode = reduceTransparency || parked != nil ? .withinWindow : .behindWindow
     }
 
     private func registerSurface() {
@@ -242,6 +252,7 @@ final class WindowSwitcherPanel: NSPanel {
     }
 
     func hide() {
+        parked?.stop()
         orderOut(nil)
         ownedWindowRegistry.unregister(surfaceId: Self.surfaceId)
         tiles.forEach { $0.updatePreview(nil) }
@@ -270,6 +281,18 @@ final class WindowSwitcherPanel: NSPanel {
             return nil
         }
         onVisibleItemsChanged(displayed)
+        updateParkedPreviews()
+    }
+
+    private func updateParkedPreviews() {
+        guard isVisible, let parked else { return }
+        let visible = scrollView.documentVisibleRect
+        let targets: [(WindowHandle, CGRect)] = tiles.compactMap { tile in
+            guard visible.contains(tile.frame), tile.bounds.height > 92 else { return nil }
+            let rect = CGRect(x: 6, y: 36, width: tile.bounds.width - 12, height: tile.bounds.height - 66)
+            return (tile.handle, convertToScreen(tile.convert(rect, to: nil)))
+        }
+        parked.present(in: self, tiles: targets)
     }
 }
 

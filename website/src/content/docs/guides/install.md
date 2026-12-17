@@ -9,7 +9,7 @@ sidebar:
 
 - macOS 26+ (Tahoe) on Apple Silicon
 - Accessibility and Input Monitoring permissions (required at launch)
-- Screen Recording permission for Overview thumbnails, rendered wallpaper previews, drag previews, and captured Hidden Bar glyphs (optional)
+- Optional Screen Recording permission for Live capture and authorized wallpaper samples
 - Full Disk Access permission for Hidden Bar concealment and the OmniShell Notifications widget (optional); notification replies and dismissal also use Accessibility
 - `Displays have separate Spaces` **ON** (the macOS default; OmniWM pauses window management until it is enabled)
 
@@ -77,8 +77,8 @@ After either installation, finish with the [first-launch setup](#first-launch-se
 1. In **System Settings > Desktop & Dock > Mission Control**, turn **ON** `Displays have separate Spaces`.
 2. Log out of macOS and log back in for that change to take effect, unless you had it on already.
 3. Launch OmniWM and grant **Accessibility** and **Input Monitoring** when prompted. Both are required at launch.
-4. Optionally grant **Screen Recording** for capture-derived visuals: Overview thumbnails, rendered wallpaper previews, drag previews, and captured Hidden Bar glyphs.
-5. Return to OmniWM’s permissions window and click **Start OmniWM** or **Continue Without Screen Recording**. If a required permission still appears missing, click **Check Again**.
+4. Return to OmniWM’s permissions window and click **Start OmniWM**. If a required permission still appears missing, click **Check Again**.
+5. **Unreleased** builds default to **Wallpaper only**. For captured thumbnails and menu-bar glyphs choose **Settings → Appearance → Screen capture → Live capture**, relaunch and optionally grant **Screen Recording**. Choose **Never** to skip wallpaper samples too. See [preview limits](/help/known-limitations/).
 
 :::note
 An optional **System Hyper Trigger** (acting as the `Hyper` chord while a key or mouse button is held) also needs the Input Monitoring permission. See [Keyboard Shortcuts](/guides/keyboard-shortcuts/).

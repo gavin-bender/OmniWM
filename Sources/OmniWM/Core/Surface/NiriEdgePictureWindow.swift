@@ -34,6 +34,11 @@ class NiriEdgePictureWindow: NSPanel, NiriEdgePictureSurface {
         root.wantsLayer = true
         root.layer?.masksToBounds = true
         root.layer?.addSublayer(pictureLayer)
+        if PreviewCaptureMode.current.usesRealWindows {
+            root.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.94).cgColor
+            root.layer?.cornerRadius = 8
+            pictureLayer.contentsGravity = .resizeAspect
+        }
         button.title = ""
         button.isBordered = false
         button.isTransparent = true
@@ -123,6 +128,14 @@ class NiriEdgePictureWindow: NSPanel, NiriEdgePictureSurface {
             button.frame = unclipped ? CGRect(origin: .zero, size: geometry.frame.size) : bounds
             pictureLayer.frame = unclipped ? CGRect(origin: .zero, size: geometry.frame.size) : geometry.pictureFrame
             if contentChanged { applyContent(content) }
+            CATransaction.commit()
+        }
+        if PreviewCaptureMode.current.usesRealWindows {
+            let rect = geometry.visibleFrame.offsetBy(dx: -target.minX, dy: -target.minY)
+            let side = min(48, rect.width, rect.height)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            pictureLayer.frame = CGRect(x: rect.midX - side / 2, y: rect.midY - side / 2, width: side, height: side)
             CATransaction.commit()
         }
         if !hasOrderedIn {
