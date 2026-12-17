@@ -214,7 +214,8 @@ final class ParkedPreviewPresenter {
             // motion sample points inside both positions. Still require the
             // exact new transform and check the entire tile on arrival/idle.
             let sample = retry ? Self.motionSample(from: revealed[id], to: item.rect) : item.rect
-            let moved = retry && revealed[id] != nil && sample != item.rect
+            let moved = retry && revealed[id] != nil && revealed[id] != item.rect
+                && revealed[id]?.intersects(item.rect) == true
             if (retry || canLend(item.handle)), verified(sample, id: id, session: key, moving: moved) {
                 visible[id] = item.rect
             } else if !retry {

@@ -25,8 +25,15 @@ final class NativeParkedWindows {
     private var cleanupTasks: [UInt32: Task<Void, Never>] = [:]
     var previewTransport = ParkedPreviewTransport()
 
+    var visiblePreviewOwners: (@MainActor (Set<UInt32>) -> [UInt32: Owner]?)?
+
+    convenience init(defaults: UserDefaults = .standard) {
+        self.init(defaults: defaults, owner: Self.windowOwner)
+        visiblePreviewOwners = Self.queryVisiblePreviewOwners
+    }
+
     init(defaults: UserDefaults = .standard,
-         owner: @escaping @MainActor (UInt32) -> Owner? = NativeParkedWindows.windowOwner,
+         owner: @escaping @MainActor (UInt32) -> Owner?,
          orderedIn: @escaping @MainActor (UInt32) -> Bool? = { SkyLight.shared.isWindowOrderedIn($0) },
          order: @escaping @MainActor (UInt32, Bool) -> Bool = { omniwm_dock_order_parked_window($0, $1) },
          available: @escaping @MainActor () -> Bool = { omniwm_dock_slide_available() }) {
@@ -35,6 +42,20 @@ final class NativeParkedWindows {
         self.orderedIn = orderedIn
         self.order = order
         self.available = available
+    }
+
+    // A scrolling frame only moves already ordered-in previews. Resolve the
+    // whole set in one inventory read. Keep the by-ID lookup for recovery
+    // and for parked windows, which can be absent from the visible inventory.
+    private static func queryVisiblePreviewOwners(_ ids: Set<UInt32>) -> [UInt32: Owner]? {
+        guard let windows = SkyLight.shared.queryWindowInfo(windowIds: ids) else { return nil }
+        var owners: [UInt32: Owner] = [:]
+        for (id, info) in windows {
+            guard info.id == id, info.attributes & 0x2 != 0,
+                  let date = NSRunningApplication(processIdentifier: info.pid)?.launchDate else { continue }
+            owners[id] = Owner(pid: info.pid, launchDate: date)
+        }
+        return owners
     }
 
     static func windowOwner(_ id: UInt32) -> Owner? {
@@ -225,14 +246,19 @@ extension NativeParkedWindows {
     /// reset and replacement together, without hiding or reordering the window.
     func movePreviews(_ tiles: [UInt32: CGRect], session: UUID) -> [UInt32: ParkedPreview] {
         guard active, !tiles.isEmpty else { return [:] }
+        let owners = visiblePreviewOwners?(Set(tiles.keys))
         var moving: [UInt32: ParkedPreview] = [:]
         var unchanged: [UInt32: ParkedPreview] = [:]
         for (id, tile) in tiles {
             guard let old = previews[id], old.session == session, cleanupTasks[id] == nil,
-                  previewMatches(id, session: session, visible: true),
                   let next = ParkedPreview(session: session, owner: old.owner, base: old.base,
                                            tile: tile, batch: old.batch, borrowedVisible: old.borrowedVisible,
                                            previousTarget: old.target) else { continue }
+            if let owners, let current = owners[id] {
+                guard current == old.owner, transformMatches(id, old) else { continue }
+            } else {
+                guard previewMatches(id, session: session, visible: true) else { continue }
+            }
             if next.target == old.target {
                 unchanged[id] = old
             } else {

@@ -19,13 +19,17 @@ struct ParkedPreviewTests {
         var skipApply = false
         var resetFailures = 0
         var operations: [String] = []
+        var identityReads = 0
         var matrix: CGAffineTransform
 
         init() { matrix = .init(translationX: -base.minX, y: -base.minY) }
 
         func manager() throws -> NativeParkedWindows {
             let defaults = try #require(UserDefaults(suiteName: suite))
-            let parks = NativeParkedWindows(defaults: defaults, owner: { _ in self.owner },
+            let parks = NativeParkedWindows(defaults: defaults, owner: { _ in
+                self.identityReads += 1
+                return self.owner
+            },
                 orderedIn: { _ in self.visible }, order: { _, show in
                     self.operations.append(show ? "restore" : "hide")
                     self.visible = show
@@ -243,6 +247,33 @@ struct ParkedPreviewTests {
         let recovered = try f.manager()
         #expect(recovered.visibleSource(f.token) == f.base)
         #expect(f.operations.last == "reset")
+    }
+
+    @Test func scrollingUsesOneInventoryReadAndRejectsOwnerChanges() throws {
+        let f = Fixture()
+        defer { f.clean() }
+        let parks = try f.manager()
+        let key = UUID()
+        _ = parks.stagePreviews([f.token: f.tile], session: key, coveredSources: [f.token: f.base])
+        let reads = f.identityReads
+        var queries = 0
+        parks.visiblePreviewOwners = { ids in
+            queries += 1
+            #expect(ids == [10])
+            return [10: f.owner]
+        }
+        let destination = f.tile.offsetBy(dx: 0, dy: 40)
+        #expect(parks.movePreviews([10: destination], session: key).count == 1)
+        #expect(queries == 1)
+        #expect(f.identityReads == reads)
+        parks.visiblePreviewOwners = { _ in [10: .init(pid: 41, launchDate: Date(timeIntervalSince1970: 90))] }
+        #expect(parks.movePreviews([10: f.tile], session: key).isEmpty)
+        #expect(f.operations == ["scale", "scale"])
+        parks.visiblePreviewOwners = { _ in [:] }
+        #expect(parks.movePreviews([10: f.tile], session: key).count == 1)
+        #expect(f.identityReads == reads + 1)
+        parks.endPreviews(key)
+        #expect(parks.visibleSource(f.token) == f.base)
     }
 
     @Test func scrollingDoesNotMoveReusedWindowIds() throws {
