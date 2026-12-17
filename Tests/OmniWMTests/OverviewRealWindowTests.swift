@@ -66,6 +66,36 @@ struct OverviewRealWindowTests {
         #expect(layout([back, front], ribbon: bounds).realWindowTiles(in: bounds).first?.0 === back.handle)
     }
 
+    @Test func edgeColumnsRequireCoverageOnlyOnPhysicalDisplays() {
+        let edge = CGRect(x: 770, y: 30, width: 430, height: 510)
+        let next = bounds.offsetBy(dx: bounds.width, dy: 0)
+        #expect(ParkedPreviewPresenter.canCover(edge, with: bounds, displays: [bounds]))
+        #expect(!ParkedPreviewPresenter.canCover(edge, with: bounds, displays: [bounds, next]))
+        #expect(ParkedPreviewPresenter.canCover(bounds, with: bounds, displays: [bounds, next]))
+        #expect(!ParkedPreviewPresenter.canCover(edge, with: bounds, displays: []))
+        #expect(!ParkedPreviewPresenter.canCover(edge, with: edge, displays: [bounds]))
+    }
+
+    @Test func quakeRestoresItsLevelOnlyAfterTheLastPreviewSession() {
+        _ = NSApplication.shared
+        let window = QuakeTerminalWindow()
+        defer { window.close() }
+        window.level = .floating
+        let first = UUID()
+        let second = UUID()
+        window.lowerForPreviews(first)
+        window.lowerForPreviews(second)
+        #expect(window.level.rawValue < NSWindow.Level.normal.rawValue)
+        window.restoreAfterPreviews(first)
+        #expect(window.level.rawValue < NSWindow.Level.normal.rawValue)
+        window.restoreAfterPreviews(second)
+        #expect(window.level == .floating)
+        window.lowerForPreviews(first)
+        window.level = .popUpMenu
+        window.restoreAfterPreviews(first)
+        #expect(window.level == .popUpMenu)
+    }
+
     @Test func shieldIsOpaqueWithoutAnAvailableWallpaper() throws {
         let palette = WindowSwitcherPalette(theme: .native, dark: true)
         let shield = WindowSwitcherWallpaper().backdrop(in: bounds, display: nil, palette: palette)

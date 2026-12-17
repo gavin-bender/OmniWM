@@ -19,6 +19,22 @@ final class QuakeTerminalWindow: NSPanel {
     var initialFrame: NSRect?
     var isAnimating: Bool = false
 
+    private var previewSessions: Set<UUID> = []
+    private static let previewLevel = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 1)
+
+    // Keep the terminal ordered in and preserve focus. Multiple Overview
+    // displays can share the same floating terminal.
+    func lowerForPreviews(_ session: UUID) {
+        guard !isAnimating, attachedSheet == nil, level == .floating || !previewSessions.isEmpty else { return }
+        if previewSessions.isEmpty { level = Self.previewLevel }
+        previewSessions.insert(session)
+    }
+
+    func restoreAfterPreviews(_ session: UUID) {
+        guard previewSessions.remove(session) != nil, previewSessions.isEmpty else { return }
+        if level == Self.previewLevel { level = .floating }
+    }
+
     convenience init() {
         self.init(
             contentRect: NSRect(x: 0, y: 0, width: 800, height: 400),

@@ -16,6 +16,8 @@ final class ParkedPreviewPresenter {
     private var mask: CAShapeLayer?
     private var following: [UInt32: (handle: WindowHandle, rect: CGRect)] = [:]
 
+    private weak var loweredTerminal: QuakeTerminalWindow?
+    private var pendingVerification: Task<Void, Never>?
     private var allowsVisible = false
     private var closedPath: CGPath?
     var onReveal: ((Set<UInt32>) -> Void)?
@@ -52,7 +54,33 @@ final class ParkedPreviewPresenter {
     func sourceFrame(_ handle: WindowHandle, in screen: CGRect) -> CGRect? {
         guard allowsVisible, canLend(handle), let source = parks.visibleSource(handle.token) else { return nil }
         let frame = ScreenCoordinateSpace.toAppKit(rect: source)
-        return screen.contains(frame) ? frame : nil
+        return Self.canCover(frame, with: screen, displays: NSScreen.screens.map(\.frame)) ? frame : nil
+    }
+
+    /// Niri can position most of a column beyond the display edge. Only
+    /// on-screen portions need shielding, including those on other displays.
+    static func canCover(_ source: CGRect, with shield: CGRect, displays: [CGRect]) -> Bool {
+        guard !source.isEmpty, !shield.isEmpty, displays.contains(shield) else { return false }
+        return displays.allSatisfy { display in
+            let visible = source.intersection(display)
+            return visible.isEmpty || shield.contains(visible)
+        }
+    }
+
+    private func coveredSource(_ handle: WindowHandle, in screen: CGRect) -> CGRect? {
+        guard let source = sourceFrame(handle, in: screen) else { return nil }
+        let visible = screen.intersection(source)
+        guard visible.isEmpty || covers(visible) else { return nil }
+        return ScreenCoordinateSpace.toWindowServer(rect: source)
+    }
+
+    private func lowerTerminal(in window: NSWindow, session: UUID) {
+        guard allowsVisible, loweredTerminal == nil,
+              let terminal = NSApp.windows.compactMap({ $0 as? QuakeTerminalWindow }).first(where: {
+                  $0.isVisible && $0.frame.intersects(window.frame)
+              }) else { return }
+        terminal.lowerForPreviews(session)
+        loweredTerminal = terminal
     }
 
     // Seal the apertures before restoring originals. The caller holds the
@@ -68,6 +96,8 @@ final class ParkedPreviewPresenter {
     func stop() {
         task?.cancel()
         task = nil
+        pendingVerification?.cancel()
+        pendingVerification = nil
         closedPath = nil
         if let mask, panel?.contentView?.layer?.mask === mask {
             CATransaction.begin()
@@ -76,7 +106,11 @@ final class ParkedPreviewPresenter {
             CATransaction.commit()
             onReveal?([])
         }
-        if let session { parks.endPreviews(session) }
+        if let session {
+            parks.endPreviews(session)
+            loweredTerminal?.restoreAfterPreviews(session)
+        }
+        loweredTerminal = nil
         session = nil
         destinations = [:]
         following = [:]
@@ -108,6 +142,7 @@ final class ParkedPreviewPresenter {
         let key = session ?? UUID()
         session = key
         panel = window
+        lowerTerminal(in: window, session: key)
         destinations = proposed
         var moving: [UInt32: CGRect] = [:]
         var entering: [WindowToken: CGRect] = [:]
@@ -122,8 +157,8 @@ final class ParkedPreviewPresenter {
                 moving[id] = target
             } else {
                 if !eligible(handle) {
-                    guard let source = sourceFrame(handle, in: window.frame), covers(source) else { continue }
-                    sources[handle.token] = ScreenCoordinateSpace.toWindowServer(rect: source)
+                    guard let source = coveredSource(handle, in: window.frame) else { continue }
+                    sources[handle.token] = source
                 }
                 entering[handle.token] = target
             }
@@ -138,29 +173,47 @@ final class ParkedPreviewPresenter {
         }
         following = [:]
         for (id, record) in records {
-            let rect = ScreenCoordinateSpace.toAppKit(rect: record.target)
-            if let handle = handles[id], verified(rect, id: id, session: key) {
-                following[id] = (handle, rect)
-            } else {
-                parks.endPreview(id, session: key)
+            if let handle = handles[id] {
+                following[id] = (handle, ScreenCoordinateSpace.toAppKit(rect: record.target))
             }
         }
-        guard !following.isEmpty else { stop(); return }
-        installMask(following.values.map(\.rect), on: layer, animated: false)
-        guard task == nil else { return }
+        refreshFollowing(key, on: layer, retry: true)
+        guard session == key, task == nil else { return }
         let origin = window.frame
         task = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard !Task.isCancelled, let self, session == key else { return }
-                guard panel?.frame == origin, panel?.contentView?.layer?.mask === mask,
-                      following.allSatisfy({ id, item in
-                          canLend(item.handle) && verified(item.rect, id: id, session: key)
-                      }) else {
+                guard panel?.frame == origin, let layer = panel?.contentView?.layer, layer.mask === mask else {
                     stop()
                     return
                 }
+                if pendingVerification == nil { refreshFollowing(key, on: layer, retry: false) }
             }
+        }
+    }
+
+    private func refreshFollowing(_ key: UUID, on layer: CALayer, retry: Bool) {
+        var visible: [CGRect] = []
+        // The Dock can acknowledge an order-in before the window is hittable.
+        // Leave its tile covered for one frame without resetting other windows.
+        for (id, item) in following {
+            if canLend(item.handle), verified(item.rect, id: id, session: key) {
+                visible.append(item.rect)
+            } else if !retry {
+                parks.endPreview(id, session: key)
+                following[id] = nil
+            }
+        }
+        guard !following.isEmpty else { stop(); return }
+        installMask(visible, on: layer, animated: false)
+        guard retry, visible.count < following.count, pendingVerification == nil else { return }
+        pendingVerification = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(25))
+            guard !Task.isCancelled, let self, session == key else { return }
+            pendingVerification = nil
+            guard let layer = panel?.contentView?.layer, layer.mask === mask else { stop(); return }
+            refreshFollowing(key, on: layer, retry: false)
         }
     }
 
@@ -187,6 +240,7 @@ final class ParkedPreviewPresenter {
         let key = UUID()
         session = key
         panel = window
+        lowerTerminal(in: window, session: key)
         destinations = proposed
         let origin = window.frame
         task = Task { @MainActor [weak self] in
@@ -203,8 +257,8 @@ final class ParkedPreviewPresenter {
             for (handle, tile) in candidates {
                 guard self?.covers(tile) == true, let id = UInt32(exactly: handle.token.windowId) else { continue }
                 if self?.eligible(handle) != true {
-                    guard let source = self?.sourceFrame(handle, in: origin), self?.covers(source) == true else { continue }
-                    sources[handle.token] = ScreenCoordinateSpace.toWindowServer(rect: source)
+                    guard let source = self?.coveredSource(handle, in: origin) else { continue }
+                    sources[handle.token] = source
                 }
                 handles[id] = handle
                 request[handle.token] = ScreenCoordinateSpace.toWindowServer(rect: tile.insetBy(dx: 2, dy: 2))
@@ -259,7 +313,7 @@ final class ParkedPreviewPresenter {
 
     private func covers(_ rect: CGRect, expected: UInt32? = nil) -> Bool {
         guard let panel, panel.isVisible, !panel.ignoresMouseEvents, panel.frame.contains(rect) else { return false }
-        let inset = rect.insetBy(dx: 4, dy: 4)
+        let inset = rect.insetBy(dx: min(4, rect.width / 3), dy: min(4, rect.height / 3))
         let points = [rect.center, CGPoint(x: inset.minX, y: inset.minY), CGPoint(x: inset.minX, y: inset.maxY),
                       CGPoint(x: inset.maxX, y: inset.minY), CGPoint(x: inset.maxX, y: inset.maxY)]
         return points.allSatisfy { point in
