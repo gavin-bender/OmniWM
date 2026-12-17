@@ -16,6 +16,7 @@ final class OverviewView: NSView {
 
     private(set) var presentationProgress: Double = 0
 
+    private var scrollOnly = false
     private let displayId: CGDirectDisplayID
 
     var onPresentationUpdated: (() -> Void)?
@@ -68,6 +69,16 @@ final class OverviewView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    func applyVerticalScroll(_ offset: CGFloat) -> Bool {
+        guard presentationProgress == 1, layerRenderer.activeTransition == nil,
+              !layerRenderer.isReflowing, !isTabPickerOpen else { return false }
+        guard layout.scrollOffset != offset else { return true }
+        if !needsDisplay { scrollOnly = true }
+        layout.scrollOffset = offset
+        needsDisplay = true
+        return true
+    }
+
     func updateLayout(
         _ layout: OverviewLayout,
         state: OverviewState,
@@ -78,6 +89,7 @@ final class OverviewView: NSView {
         selection: OverviewSelection? = nil,
         update: OverviewLayoutUpdate = .preserve
     ) {
+        scrollOnly = false
         self.layout = layout
         self.searchQuery = searchQuery
         self.selection = selection ?? selectedWindowHandle.map(OverviewSelection.window)
@@ -136,6 +148,7 @@ final class OverviewView: NSView {
     }
 
     func presentProgress(_ progress: Double) {
+        scrollOnly = false
         presentationProgress = progress
         needsDisplay = true
     }
@@ -163,6 +176,7 @@ final class OverviewView: NSView {
     }
 
     func updatePalette(_ palette: OverviewRenderPalette) {
+        scrollOnly = false
         self.palette = palette
         needsDisplay = true
     }
@@ -323,7 +337,12 @@ final class OverviewView: NSView {
     override func updateLayer() {
         let traceActive = OverviewFrameTrace.shared.isActive
         let start = traceActive ? CACurrentMediaTime() : 0
-        layerRenderer.updatePresentation(layout, state: renderState)
+        if scrollOnly, layerRenderer.root.frame == bounds, layerRenderer.activeTransition == nil {
+            layerRenderer.scrollContent(layout)
+        } else {
+            layerRenderer.updatePresentation(layout, state: renderState)
+        }
+        scrollOnly = false
         onPresentationUpdated?()
         if traceActive {
             let end = CACurrentMediaTime()

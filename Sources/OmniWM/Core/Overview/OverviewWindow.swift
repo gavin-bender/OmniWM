@@ -206,6 +206,11 @@ final class OverviewWindow: NSPanel {
         overlayView.clearPreviews()
     }
 
+    func applyVerticalScroll(_ offset: CGFloat) -> Bool {
+        guard parked != nil, settled, !draggingWindow, isVisible else { return false }
+        return overlayView.applyVerticalScroll(offset)
+    }
+
     func updateLayout(
         _ layout: OverviewLayout,
         state: OverviewState,

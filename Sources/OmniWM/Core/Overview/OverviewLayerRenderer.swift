@@ -183,6 +183,26 @@ final class OverviewLayerRenderer {
         return nil
     }
 
+    /// Vertical scrolling only translates the common parent. Keep the card
+    /// geometry, text, selection effects, wallpaper and input regions intact.
+    func scrollContent(_ layout: OverviewLayout) {
+        let visible = OverviewRenderGeometry.visibleContentRect(bounds: root.bounds, scrollOffset: layout.scrollOffset)
+        OverviewRenderer.withoutAnimation {
+            content.frame = root.bounds.offsetBy(dx: 0, dy: -layout.scrollOffset)
+            for section in layout.workspaceSections {
+                chromeSections[section.workspaceId]?.isHidden = !OverviewRenderGeometry.shouldRender(
+                    frame: OverviewRenderGeometry.sectionCullingFrame(section, progress: 1),
+                    visibleContentRect: visible
+                )
+                for window in section.windows {
+                    windowLayers[window.handle]?.root.isHidden = !window.isDisplayed ||
+                        !section.containsInRibbon(window.overviewFrame) ||
+                        !OverviewRenderGeometry.shouldRender(frame: window.overviewFrame, visibleContentRect: visible)
+                }
+            }
+        }
+    }
+
     func updatePresentation(_ layout: OverviewLayout, state: OverviewRenderState, replacing: Bool = false) {
         let time = CACurrentMediaTime()
         if !replacing, reflowTransition != nil, !isReflowing { reflowTransition = nil }

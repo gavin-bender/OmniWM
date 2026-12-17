@@ -110,6 +110,34 @@ struct OverviewRealWindowTests {
         #expect(view.layerRenderer.content.frame.minY == -5)
     }
 
+    @Test func scrollOnlyMovesContentAndRevealsNewRows() throws {
+        _ = NSApplication.shared
+        let view = OverviewView(frame: bounds)
+        let card = item(1, CGRect(x: 140, y: -360, width: 480, height: 300))
+        let ribbon = CGRect(x: 10, y: -380, width: 780, height: 340)
+        let initial = layout([card], ribbon: ribbon)
+        #expect(!view.applyVerticalScroll(-300))
+        view.updateLayout(initial, state: .open, searchQuery: "", selectedWindowHandle: nil)
+        view.updateLayer()
+        view.needsDisplay = false
+        let layer = try #require(view.layerRenderer.windowLayers[card.handle]?.root)
+        #expect(layer.isHidden)
+        let original = layer.frame
+        for offset in [-110, -220, -330] {
+            #expect(view.applyVerticalScroll(CGFloat(offset)))
+        }
+        view.updateLayer()
+        #expect(view.layerRenderer.content.frame.minY == 330)
+        #expect(view.layerRenderer.windowLayers[card.handle]?.root === layer)
+        #expect(!layer.isHidden)
+        #expect(layer.frame == original)
+        #expect(view.layout.windowAt(point: CGPoint(x: 300, y: 140))?.handle === card.handle)
+        view.needsDisplay = false
+        #expect(view.applyVerticalScroll(0))
+        view.updateLayer()
+        #expect(layer.isHidden)
+    }
+
     @Test func edgeColumnsRequireCoverageOnlyOnPhysicalDisplays() {
         let edge = CGRect(x: 770, y: 30, width: 430, height: 510)
         let next = bounds.offsetBy(dx: bounds.width, dy: 0)

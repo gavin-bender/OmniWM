@@ -251,8 +251,17 @@ extension NativeParkedWindows {
 
     func previewMatches(_ id: UInt32, session: UUID, visible: Bool) -> Bool {
         guard let record = previews[id], record.session == session,
-              owner(id) == record.owner, orderedIn(id) == visible,
-              let geometry = previewTransport.geometry(id), geometry.base == record.base else { return false }
+              owner(id) == record.owner, orderedIn(id) == visible else { return false }
+        return transformMatches(id, record)
+    }
+
+    func movedPreviewMatches(_ id: UInt32, session: UUID) -> Bool {
+        guard let record = previews[id], record.session == session, record.previousTarget != nil else { return false }
+        return transformMatches(id, record)
+    }
+
+    private func transformMatches(_ id: UInt32, _ record: ParkedPreview) -> Bool {
+        guard let geometry = previewTransport.geometry(id), geometry.base == record.base else { return false }
         return geometry.matches(record.target)
     }
 

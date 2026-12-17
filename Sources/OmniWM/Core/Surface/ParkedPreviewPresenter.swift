@@ -214,7 +214,8 @@ final class ParkedPreviewPresenter {
             // motion sample points inside both positions. Still require the
             // exact new transform and check the entire tile on arrival/idle.
             let sample = retry ? Self.motionSample(from: revealed[id], to: item.rect) : item.rect
-            if (retry || canLend(item.handle)), verified(sample, id: id, session: key) {
+            let moved = retry && revealed[id] != nil && sample != item.rect
+            if (retry || canLend(item.handle)), verified(sample, id: id, session: key, moving: moved) {
                 visible[id] = item.rect
             } else if !retry {
                 parks.endPreview(id, session: key)
@@ -330,20 +331,35 @@ final class ParkedPreviewPresenter {
         }
     }
 
-    private func covers(_ rect: CGRect, expected: UInt32? = nil) -> Bool {
+    private func covers(_ rect: CGRect, expected: UInt32? = nil, moving: Bool = false) -> Bool {
         guard let panel, panel.isVisible, !panel.ignoresMouseEvents, panel.frame.contains(rect) else { return false }
         let inset = rect.insetBy(dx: min(4, rect.width / 3), dy: min(4, rect.height / 3))
         let points = [rect.center, CGPoint(x: inset.minX, y: inset.minY), CGPoint(x: inset.minX, y: inset.maxY),
                       CGPoint(x: inset.maxX, y: inset.minY), CGPoint(x: inset.maxX, y: inset.maxY)]
-        return points.allSatisfy { point in
-            guard NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == panel.windowNumber else { return false }
-            guard let expected else { return true }
-            return NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: panel.windowNumber) == Int(expected)
+        let number = panel.windowNumber
+        for (index, point) in points.enumerated() {
+            // The shield is stationary. Check its front position at the center
+            // during motion, and check the underlying window at all five points.
+            if !moving || index == 0 {
+                guard NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == number else { return false }
+            }
+            if let expected, NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: number) != Int(expected) {
+                return false
+            }
         }
+        return true
     }
 
-    private func verified(_ rect: CGRect, id: UInt32, session: UUID) -> Bool {
-        guard let panel, covers(rect, expected: allowsVisible ? id : nil), parks.previewMatches(id, session: session, visible: true) else { return false }
+    private func verified(_ rect: CGRect, id: UInt32, session: UUID, moving: Bool = false) -> Bool {
+        guard let panel else { return false }
+        if moving {
+            // movePreviews checked the owner, order and previous transform
+            // synchronously. Check the result without querying the owner twice.
+            return parks.movedPreviewMatches(id, session: session)
+                && covers(rect, expected: id, moving: true)
+        }
+        guard covers(rect, expected: allowsVisible ? id : nil),
+              parks.previewMatches(id, session: session, visible: true) else { return false }
         return allowsVisible || NSWindow.windowNumber(at: rect.center, belowWindowWithWindowNumber: panel.windowNumber) == Int(id)
     }
 

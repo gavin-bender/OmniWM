@@ -214,6 +214,8 @@ struct ParkedPreviewTests {
         for offset in 1 ... 40 {
             let tile = f.tile.offsetBy(dx: 0, dy: CGFloat(offset) * 1.25)
             let moved = try #require(parks.movePreviews([10: tile], session: key)[10])
+            #expect(parks.movedPreviewMatches(10, session: key))
+            #expect(!parks.movedPreviewMatches(10, session: UUID()))
             #expect(moved.previousTarget == previous.target)
             #expect(moved.target.midY == previous.target.midY + 1.25)
             #expect(f.visible)

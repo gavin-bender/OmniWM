@@ -397,7 +397,10 @@ extension OverviewInputHandler {
         guard !suppressed else { return }
         let zoom = event.modifiers.contains([.option, .shift])
         let immediate = event.isPrecise || zoom || PreviewCaptureMode.current.usesRealWindows
-        if projection.handleScroll(event, on: monitorId) || immediate {
+        let changed = projection.handleScroll(event, on: monitorId)
+        if !zoom, event.dominantAxis == .vertical, case .open = state,
+           windowSession.applyVerticalScroll(on: monitorId) { return }
+        if changed || immediate {
             updateWindowDisplays(update: immediate ? .immediate : .viewport, on: zoom ? nil : monitorId)
         }
     }

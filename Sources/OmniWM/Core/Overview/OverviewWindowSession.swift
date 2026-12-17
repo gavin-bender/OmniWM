@@ -204,6 +204,14 @@ final class OverviewWindowSession {
         windowsByDisplayId.removeAll(keepingCapacity: true)
     }
 
+    // Only the originating display moved. Its snapshot, search, selection
+    // and other displays are unchanged, and no capture requests are needed.
+    func applyVerticalScroll(on monitorId: Monitor.ID) -> Bool {
+        guard let window = windowsByDisplayId[monitorId.displayId],
+              let offset = projection.layoutsByMonitor[monitorId]?.scrollOffset else { return false }
+        return window.applyVerticalScroll(offset)
+    }
+
     func updateWindowDisplays(
         state: OverviewState,
         palette: OverviewRenderPalette? = nil,
