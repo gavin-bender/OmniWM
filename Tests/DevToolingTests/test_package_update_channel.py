@@ -21,6 +21,8 @@ class PackageUpdateChannelTests(unittest.TestCase):
         scripts = self.root / "Scripts"
         scripts.mkdir()
         shutil.copy2(SOURCE / "Scripts/package-app.sh", scripts / "package-app.sh")
+        self.command(scripts / "package-power-helper.sh", "exit 0\n")
+        self.command(scripts / "package-beacon.sh", "echo 'unexpected Beacon build' >&2; exit 1\n")
         self.command(scripts / "ghostty-preflight.sh", 'printf "%s\\n" "$OMNIWM_TEST_ROOT/lib"\n')
         (scripts / "localization.py").write_text("raise SystemExit(0)\n")
         tools = self.root / "tools"
@@ -70,6 +72,22 @@ class PackageUpdateChannelTests(unittest.TestCase):
     def packaged_info(self):
         with (self.root / "dist/OmniWM.app/Contents/Info.plist").open("rb") as handle:
             return plistlib.load(handle)
+
+    def test_make_run_includes_beacon_in_dev(self):
+        for name in ("Makefile", "Scripts/dev-tools.env", "Scripts/omniwm-dev.sh"):
+            shutil.copy2(SOURCE / name, self.root / name)
+        self.command(self.root / "Scripts/package-beacon.sh",
+                     'test "$2" = "-"\nmkdir -p "$1/Contents/Helpers/Beacon.app"\n')
+        for name in ("security", "pgrep"):
+            self.command(self.root / "tools" / name, "exit 1\n")
+        for name in ("osascript", "open"):
+            self.command(self.root / "tools" / name, "exit 0\n")
+        install = self.root / "Applications"
+        env = dict(self.environment, OMNIWM_DEV_INSTALL_DIR=str(install), OMNIWM_DEV_APP_NAME="OmniWM Dev",
+                   XDG_CONFIG_HOME=str(self.root / "config"))
+        result = subprocess.run(["/usr/bin/make", "run"], cwd=self.root, env=env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((install / "OmniWM Dev.app/Contents/Helpers/Beacon.app").is_dir())
 
     def test_canary_identity_is_embedded_before_signing_without_changing_stable_version(self):
         result = self.package(CANARY_TAG)

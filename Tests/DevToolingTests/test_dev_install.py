@@ -56,6 +56,20 @@ class DevInstallTests(unittest.TestCase):
             check=False,
         )
 
+    def test_packaging_failure_keeps_the_running_installation(self):
+        self.dev_app.mkdir(parents=True)
+        previous_build = self.dev_app / "previous-build"
+        previous_build.write_text("installed")
+        self.write_command(self.root / "Scripts/package-app.sh", "exit 1\n")
+        self.write_command(self.root / "tools/osascript", 'touch "$OMNIWM_TEST_ROOT/quit-requested"\n')
+
+        result = self.install()
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / "quit-requested").exists())
+        self.assertEqual(previous_build.read_text(), "installed")
+        self.assertFalse((self.root / "opened").exists())
+
     def test_shutdown_timeout_preserves_installation_and_settings(self):
         self.dev_app.mkdir(parents=True)
         previous_build = self.dev_app / "previous-build"

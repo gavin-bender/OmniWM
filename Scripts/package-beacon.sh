@@ -1,28 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Dev builds can include the adjacent Beacon fork. Keep regular builds
-# independent of that checkout and keep its preferences in its own domain.
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-source_dir="${OMNIWM_BEACON_SOURCE:-$root/../vorssaint-utils}"
 app="$1/Contents/Helpers/Beacon.app"
 # A staged bundle may have been built on a different machine. Always apply
 # host privacy descriptions and signatures even without the source checkout.
 if [[ "${3:-}" != "--sign-staged" ]]; then
-  if [[ "${OMNIWM_BEACON_SOURCE:-}" == "off" ]]; then
-    exit 0
-  fi
+  case "${OMNIWM_BEACON_SOURCE:-}" in
+    off) exit 0 ;;
+    "") exec python3 "$root/Scripts/build-beacon.py" "$1" "$2" ;;
+  esac
+  source_dir="$OMNIWM_BEACON_SOURCE"
   if [[ ! -f "$source_dir/Sources/Vorssaint/Services/CommandBar/BeaconWorkspaceLaunch.swift" ]]; then
-    if [[ -n "${OMNIWM_BEACON_SOURCE:-}" ]]; then
-      echo "OMNIWM_BEACON_SOURCE must point to the Beacon fork of vorssaint-utils" >&2
-      exit 1
-    fi
-    echo "No adjacent Beacon checkout. Skipping the optional launcher."
-    exit 0
+    echo "OMNIWM_BEACON_SOURCE must point to the Beacon fork of vorssaint-utils" >&2
+    exit 1
   fi
+  revision="$(git -C "$source_dir" rev-parse HEAD 2>/dev/null || echo unknown)"
+  echo "Building Beacon from local override $source_dir ($revision)"
   (cd "$source_dir" && zsh ./build.sh --beacon)
   mkdir -p "$(dirname "$app")"
   ditto --noextattr --noqtn "$source_dir/build/stage.noindex/Beacon.app" "$app"
+  plutil -replace OMNIWMBeaconGitHash -string "local-$revision" "$1/Contents/Info.plist"
 fi
 # macOS may attribute a directly launched helper's permissions to its host.
 # These descriptions belong only in Dev builds that include the island.
