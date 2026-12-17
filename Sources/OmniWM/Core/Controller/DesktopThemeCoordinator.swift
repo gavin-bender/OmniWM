@@ -35,6 +35,12 @@ final class DesktopThemeCoordinator {
     private var observations = Set<AnyCancellable>()
     private var wallpapers = DisplayWallpapers()
     private let wallpaperPlayback = DesktopWallpaperPlayback()
+    private let musicPanels = MusicWallpaperPanels()
+    private var music: MusicWallpaperPlayback?
+    private var lyricSubscription: MediaController.Subscription?
+    private var kaset = KasetSettings()
+    private var musicDisplays = Set<CGDirectDisplayID>()
+    private var sessionInactive = false
     private var displaysAsleep = false
     private let writes = SelectionWrites()
     private var needsIntegrationRefresh = false
@@ -42,6 +48,9 @@ final class DesktopThemeCoordinator {
     func start(controller: WMController) {
         guard self.controller == nil else { return }
         self.controller = controller
+        music = MusicWallpaperPlayback(media: controller.mediaController) { [weak self] in
+            self?.presentWallpapers()
+        }
         for (center, name) in [
             (NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification),
             (NSWorkspace.shared.notificationCenter, NSWorkspace.activeSpaceDidChangeNotification),
@@ -59,13 +68,32 @@ final class DesktopThemeCoordinator {
                 Task { @MainActor in
                     guard let self else { return }
                     self.displaysAsleep = asleep
-                    if asleep { self.wallpaperPlayback.stop() }
+                    if asleep { self.refreshWallpaperPlayback() }
                     else { self.reconcileDisplays() }
                 }
             }.store(in: &observations)
         }
+        for (name, inactive) in [
+            (NSWorkspace.sessionDidResignActiveNotification, true),
+            (NSWorkspace.sessionDidBecomeActiveNotification, false)
+        ] {
+            workspace.publisher(for: name).sink { [weak self] _ in
+                Task { @MainActor in
+                    self?.sessionInactive = inactive
+                    self?.refreshWallpaperPlayback()
+                }
+            }.store(in: &observations)
+        }
+        workspace.publisher(for: NSWorkspace.didTerminateApplicationNotification).sink { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            let pid = app.processIdentifier
+            Task { @MainActor in self?.music?.ownerExited(pid) }
+        }.store(in: &observations)
         workspace.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification).sink { [weak self] _ in
             Task { @MainActor in self?.refreshWallpaperPlayback() }
+        }.store(in: &observations)
+        NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).sink { [weak self] _ in
+            Task { @MainActor in self?.presentWallpapers() }
         }.store(in: &observations)
         configurationChanged(controller.workspaceBarManager.commandPaletteConfig)
     }
@@ -105,6 +133,11 @@ final class DesktopThemeCoordinator {
 
     func configurationChanged(_ config: ShellConfig) {
         guard let controller, writes.isIdle else { return }
+        if kaset != config.kaset {
+            kaset = config.kaset
+            if controller.hasStartedServices { configureLockScreenMedia() }
+            refreshWallpaperPlayback()
+        }
         let next = Selection(config)
         if next == nil { controller.updateDesktopThemeSystemColors(theme: nil, isDark: false) }
         guard next != selection else { return }
@@ -113,7 +146,7 @@ final class DesktopThemeCoordinator {
         controller.updateDesktopThemeBorder(name: next?.name, gradient: next?.theme.borderGradient)
         if next == nil {
             wallpapers = DisplayWallpapers()
-            wallpaperPlayback.stop()
+            refreshWallpaperPlayback()
             controller.updateDesktopThemeQuake(theme: nil)
             controller.clearDesktopThemeApps()
         } else {
@@ -150,23 +183,118 @@ final class DesktopThemeCoordinator {
     }
 
     private func reconcileDisplays() {
-        guard writes.isIdle, let selection else { return }
-        appearanceChanged()
-        applyWallpaper(selection.wallpapers.url(isDark: AppThemeService.liveSystemIsDark()), checkCurrent: true)
+        if writes.isIdle, let selection {
+            appearanceChanged()
+            applyWallpaper(selection.wallpapers.url(isDark: AppThemeService.liveSystemIsDark()), checkCurrent: true)
+        }
         refreshWallpaperPlayback()
     }
 
+    func configureLockScreenMedia() {
+        guard let controller else { return }
+        if kaset.lockScreen || LockScreenMediaController.enabled {
+            let appearance = kaset.lockScreen ? kaset.lock : KasetSettings.LockAppearance(player: .details)
+            if let card = controller.lockScreenMedia {
+                card.configure(appearance)
+            } else {
+                let card = LockScreenMediaController(
+                    media: controller.mediaController, appearance: appearance, lyrics: controller.workspaceBarManager.lyrics
+                )
+                controller.lockScreenMedia = card
+                card.start(locked: controller.isLockScreenActive)
+            }
+        } else {
+            controller.lockScreenMedia?.stop()
+            controller.lockScreenMedia = nil
+        }
+    }
+
+    func musicWallpaper(for display: CGDirectDisplayID) -> CGImage? {
+        musicPanels.image(for: display)
+    }
+
+    private var canPresent: Bool {
+        guard let controller else { return false }
+        return controller.hasStartedServices && !controller.isLockScreenActive && !displaysAsleep && !sessionInactive
+    }
+
+    func lyricsPermissionChanged() {
+        updateLyrics()
+        controller?.lockScreenMedia?.lyricsPermissionChanged()
+    }
+
+    private func updateLyrics() {
+        guard let controller else { return }
+        let manager = controller.workspaceBarManager
+        guard kaset.lockScreen, kaset.lock.showsLyrics, canPresent, manager.shellPermissions.access(.lyrics) == .ok
+        else {
+            lyricSubscription?.cancel()
+            lyricSubscription = nil
+            manager.lyrics.prefetch(nil)
+            return
+        }
+        let media = controller.mediaController
+        if lyricSubscription == nil {
+            lyricSubscription = media.subscribe { [weak self] item in self?.prefetchLyrics(item) }
+        }
+        prefetchLyrics(media.media)
+    }
+
+    private func prefetchLyrics(_ item: ShellMedia?) {
+        guard let controller else { return }
+        let lyrics = controller.workspaceBarManager.lyrics
+        guard let item, item.playing, controller.mediaController.kasetOwner(of: item) != nil,
+              canPresent, LockScreenObserver.currentSessionScreenIsLocked() == false else {
+            lyrics.prefetch(nil)
+            return
+        }
+        lyrics.prefetch(ShellLyricsTrack(item))
+    }
+
     func refreshWallpaperPlayback() {
+        updateLyrics()
+        musicDisplays = canPresent && kaset.desktop ? Set(Monitor.current().filter(kaset.includes).map(\.displayId)) : []
+        music?.update(enabled: !musicDisplays.isEmpty, style: kaset.style)
+        presentWallpapers()
+    }
+
+    private func presentWallpapers() {
+        guard let controller else { return }
+        let screens = NSScreen.screens
+        let targets = music?.image == nil ? [] : musicDisplays
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let animations = controller.motionPolicy.animationsEnabled && !reduceMotion
+        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        let moving = !targets.isEmpty && canPresent && MusicGradientMotion.enabled(
+            settings: kaset, playing: music?.playing == true, animations: animations, lowPower: lowPower
+        )
+        let changed = musicPanels.update(
+            image: music?.image, screens: screens.filter { $0.displayId.map(targets.contains) == true },
+            animated: canPresent && kaset.desktop && animations && !lowPower, moving: moving
+        )
+        let spectrum = controller.workspaceBarManager.spectrum
+        if moving, kaset.reactive, AudioCapturePermission.status == .granted,
+           LockScreenObserver.currentSessionScreenIsLocked() == false {
+            spectrum.setWallpaperListener { [weak musicPanels] level in musicPanels?.pulse(level) }
+        } else {
+            spectrum.setWallpaperListener(nil)
+            musicPanels.pulse(0)
+        }
+        for display in changed {
+            controller.workspaceBarManager.wallpaperDidChange(on: display, to: nil)
+        }
+        if !changed.isEmpty { controller.windowActionHandlerStorage?.refreshOverviewWallpaper() }
         let dark = AppThemeService.liveSystemIsDark()
-        guard let controller, !controller.isLockScreenActive, !displaysAsleep,
-              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+        guard canPresent, !reduceMotion,
               let wallpaper = selection?.wallpapers.url(isDark: dark),
               let motion = selection?.wallpapers.motion(isDark: dark)
         else {
             wallpaperPlayback.stop()
             return
         }
-        wallpaperPlayback.show(wallpaper: wallpaper, motion: motion, on: NSScreen.screens)
+        let remaining = screens.filter { $0.displayId.map(targets.contains) != true }
+        if remaining.isEmpty { wallpaperPlayback.stop() }
+        else { wallpaperPlayback.show(wallpaper: wallpaper, motion: motion, on: remaining) }
     }
 
     // An earlier shell write can finish after another theme is picked. Only the final save publishes.

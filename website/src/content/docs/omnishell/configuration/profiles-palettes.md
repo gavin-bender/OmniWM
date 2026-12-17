@@ -116,6 +116,43 @@ Each `[borderGradient]` entry takes two colors in start-to-end order. A color ca
 
 With window borders enabled, the active desktop theme supplies the gradient. Your border settings control its direction, width, and glow. A glow without a custom color follows the gradient. During a keyboard mode, its indicator colors take priority. Choosing **Follow macOS** or **Wallpaper Colors** restores your saved border style.
 
+### Kaset music wallpaper and Lock Screen
+
+Open **Settings → Styles & Widgets → Music…** next to the palette picker. Try **Blurred Cover** or **Palette Gradient** with the sample artwork. Turn on the desktop wallpaper, the Lock Screen card, or both and click **Save**. Each profile starts with both off. A downloaded style cannot enable them.
+
+While Kaset plays a song with artwork, OmniWM shows the music wallpaper behind desktop icons. It works with any palette and leaves the saved macOS wallpaper and app colors alone. Clear **All Displays** to choose individual screens. Cozy’s animation pauses only where the artwork appears. Pausing a song holds the artwork for three seconds. Stopping playback or quitting Kaset reveals your current desktop. Reduce Motion disables the fades.
+
+In **Music… → Desktop**, choose **Palette Gradient** and turn on **Animate gradient** to let the album colors drift. Motion pauses when you pause playback, lock the Mac, switch users or put the display to sleep. Reduce Motion, Low Power Mode and disabling OmniWM animations also keep the gradient still.
+
+To make the gradient respond to sound, click **Allow System Audio…** if prompted, then turn on **React to system audio**. OmniWM processes sound levels locally. Other apps’ audio can affect the gradient. The wallpaper stops listening when motion stops. Without access, the animation continues without reacting to sound. You can review access in **System Settings → Privacy & Security → Screen & System Audio Recording**.
+
+In **Music… → Lock Screen**, switch between **Idle** and **Playing** to preview the card before saving. Choose the built-in display or one external display. If the selected screen is mirrored, disconnected or too small, the card stays hidden. It never switches to another display.
+
+**Cover Only** is the default. Choose **Track Details** to include the song, artist, playback state and progress. Anyone looking at that screen can see the content you choose. **Hidden** removes the player and leaves any chosen background. A narrow screen can show just the cover instead of the full card.
+
+Under **Track Details**, turn on **Show synced lyrics** to show the current line to anyone who can see the card. This requires **Network Permissions → Lyrics**. While unlocked, OmniWM looks up lyrics on LRCLIB using the title, artist and available album and duration, even without a lyrics widget. While locked, the card uses only lines already in memory. If you skip to a song without cached lyrics, the track details stay visible without a lyric line.
+
+Choose **Twilight**, **Lagoon** or a local JPEG, PNG, HEIC or TIFF of up to 32 MB as the idle background. This works even with Kaset closed. Choose **Blurred Cover** or **Palette Gradient** under **While playing** to replace the idle background while Kaset plays a song with artwork. Pausing restores the idle background.
+
+Backgrounds fill the compact card in the upper left. The larger layout is available for preview in Settings. The locked card accepts no input. Use the Mac’s media keys for playback and unlock normally.
+
+In your own `shell.toml`, replace `default` with the profile name. The editor saves display identifiers in `displays` when you choose specific screens. Omit that key to include all displays, including new ones.
+
+```toml
+[profiles.default.kaset]
+desktop = true
+style = "blur" # or "gradient"
+animate = false # desktop gradient only
+reactive = false # requires animation and system audio access
+lockScreen = false
+lockPlayer = "cover" # hidden, cover or details
+lockLyrics = false # requires details and lyrics permission
+lockBackground = "lagoon" # system, twilight, lagoon or image
+lockMusic = "gradient" # blur or gradient. Omit to keep the idle background.
+```
+
+The image picker saves an absolute path in `lockImage`. The display picker stores an external display’s UUID in `lockDisplay`. Omit `lockDisplay` to use the built-in screen.
+
 ### Wallpaper palette
 
 `theme = "wallpaper"` makes the palette from the main display's wallpaper, Material 3 style, and `scheme` picks how: `tonalSpot` (the default), `content`, `vibrant`, `expressive`, `fidelity`, `fruitSalad`, `rainbow`, `neutral` or `monochrome`; **Settings > Styles & Widgets > Palette** and `omniwmctl shell theme wallpaper <scheme>` set both. OmniWM writes it to `themes/wallpaper.toml` and makes it again when the wallpaper, the Space or the displays change. A still image wallpaper is read from its file, so the palette matches it as soon as it is set. An Aerial is read from the thumbnail macOS keeps for it, and if there is none, from what it shows on screen; when neither can be read the palette keeps its colors. Dynamic wallpapers and live wallpaper apps that draw at the desktop level like [Pixeldish](https://github.com/dappermint/pixeldish), are read from what they show on screen. OmniWM also looks at the main display's wallpaper once a minute, so a wallpaper that changes on its own, like a shuffled folder or a live wallpaper app, gets its palette within a minute.

@@ -19,7 +19,8 @@ final class ShellResources {
     let calendar: CalendarController?
     let ringtonePlayer = ShellRingtonePlayer()
     let ambientPlayer = ShellAmbientPlayer()
-    let devices = ShellDevices()
+    let devices: ShellDevices
+    let lyrics: LyricsController?
     let notifications: ShellNotificationsController
     var resourceImages: ShellResourceImages?
     let keepAwake: @MainActor (ShellAwakeCommand) -> Void
@@ -47,6 +48,8 @@ final class ShellResources {
         appVolumes: AppVolumeMixer? = nil,
         media: MediaController? = nil,
         calendar: CalendarController? = nil,
+        spectrum: AudioSpectrumMonitor = AudioSpectrumMonitor(),
+        lyrics: LyricsController? = nil,
         notifications: ShellNotificationsController? = nil,
         windowIcon: @escaping @MainActor (String) -> NSImage? = { _ in nil },
         processIcon: @escaping @MainActor (pid_t) -> NSImage? = { NSRunningApplication(processIdentifier: $0)?.icon },
@@ -57,6 +60,8 @@ final class ShellResources {
         self.appVolumes = appVolumes
         self.media = media
         self.calendar = calendar
+        devices = ShellDevices(spectrum: spectrum)
+        self.lyrics = lyrics
         self.notifications = notifications ?? ShellNotificationsController()
         self.windowIcon = windowIcon
         self.processIcon = processIcon

@@ -34,11 +34,15 @@ final class WMController {
     let secureInputMonitor = SecureInputMonitor()
     let secureInputIndicator = SecureInputIndicatorController()
     let lockScreenObserver = LockScreenObserver()
+    @ObservationIgnored var lockScreenMedia: LockScreenMediaController?
     var isLockScreenActive: Bool = false {
         didSet {
             guard oldValue != isLockScreenActive else { return }
+            // Overlap subscriptions during both handoffs so the adapter keeps its snapshot.
+            if isLockScreenActive { lockScreenMedia?.setLocked(true) }
             workspaceBarManager.setShellLocked(isLockScreenActive)
             desktopThemes.refreshWallpaperPlayback()
+            if !isLockScreenActive { lockScreenMedia?.setLocked(false) }
             publishPointerEdgeTopology()
             if isLockScreenActive {
                 workspaceAutoNamingCoordinatorStorage?.suspend()

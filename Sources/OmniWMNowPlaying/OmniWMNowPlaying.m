@@ -161,6 +161,11 @@ static void stop_playback(void) {
 }
 
 static void perform(NSString *line) {
+    if ([line isEqualToString:@"snapshot"]) {
+        lastLine = nil;
+        emit();
+        return;
+    }
     if ([line isEqualToString:@"stop"]) {
         stop_playback();
         return;

@@ -197,6 +197,8 @@ final class ServiceLifecycleManager {
 
         controller.spaceTracker.start()
         startLockScreenObserver()
+        controller.desktopThemes.configureLockScreenMedia()
+        controller.desktopThemes.refreshWallpaperPlayback()
         controller.shellAppWindowManager.reconcileManagementResume()
         controller.shellAppWindowManager.admitPendingSettingsWindow()
         performStartupRefresh()
@@ -255,6 +257,7 @@ final class ServiceLifecycleManager {
         }
         controller.lockScreenObserver.start()
         let isLockScreenActive = controller.lockScreenObserver.isFrontmostAppLockScreen()
+        controller.lockScreenMedia?.start(locked: isLockScreenActive)
         if isLockScreenActive {
             controller.isLockScreenActive = true
             controller.layoutRefreshController.suspendForLockScreen()
@@ -344,6 +347,7 @@ final class ServiceLifecycleManager {
         }
         controller.layoutRefreshController.workspaceSwipe.cancelAll(reason: "service-stop")
         controller.hasStartedServices = false
+        controller.desktopThemes.refreshWallpaperPlayback()
         reconcileNativeNavigationGestures()
         let hostedRestorations = controller.shellAppWindowManager.prepareManagementStop()
         controller.updateWorkspaceBarNotificationBadgeSettings()
@@ -387,6 +391,8 @@ final class ServiceLifecycleManager {
 
         controller.secureInputMonitor.stop()
         controller.lockScreenObserver.stop()
+        controller.lockScreenMedia?.stop()
+        controller.lockScreenMedia = nil
         permissionCheckerTask?.cancel()
         permissionCheckerTask = nil
         controller.reconcileEnabledAndHotkeysState()

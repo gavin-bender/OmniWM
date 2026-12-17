@@ -148,6 +148,10 @@ final class WindowActionHandler {
         overviewControllerStorage?.updateSettings()
     }
 
+    func refreshOverviewWallpaper() {
+        overviewControllerStorage?.refreshWallpaper()
+    }
+
     func invalidateOverviewDeferredActionsForServiceStop() {
         overviewControllerStorage?.invalidateDeferredActionsForServiceStop()
     }

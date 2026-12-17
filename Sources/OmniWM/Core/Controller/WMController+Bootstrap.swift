@@ -81,6 +81,7 @@ extension WMController {
         motionPolicy.onAnimationsEnabledChange = { [weak self] in
             self?.layoutRefreshController.workspaceSwipe.syncAvailability()
             self?.workspaceBarManager.refreshShellShaders()
+            self?.desktopThemes.refreshWallpaperPlayback()
         }
     }
 

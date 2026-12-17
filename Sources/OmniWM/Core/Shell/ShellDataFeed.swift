@@ -90,6 +90,7 @@ final class ShellDataFeed {
 
     let appVolumes: AppVolumeMixer?
     let media: MediaController?
+    var mediaSubscription: MediaController.Subscription?
     let lyrics: LyricsController
     let calendar: CalendarController?
     let devices: ShellDevices?

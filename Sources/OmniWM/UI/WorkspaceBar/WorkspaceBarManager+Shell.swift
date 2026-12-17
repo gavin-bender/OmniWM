@@ -172,7 +172,7 @@ extension WorkspaceBarManager {
         ShellWidgetHost(
             configDirectory: configDirectory,
             configurationCoordinator: shellConfiguration,
-            resources: makeShellResources(),
+            resources: makeShellResources(forWidgets: true),
             focusPolicyEngine: controller?.focusPolicyEngine,
             sessionToken: shellSessionToken,
             permissions: shellPermissions,
@@ -209,12 +209,14 @@ extension WorkspaceBarManager {
         )
     }
 
-    func makeShellResources() -> ShellResources {
+    func makeShellResources(forWidgets: Bool = false) -> ShellResources {
         ShellResources(
             motion: motionPolicy,
             appVolumes: controller?.appVolumeMixer,
             media: controller?.mediaController,
             calendar: controller?.calendarController,
+            spectrum: forWidgets ? spectrum : AudioSpectrumMonitor(),
+            lyrics: forWidgets ? lyrics : nil,
             windowIcon: { [weak self] id in self?.browserFavicons.images[id] ?? self?.shellItemIcons[id] },
             iconOverride: { [weak self] bundleId in
                 self?.controller?.workspaceBarIconResolver.image(for: bundleId)
@@ -292,6 +294,7 @@ extension WorkspaceBarManager {
             managed: reloadingManagedPolicy ? ShellManagedPolicy.current() : nil
         ) else { return }
         shellHost?.permissionsChanged()
+        controller?.desktopThemes.lyricsPermissionChanged()
         controller?.shellAppWindowManager.permissionsChanged()
     }
 

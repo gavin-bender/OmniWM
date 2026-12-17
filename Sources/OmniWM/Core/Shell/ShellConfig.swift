@@ -38,6 +38,7 @@ struct ShellConfig: Equatable {
     var styleThemeName = "native"
     var theme = ShellTheme.native
     var desktopThemeName: String?
+    var kaset = KasetSettings()
     var themeWallpapers = DesktopThemeWallpapers()
     var wallpaperOverrides: [String: DesktopThemeWallpapers] = [:]
     var wallpaperScheme = ShellWallpaperScheme.tonalSpot
@@ -107,7 +108,7 @@ extension ShellConfig {
     private static let profileKeys: Set = [
         "theme", "desktopTheme", "themeWallpapers", "scheme", "leading", "center", "trailing", "priority", "widgets",
         "weather",
-        "hiddenBarWidget",
+        "hiddenBarWidget", "kaset",
         "systemStatsWidget", "drawer", "workspaceBar", "hiddenBar", "monitorBarOverrides", "island", "barShader"
     ]
     private static let themeKeys: Set = [
@@ -190,6 +191,7 @@ extension ShellConfig {
             config.desktopThemeName = name
         }
         config.wallpaperOverrides = DesktopThemeWallpapers.overrides(own["themeWallpapers"], problems: &problems)
+        config.kaset = KasetSettings.read(own["kaset"], problems: &problems)
         if let scheme = table["scheme"] {
             if case let .string(name) = scheme, let value = ShellWallpaperScheme(rawValue: name) {
                 config.wallpaperScheme = value

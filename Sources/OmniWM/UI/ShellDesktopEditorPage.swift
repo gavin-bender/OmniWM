@@ -131,6 +131,8 @@ struct ShellDesktopEditorPage: View {
                             }
                         }
                     }
+                    KasetSettingsPicker(editor: editor, config: snapshot.config)
+                        .id(snapshot.config.profile)
                     Text("Edits save to \(editor.configuration.styleTitle(editor.selectedStyle))")
                         .font(.caption).foregroundStyle(.secondary)
                 }

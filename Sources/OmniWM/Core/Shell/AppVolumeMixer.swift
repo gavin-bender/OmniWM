@@ -340,13 +340,6 @@ private struct AppAudioProcess {
     let name: String
     let playing: Bool
 
-    private typealias ResponsiblePID = @convention(c) (pid_t) -> pid_t
-
-    private static let responsiblePID: ResponsiblePID? = dlsym(
-        UnsafeMutableRawPointer(bitPattern: -2),
-        "responsibility_get_pid_responsible_for_pid"
-    ).map { unsafeBitCast($0, to: ResponsiblePID.self) }
-
     static var listAddress: AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyProcessObjectList,
@@ -374,9 +367,9 @@ private struct AppAudioProcess {
         return objects.prefix(Int(size) / MemoryLayout<AudioObjectID>.size).compactMap { object in
             var pid: pid_t = 0
             guard read(kAudioProcessPropertyPID, of: object, into: &pid), pid > 0, pid != own else { return nil }
-            let owner = responsiblePID?(pid) ?? pid
+            let owner = MediaProcessOwner.pid(for: pid)
             guard owner != own else { return nil }
-            let application = NSRunningApplication(processIdentifier: owner > 0 ? owner : pid)
+            let application = NSRunningApplication(processIdentifier: owner)
             guard let bundle = application?.bundleIdentifier ?? bundleID(of: object) else { return nil }
             var running: UInt32 = 0
             _ = read(kAudioProcessPropertyIsRunningOutput, of: object, into: &running)
