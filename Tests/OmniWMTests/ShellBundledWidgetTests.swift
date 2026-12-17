@@ -1565,7 +1565,7 @@ final class ShellBundledWidgetTests: XCTestCase {
         let variants = [full, full.filter { Self.essentials.contains($0.0) }]
         let tabs = [
             ("overview", "Control Center"), ("audio", "Audio"), ("media", "Media"), ("calendar", "Calendar"),
-            ("weather", "Weather"), ("system", "System"), ("unknown", "Control Center")
+            ("weather", "Weather"), ("system", "System"), ("apps", "Menu Bar Apps"), ("unknown", "Control Center")
         ]
         for (index, data) in variants.enumerated() {
             for (tab, title) in tabs {
@@ -1599,6 +1599,34 @@ final class ShellBundledWidgetTests: XCTestCase {
                 )
             }
         }
+    }
+
+    func testControlCenterMenuBarAppsRendersVisibleAndHiddenItemsOnce() throws {
+        let awake = ShellHiddenBarItem(
+            id: "com.example.awake#0", name: "Awake", image: "menu-bar-apps/awake", width: 24, height: 16
+        )
+        let mixer = ShellHiddenBarItem(
+            id: "com.example.mixer#0", name: "Sound Mixer", image: nil, width: 18, height: 18, opensNatively: true
+        )
+        let clips = ShellHiddenBarItem(
+            id: "com.example.clips#0", name: "Clipboard", image: nil, width: 18, height: 18
+        )
+        let apps = ShellMenuBarAppsData(loading: false, items: [awake, mixer], selected: awake.id)
+        let hidden = ShellHiddenBarData(enabled: true, available: true, items: [awake, clips])
+        let data = try fullData().filter { !["settings", "hiddenBar", "menuBarApps"].contains($0.0) } + [
+            ("settings", value { ShellServiceValue.object(["tab": .text("apps")]).write(to: &$0) }),
+            ("menuBarApps", value { apps.write(into: &$0) }),
+            ("hiddenBar", value { hidden.write(into: &$0) })
+        ]
+        try renderStyle("default", widget: "control-center", data: data, inspect: { view, nodes, text in
+            guard view == OMNI_VIEW_POPOUT else { return }
+            let commands = nodes.map { text.string($0.action) }.filter { $0.hasPrefix("menu-bar-apps open ") }
+            XCTAssertEqual(commands, [awake, mixer, clips].map { "menu-bar-apps open \($0.id)" })
+            XCTAssertEqual(ShellAction(commands.last ?? ""), .wm(.menuBarAppOpen(item: clips.id)))
+            let content = nodes.map { text.string($0.text) }
+            XCTAssertTrue(content.contains("arrow.up.right"))
+            XCTAssertTrue(content.contains("chevron.down"))
+        })
     }
 
     func testControlCenterShowsLogoLightBelowDarkModeWhenAvailable() throws {

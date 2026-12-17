@@ -18,6 +18,11 @@ struct MenuBarHideHold: Codable, Equatable {
 
 @MainActor
 final class MenuBarAutohideHold {
+    enum AccessSource {
+        case hiddenBar
+        case menuBarApps
+    }
+
     struct System {
         let preference: @MainActor () -> Bool?
         let apply: @MainActor (Bool?) -> Bool
@@ -64,7 +69,7 @@ final class MenuBarAutohideHold {
     private var request: Bool?
     private var deferredRequest: Bool?
     private var menuAccess = false
-    private var panelRequestsMenu = false
+    private var panelRequestsMenu: Set<AccessSource> = []
     private var modeRequestsMenu = false
 
     init(system: System = .live, runtimeState: RuntimeStateStore) {
@@ -99,15 +104,16 @@ final class MenuBarAutohideHold {
     }
 
     @discardableResult
-    func setMenuAccess(_ active: Bool) -> Bool {
-        panelRequestsMenu = active
+    func setMenuAccess(_ active: Bool, source: AccessSource = .hiddenBar) -> Bool {
+        if active { panelRequestsMenu.insert(source) }
+        else { panelRequestsMenu.remove(source) }
         let applied = reconcileMenuAccess()
-        if active, !applied { panelRequestsMenu = false }
+        if active, !applied { panelRequestsMenu.remove(source) }
         return applied
     }
 
     private func reconcileMenuAccess() -> Bool {
-        let active = panelRequestsMenu || modeRequestsMenu
+        let active = !panelRequestsMenu.isEmpty || modeRequestsMenu
         guard menuAccess != active else { return true }
         if active {
             let current = system.preference()

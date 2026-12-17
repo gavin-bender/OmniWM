@@ -24,6 +24,7 @@ struct ShellCommandOrigin {
     var widget: String?
     var command: String?
     var island = false
+    var anchorSource: ShellAnchorSource?
 }
 
 enum ShellRequest: Equatable, Sendable {
@@ -35,6 +36,7 @@ enum ShellRequest: Equatable, Sendable {
     case menu(MenuContent)
     case moveFocusedWindow(target: String)
     case hiddenBarActivate(item: String)
+    case menuBarAppOpen(item: String)
 
     init?(words: [String]) {
         if words == ["shell", "menu"] {
@@ -45,6 +47,8 @@ enum ShellRequest: Equatable, Sendable {
             self = .menu(.application)
         } else if words.count == 3, words[0] == "hidden-bar", words[1] == "activate" {
             self = .hiddenBarActivate(item: words[2])
+        } else if words.count == 3, words[0] == "menu-bar-apps", words[1] == "open" {
+            self = .menuBarAppOpen(item: words[2])
         } else if words.first == "window" {
             guard let request = IPCWindowRequest(actionWords: Array(words.dropFirst())) else { return nil }
             self = .window(request)
@@ -56,8 +60,11 @@ enum ShellRequest: Equatable, Sendable {
 }
 
 extension ShellRequest {
-    var isHiddenBarActivation: Bool {
-        if case .hiddenBarActivate = self { true } else { false }
+    var keepsPopoutOpen: Bool {
+        switch self {
+        case .hiddenBarActivate, .menuBarAppOpen: true
+        default: false
+        }
     }
 }
 
@@ -428,6 +435,7 @@ final class ShellWidgetHost {
     var closingDrawer: ShellEdgeDrawer?
     var drawerKeys: [String: ShellBarKey] = [:]
     var onBadgesDemandChange: (@MainActor (Bool) -> Void)?
+    var onMenuBarAppsDemand: (@MainActor (Bool) -> Void)?
     var onBadgeRefresh: (@MainActor () -> Void)?
     var onConfigChange: (@MainActor (ShellConfig) -> Void)?
     var onPaletteChange: (@MainActor (ShellTheme) -> Void)?

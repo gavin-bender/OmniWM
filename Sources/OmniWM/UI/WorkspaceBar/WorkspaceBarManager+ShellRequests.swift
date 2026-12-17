@@ -56,6 +56,11 @@ extension WorkspaceBarManager {
                 showHiddenBarMenu(key, origin: origin)
             }
             return
+        case let .menuBarAppOpen(item):
+            if let key = MenuBarItemKey(shellID: item) {
+                showMenuBarApp(key, origin: origin)
+            }
+            return
         case let .command(command): route = { $0.handle(command) }
         case let .window(window): route = { $0.handle(window) }
         }

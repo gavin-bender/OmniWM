@@ -42,7 +42,9 @@ final class ShellHiddenBarMenu {
         onProviderApprovals: @escaping ([ShellProviderApproval]) -> Void = { _ in },
         onSelect: @escaping (String) -> Void,
         onFailure: @escaping () -> Void,
-        onDismiss: (@MainActor @Sendable () -> Void)? = nil
+        onDismiss: (@MainActor @Sendable () -> Void)? = nil,
+        onCompanionDismiss: (@MainActor () -> Void)? = nil,
+        anchorSource: ShellAnchorSource? = nil
     ) {
         self.page = page
         self.parent = parent
@@ -54,16 +56,24 @@ final class ShellHiddenBarMenu {
         let visible = screen.visibleFrame
         let below = PopupAttachment(sourceFrame: anchor.frame, edge: .below).availableSize(in: visible)
         let above = PopupAttachment(sourceFrame: anchor.frame, edge: .above).availableSize(in: visible)
-        available = CGSize(width: below.width, height: max(below.height, above.height))
+        let width = onCompanionDismiss == nil ? below.width : min(252, below.width)
+        let dropdown = onCompanionDismiss.map { _ in Self.dropdownAttachment(to: anchor.frame, in: visible) }
+        available = CGSize(
+            width: width,
+            height: dropdown?.availableSize(in: visible).height ?? max(below.height, above.height)
+        )
         popout = ShellPopout(
             widget: "hidden-bar-menu",
             key: key,
             anchor: anchor,
+            source: anchorSource,
             screen: screen,
             resources: resources,
             directories: directories,
             tracksDismissal: onDismiss != nil,
             fitsAroundAnchor: true,
+            dropdownEdge: dropdown?.edge,
+            onDropdownAnchorLost: onCompanionDismiss,
             onDismiss: onDismiss ?? {}
         )
         popout.surface.focusAxis = .vertical
@@ -87,8 +97,21 @@ final class ShellHiddenBarMenu {
         update(page: page)
         mailbox.yield(.bars([key: ShellBarData()]))
         mailbox.yield(.popout(key, true))
-        parent?.setCompanion(popout)
-        installKeyboardForwarding()
+        let onEscape: (() -> Void)? = onCompanionDismiss.map { dismiss in
+            { [weak self] in
+                if let self, let back = self.page.backID { self.onSelect(back) }
+                else { dismiss() }
+            }
+        }
+        parent?.setCompanion(popout, onEscape: onEscape)
+        installInteractionMonitor(anchor: anchor.frame, source: anchorSource, onDismiss: onCompanionDismiss)
+    }
+
+    static func dropdownAttachment(to icon: CGRect, in visible: CGRect) -> PopupAttachment {
+        let below = PopupAttachment(sourceFrame: icon, edge: .below)
+        let above = PopupAttachment(sourceFrame: icon, edge: .above)
+        let roomBelow = below.availableSize(in: visible).height
+        return roomBelow >= 128 || roomBelow >= above.availableSize(in: visible).height ? below : above
     }
 
     private func startWorker(
@@ -234,8 +257,19 @@ final class ShellHiddenBarMenu {
         onSelect(id)
     }
 
-    private func installKeyboardForwarding() {
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+    private func installInteractionMonitor(anchor: CGRect, source: ShellAnchorSource?, onDismiss: (() -> Void)?) {
+        let events: NSEvent.EventTypeMask = onDismiss == nil
+            ? .keyDown : [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel]
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
+            if event.type != .keyDown {
+                let icon = source.flatMap { $0.surface?.liveAnchor(of: $0.element)?.frame } ?? anchor
+                if let parent = self?.parent, event.window === parent.panel,
+                   event.type == .scrollWheel || !icon.contains(parent.panel.convertPoint(toScreen: event.locationInWindow))
+                {
+                    onDismiss?()
+                }
+                return event
+            }
             guard let self, let parent, !closed, popout.panel.isVisible, parent.panel.isKeyWindow,
                   !parent.surface.hasFocusedTextInput, !popout.surface.hasFocusedTextInput,
                   popout.surface.handleKey(event.keyCode, shift: event.modifierFlags.contains(.shift))

@@ -1,12 +1,51 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
-struct ShellHiddenBarItem: Equatable, Sendable {
+struct ShellHiddenBarItem: Equatable, Sendable, ShellValueWritable {
     let id: String
     let name: String
     let image: String?
     let width: Double
     let height: Double
+    var opensNatively = false
+
+    func write(into writer: inout ShellValueWriter) {
+        writer.map(opensNatively ? 6 : 5)
+        writer.key("id")
+        writer.string(id)
+        writer.key("name")
+        writer.string(name)
+        writer.key("image")
+        image.map { writer.string($0) } ?? writer.null()
+        writer.key("w")
+        writer.number(width)
+        writer.key("h")
+        writer.number(height)
+        if opensNatively {
+            writer.key("opensNatively")
+            writer.bool(true)
+        }
+    }
+}
+
+struct ShellMenuBarAppsData: Equatable, Sendable, ShellValueWritable {
+    var loading = true
+    var trusted = true
+    var items: [ShellHiddenBarItem] = []
+    var selected: String?
+
+    func write(into writer: inout ShellValueWriter) {
+        writer.map(4)
+        writer.key("loading")
+        writer.bool(loading)
+        writer.key("trusted")
+        writer.bool(trusted)
+        writer.key("selected")
+        selected.map { writer.string($0) } ?? writer.null()
+        writer.key("items")
+        writer.array(items.count)
+        for item in items { item.write(into: &writer) }
+    }
 }
 
 struct ShellHiddenBarData: Equatable, Sendable {
@@ -44,23 +83,7 @@ struct ShellHiddenBarData: Equatable, Sendable {
         writer.number(rehide)
         writer.key("items")
         writer.array(items.count)
-        for item in items {
-            writer.map(5)
-            writer.key("id")
-            writer.string(item.id)
-            writer.key("name")
-            writer.string(item.name)
-            writer.key("image")
-            if let image = item.image {
-                writer.string(image)
-            } else {
-                writer.null()
-            }
-            writer.key("w")
-            writer.number(item.width)
-            writer.key("h")
-            writer.number(item.height)
-        }
+        for item in items { item.write(into: &writer) }
     }
 }
 

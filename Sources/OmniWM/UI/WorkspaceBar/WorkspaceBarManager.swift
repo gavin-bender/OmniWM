@@ -70,6 +70,7 @@ final class WorkspaceBarManager {
     var shellDrag = ShellDragState()
     var shellHiddenBarBitmaps: Set<String> = []
     var retiredShellHiddenBarBitmaps: Set<String> = []
+    let shellMenuBarApps = ShellMenuBarApps()
     var menuBarHold: MenuBarAutohideHold?
     let nativeMenuBarReveal = NativeMenuBarReveal()
     var monitorsYieldingToMenuBar: Set<Monitor.ID> = []

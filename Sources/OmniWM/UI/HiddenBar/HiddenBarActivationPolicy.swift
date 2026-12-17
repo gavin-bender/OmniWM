@@ -14,11 +14,19 @@ enum HiddenBarActivationPolicy {
         cachedItems: [ResolvedMenuBarItem]?,
         cachedIcons: [MenuBarItemKey: CapturedIcon],
         freshItems: [ResolvedMenuBarItem],
-        freshIcons: [MenuBarItemKey: CapturedIcon]
+        freshIcons: [MenuBarItemKey: CapturedIcon],
+        allowsChangingLabel: Bool = false
     ) -> ResolvedMenuBarItem? {
         guard let cachedItem = cachedItems?.first(where: { $0.key == key }) else { return nil }
         let cachedSameProcessItems = cachedItems?.filter { $0.pid == cachedItem.pid } ?? []
         let freshSameProcessItems = freshItems.filter { $0.pid == cachedItem.pid }
+        if allowsChangingLabel, cachedSameProcessItems.count == 1, freshSameProcessItems.count == 1,
+           cachedItem.semanticIdentity?.identifier == nil,
+           let item = freshSameProcessItems.first, item.semanticIdentity?.identifier == nil,
+           item.key.bundleID == cachedItem.key.bundleID
+        {
+            return item
+        }
         if let semanticIdentity = cachedItem.semanticIdentity {
             guard cachedSameProcessItems.count(where: { $0.semanticIdentity == semanticIdentity }) == 1 else {
                 return nil

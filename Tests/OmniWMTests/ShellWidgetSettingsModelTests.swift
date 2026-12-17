@@ -145,8 +145,9 @@ final class ShellWidgetSettingsModelTests: XCTestCase {
         XCTAssertEqual(controlCenter.options["tab"]?.defaultValue, .string("overview"))
         XCTAssertEqual(
             controlCenter.options["tab"]?.choices,
-            ["overview", "audio", "media", "calendar", "weather", "system"]
+            ["overview", "audio", "media", "calendar", "weather", "system", "apps"]
         )
+        XCTAssertEqual(ShellWidgetSettingsModel.title("apps", locale: Locale(identifier: "en")), "Menu Bar Apps")
         let launcher = try XCTUnwrap(ShellRootSettings.load("launcher", directories: [defaults]))
         XCTAssertNil(launcher.options["mode"]?.defaultValue)
         XCTAssertEqual(Set(launcher.options["mode"]?.choices ?? []), Set(CommandPaletteMode.allCases.map(\.rawValue)))

@@ -71,6 +71,19 @@ final class MenuBarItemService {
         return resolution
     }
 
+    func listItems(candidates: [MenuBarAppCandidate]) async -> MenuBarItemResolution {
+        guard !stopped, !candidates.isEmpty else { return .empty }
+        let epoch = self.epoch
+        nonisolated(unsafe) let worker = menuItemThread()
+        let jobs = inFlightJobs
+        let resolution = (try? await worker.runInLoop(timeout: .seconds(5)) { job in
+            jobs.insert(job)
+            defer { jobs.remove(job) }
+            return try MenuBarItemLocator.listItems(candidates: candidates, job: job)
+        }) ?? .empty
+        return isCurrent(epoch) ? resolution : .empty
+    }
+
     func activate(
         candidates: [MenuBarItemActivationCandidate],
         target: ResolvedMenuBarItem

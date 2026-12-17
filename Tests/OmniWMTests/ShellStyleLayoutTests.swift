@@ -3185,7 +3185,7 @@ final class ShellStyleLayoutTests: XCTestCase {
                             widget.text.string($0.help) == ShellLocalizer.string("Control Center", [])
                         }.first, profile)
                         let last = try XCTUnwrap(widget.surface.layout.core.elements {
-                            widget.text.string($0.help) == ShellLocalizer.string("System", [])
+                            widget.text.string($0.help) == ShellLocalizer.string("Menu Bar Apps", [])
                         }.first, profile)
                         let firstFrame = CGRect(widget.surface.layout.core.absoluteFrame(of: first))
                         let lastFrame = CGRect(widget.surface.layout.core.absoluteFrame(of: last))
@@ -3250,7 +3250,8 @@ final class ShellStyleLayoutTests: XCTestCase {
                 "weather",
                 [XCTUnwrap(weather.place), XCTUnwrap(weather.hours.first).label, XCTUnwrap(weather.days.first).label]
             ),
-            ("system", [label("CPU"), system.host.hostname])
+            ("system", [label("CPU"), system.host.hostname]),
+            ("apps", [label("Loading…")])
         ]
         for capsule in [false, true] {
             var bar = fixture(config, height: 40, vertical: false)

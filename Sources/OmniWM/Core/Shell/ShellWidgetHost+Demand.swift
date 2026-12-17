@@ -14,6 +14,7 @@ extension ShellWidgetHost {
             readers.append((deps, interval(of: state)))
         }
         feed?.setDemand(demand, cadence: ShellDataFeed.Cadence.of(readers))
+        onMenuBarAppsDemand?(demand & ShellDataKey.menuBarApps.bit != 0)
         publishTitleDemand(demand & Self.titleDemand != 0)
     }
 

@@ -20,11 +20,12 @@ final class HiddenBarClickForwarder {
         self.itemService = itemService
     }
 
-    func forward(to target: ResolvedMenuBarItem) async {
+    @discardableResult
+    func forward(to target: ResolvedMenuBarItem, fromMenuBarApps: Bool = false) async -> Bool {
         diagnosticTask?.cancel()
         diagnosticTask = nil
         diagnosticGeneration += 1
-        await run(target)
+        return await run(target, fromMenuBarApps: fromMenuBarApps)
     }
 
     func cancel() {
@@ -33,36 +34,49 @@ final class HiddenBarClickForwarder {
         diagnosticTask = nil
     }
 
-    private func run(_ target: ResolvedMenuBarItem) async {
+    private func run(_ target: ResolvedMenuBarItem, fromMenuBarApps: Bool) async -> Bool {
         let key = target.key
         let covered = Self.isCoveredByOwnWindow(CGPoint(x: target.bounds.midX, y: target.bounds.midY))
         let candidates: [MenuBarItemActivationCandidate] = NSWorkspace.shared.runningApplications.compactMap { app in
             guard app.bundleIdentifier == key.bundleID,
                   app.processIdentifier == target.pid
             else { return nil }
-            return Self.activationCandidate(
+            var candidate = Self.activationCandidate(
                 pid: app.processIdentifier,
                 covered: covered,
                 electron: Self.isElectronApp(app)
             )
+            if fromMenuBarApps {
+                candidate.allowsUnpositioned = true
+                candidate.verifiesClickTarget = true
+                candidate.allowsClick = candidate.allowsClick && !target.bounds.isEmpty && NSScreen.screens
+                    .contains { screen in
+                        MenuBarItemService.menuBarFrame(
+                            frame: screen.frame, visibleFrame: screen.visibleFrame,
+                            safeAreaTop: screen.safeAreaInsets.top, thickness: NSStatusBar.system.thickness
+                        ).contains(target.bounds)
+                    }
+            }
+            return candidate
         }
-        guard !candidates.isEmpty else { return }
+        guard !candidates.isEmpty else { return false }
 
         let activation = await itemService.activate(
             candidates: candidates,
             target: target
         )
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return false }
 
         switch activation {
         case .axPressed:
-            return
+            return true
         case let .clickFrame(frame):
-            await postClick(at: frame)
-            guard !Task.isCancelled else { return }
+            guard await postClick(at: frame), !Task.isCancelled else { return false }
             scheduleMenuOpenDiagnostic(bundleID: key.bundleID)
+            return true
         case .unavailable:
             FallbackFiringRecorder.shared.note(.ax, "hiddenBarLocateTimeout")
+            return false
         }
     }
 
@@ -99,10 +113,10 @@ final class HiddenBarClickForwarder {
         return FileManager.default.fileExists(atPath: framework.path)
     }
 
-    private func postClick(at frame: CGRect) async {
+    private func postClick(at frame: CGRect) async -> Bool {
         guard let source = CGEventSource(stateID: .hidSystemState) else {
             FallbackFiringRecorder.shared.note(.input, "hiddenBarClickSourceFailed")
-            return
+            return false
         }
         let clickPoint = CGPoint(x: frame.midX, y: frame.midY)
         guard let mouseDown = CGEvent(
@@ -117,7 +131,7 @@ final class HiddenBarClickForwarder {
             mouseButton: .left
         ) else {
             FallbackFiringRecorder.shared.note(.input, "hiddenBarClickEventFailed")
-            return
+            return false
         }
 
         for event in [mouseDown, mouseUp] {
@@ -125,18 +139,20 @@ final class HiddenBarClickForwarder {
         }
 
         let restorePoint = CGEvent(source: nil)?.location
+        defer {
+            if let restorePoint {
+                CGWarpMouseCursorPosition(restorePoint)
+                onCursorWarp?(ScreenCoordinateSpace.toAppKit(point: restorePoint))
+            }
+        }
         CGWarpMouseCursorPosition(clickPoint)
         onCursorWarp?(ScreenCoordinateSpace.toAppKit(point: clickPoint))
         try? await Task.sleep(for: Self.warpSettleDelay)
-        if !Task.isCancelled {
-            mouseDown.post(tap: .cghidEventTap)
-            mouseUp.post(tap: .cghidEventTap)
-            try? await Task.sleep(for: Self.cursorRestoreDelay)
-        }
-        if let restorePoint {
-            CGWarpMouseCursorPosition(restorePoint)
-            onCursorWarp?(ScreenCoordinateSpace.toAppKit(point: restorePoint))
-        }
+        guard !Task.isCancelled else { return false }
+        mouseDown.post(tap: .cghidEventTap)
+        mouseUp.post(tap: .cghidEventTap)
+        try? await Task.sleep(for: Self.cursorRestoreDelay)
+        return true
     }
 
     private func scheduleMenuOpenDiagnostic(bundleID: String) {

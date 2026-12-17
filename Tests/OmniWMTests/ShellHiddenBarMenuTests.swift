@@ -86,10 +86,79 @@ final class ShellHiddenBarMenuTests: XCTestCase {
             ShellPopout.fittedAttachment(
                 anchor: ShellAnchor(frame: bottom, level: .popUpMenu),
                 size: CGSize(width: 320, height: 200),
-                visibleFrame: visible
+                visibleFrame: visible,
+                prefersBelow: true
             ),
             PopupAttachment(sourceFrame: bottom, edge: .above)
         )
+        let lowerIcon = CGRect(x: 350, y: 300, width: 70, height: 68)
+        XCTAssertEqual(
+            ShellPopout.fittedAttachment(
+                anchor: ShellAnchor(frame: lowerIcon, level: .popUpMenu),
+                size: CGSize(width: 252, height: 200),
+                visibleFrame: visible,
+                prefersBelow: true
+            ),
+            PopupAttachment(sourceFrame: lowerIcon, edge: .below)
+        )
+    }
+
+    func testControlCenterDropdownKeepsItsEdgeWhenThePageGrows() {
+        let visible = CGRect(x: -1000, y: 40, width: 1000, height: 720)
+        let icon = CGRect(x: -120, y: 248, width: 68, height: 64)
+        let attachment = ShellHiddenBarMenu.dropdownAttachment(to: icon, in: visible)
+        XCTAssertEqual(attachment.edge, .below)
+        for height in [CGFloat(48), 640] {
+            let size = ShellPopout.fitted(CGSize(width: 252, height: height), attachment: attachment, visibleFrame: visible)
+            let frame = attachment.frame(size: size, visibleFrame: visible)
+            XCTAssertEqual(frame.maxY, icon.minY - PopupAttachment.gap)
+            XCTAssertTrue(frame.minX ... frame.maxX ~= icon.midX)
+            XCTAssertTrue(visible.contains(frame))
+        }
+        let lowIcon = CGRect(x: -120, y: 70, width: 68, height: 64)
+        XCTAssertEqual(ShellHiddenBarMenu.dropdownAttachment(to: lowIcon, in: visible).edge, .above)
+    }
+
+    func testControlCenterDropdownUsesLiveTilePositionOnTheNextPage() async throws {
+        executionTimeAllowance = failureBound
+        guard let screen = NSScreen.screens.first else { throw MissingTestPrerequisite("menu panels need a screen") }
+        let resources = ShellResources(motion: MotionPolicy(animationsEnabled: false))
+        let widget = try ShellRenderedWidget(name: "icons", source: """
+        function render(ctx) return ui.row{} end
+        function popout(ctx) return ui.box{ w = 64, h = 42, onClick = "open" } end
+        """)
+        let parent = makeParent(screen: screen, resources: resources)
+        _ = widget.renderPopout()
+        XCTAssertTrue(parent.apply(widget.output(OMNI_VIEW_POPOUT), text: widget.text))
+        defer { parent.close(animated: false) }
+        let tile = try XCTUnwrap(parent.surface.layout.core.elements { $0.action != 0 }.first)
+        let anchor = parent.surface.anchor(of: tile)
+        let (changes, changed) = boundedChanges()
+        let menu = ShellHiddenBarMenu(
+            page: HiddenBarMenuPage(title: nil, rows: [row("First")], backID: nil),
+            anchor: anchor,
+            parent: parent,
+            key: parent.key,
+            screen: screen,
+            resources: resources,
+            source: try source(),
+            directories: [],
+            onSelect: { _ in },
+            onFailure: { changed.yield() },
+            onCompanionDismiss: {},
+            anchorSource: ShellAnchorSource(surface: parent.surface, element: tile)
+        )
+        defer { menu.close() }
+        menu.popout.surface.onMove = { changed.yield() }
+        await changes.wait { menu.popout.panel.isVisible }
+        let original = parent.panel.frame.origin
+        parent.panel.setFrameOrigin(CGPoint(x: original.x + 48, y: original.y - 20))
+        let moved = parent.surface.anchor(of: tile)
+        menu.update(page: HiddenBarMenuPage(title: "Next", rows: [row("Second")], backID: "back"))
+        let expectedY = moved.frame.minY - PopupAttachment.gap
+        await changes.wait { abs(menu.popout.panel.frame.maxY - expectedY) < 1 }
+        XCTAssertEqual(menu.popout.panel.frame.maxY, expectedY, accuracy: 1)
+        XCTAssertEqual(menu.popout.panel.frame.midX, moved.frame.midX, accuracy: 1)
     }
 
     func testChildMenuKeepsParentRegisteredAndRejectsOldPageActions() async throws {

@@ -157,6 +157,12 @@ final class ShellDataFeed {
         publish()
     }
 
+    func setMenuBarApps(_ menuBarApps: ShellMenuBarAppsData) {
+        guard menuBarApps != data.menuBarApps else { return }
+        data.menuBarApps = menuBarApps
+        publish()
+    }
+
     func setBadges(_ labels: [String: String]) {
         guard labels != data.badges else { return }
         data.badges = labels

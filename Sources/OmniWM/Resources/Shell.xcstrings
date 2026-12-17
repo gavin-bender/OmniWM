@@ -1,6 +1,9 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Allow Accessibility access to show menu bar apps." : { "extractionState" : "manual" },
+    "Menu Bar Apps" : { "extractionState" : "manual" },
+    "No menu bar apps found" : { "extractionState" : "manual" },
     "Connected · Open" : { "extractionState" : "manual" },
     "Couldn’t join. Check your password or network profile in Wi-Fi Settings." : { "extractionState" : "manual" },
     "Couldn’t scan. Try refreshing." : { "extractionState" : "manual" },
