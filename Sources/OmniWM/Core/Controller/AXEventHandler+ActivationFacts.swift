@@ -77,6 +77,26 @@ extension AXEventHandler {
         requestDisposition: ActivationRequestDisposition,
         controller: WMController
     ) {
+        let manager = controller.workspaceManager
+        // A same-app popout can leave AX without a focused window for one observation.
+        // Recheck once before clearing a confirmed border owner.
+        if case .unrelatedNoRequest = requestDisposition,
+           facts.source == .focusedWindowChanged, facts.origin == .external,
+           manager.pendingFocusedToken == nil, manager.systemModalFocusToken == nil,
+           let borderToken = manager.borderFocusToken,
+           frontmostApplicationPIDProvider() == facts.pid,
+           manager.externalFocusIdentity?.pid == facts.pid
+               || managedWindowTokenUsingCachedIdentity(borderToken, matchesObservedPid: facts.pid),
+           handleAppActivation(
+               pid: facts.pid,
+               source: facts.source,
+               origin: .probe,
+               causalObservationGeneration: facts.observationGeneration,
+               callbackGeneration: facts.callbackGeneration
+           )
+        {
+            return
+        }
         controller.workspaceManager.setSystemModalFocus(nil)
         handleMissingFocusedWindow(
             pid: facts.pid,

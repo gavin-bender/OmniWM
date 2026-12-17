@@ -247,7 +247,7 @@ final class SurfaceReconciler {
             servicesStarted: world.hasStartedServices,
             workspaceManager: controller.workspaceManager
         )
-        var desired = SurfaceDerivation.derive(world: world)
+        var desired = SurfaceDerivation.derive(world: world, previousBorder: appliedScene.border)
         nativeFullscreenState.replaceDescriptors(desired.placeholders)
         desired.placeholders = desired.placeholders.map { descriptor in
             let previous = appliedScene.placeholders.first {
@@ -284,7 +284,7 @@ final class SurfaceReconciler {
         guard let controller else { return }
         let world = WorldView(controller: controller)
         let desiredBorder = world.hasStartedServices
-            ? SurfaceDerivation.deriveBorder(world: world)
+            ? SurfaceDerivation.deriveBorder(world: world, previous: appliedScene.border)
             : nil
         let outcome = borderApplier.apply(
             desiredBorder,

@@ -5,16 +5,16 @@ import CoreGraphics
 import Foundation
 
 enum SurfaceDerivation {
-    private enum BorderFramePolicy {
-        case complete
-        case animation(previous: DesiredBorderSurface?)
+    private struct BorderFramePolicy {
+        let previous: DesiredBorderSurface?
+        let allowsLiveBounds: Bool
     }
 
     @MainActor
-    static func derive(world: WorldView) -> DesiredSurfaceScene {
+    static func derive(world: WorldView, previousBorder: DesiredBorderSurface? = nil) -> DesiredSurfaceScene {
         guard world.hasStartedServices else { return .empty }
         return DesiredSurfaceScene(
-            border: deriveBorder(world: world),
+            border: deriveBorder(world: world, previous: previousBorder),
             tabRails: world.tabRailInfos(),
             tabRailStyle: world.tabRailStyle,
             placeholders: world.nativeFullscreenPlaceholders(),
@@ -61,8 +61,8 @@ enum SurfaceDerivation {
     }
 
     @MainActor
-    static func deriveBorder(world: WorldView) -> DesiredBorderSurface? {
-        deriveBorder(world: world, framePolicy: .complete)
+    static func deriveBorder(world: WorldView, previous: DesiredBorderSurface? = nil) -> DesiredBorderSurface? {
+        deriveBorder(world: world, framePolicy: BorderFramePolicy(previous: previous, allowsLiveBounds: true))
     }
 
     @MainActor
@@ -70,7 +70,7 @@ enum SurfaceDerivation {
         world: WorldView,
         previous: DesiredBorderSurface?
     ) -> DesiredBorderSurface? {
-        deriveBorder(world: world, framePolicy: .animation(previous: previous))
+        deriveBorder(world: world, framePolicy: BorderFramePolicy(previous: previous, allowsLiveBounds: false))
     }
 
     @MainActor
@@ -98,10 +98,13 @@ enum SurfaceDerivation {
             border.opacity = WorkspaceSwipeMotion.borderOpacity(at: progress, incoming: false)
             return border
         }
-        // Keep the current border until the incoming window has drawable geometry.
-        if let incoming = world.pendingAnimatedFocusToken, incoming != focused,
-           let border = deriveBorder(for: incoming, world: world, config: config, framePolicy: framePolicy) {
-            return border
+        if let request = world.pendingAnimatedFocusRequest, request.token != focused {
+            // Both passes wait for viewport geometry before handing the border to the pending window.
+            let focusPolicy = request.origin == .viewportSwipe
+                ? BorderFramePolicy(previous: framePolicy.previous, allowsLiveBounds: false) : framePolicy
+            if let border = deriveBorder(for: request.token, world: world, config: config, framePolicy: focusPolicy) {
+                return border
+            }
         }
         guard let focused else { return nil }
         return deriveBorder(for: focused, world: world, config: config, framePolicy: framePolicy)
@@ -159,18 +162,14 @@ enum SurfaceDerivation {
         world: WorldView,
         policy: BorderFramePolicy
     ) -> CGRect? {
-        switch policy {
-        case .complete:
-            if world.hasMotion(in: entry.workspaceId), let planned = world.cachedBorderFrame(for: entry) {
-                return planned
-            }
-            return world.borderFrame(for: entry)
-        case let .animation(previous):
+        if !policy.allowsLiveBounds || world.hasMotion(in: entry.workspaceId) {
             if let cached = world.cachedBorderFrame(for: entry) {
                 return cached
             }
-            guard previous?.token == entry.token else { return nil }
-            return previous?.frame
+            if let previous = policy.previous, previous.token == entry.token {
+                return previous.frame
+            }
         }
+        return policy.allowsLiveBounds ? world.borderFrame(for: entry) : nil
     }
 }

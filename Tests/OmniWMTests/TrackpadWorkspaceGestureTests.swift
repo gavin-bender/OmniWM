@@ -1618,12 +1618,22 @@ final class TrackpadWorkspaceGestureTests: XCTestCase {
         XCTAssertEqual(SurfaceDerivation.deriveAnimationBorder(world: world, previous: original)?.token, source)
 
         let incomingFrame = sourceFrame.offsetBy(dx: 735, dy: 0)
+        let fullWorld = WorldView(controller: controller, liveBoundsProvider: { windowId in
+            windowId == request.token.windowId ? incomingFrame.offsetBy(dx: 240, dy: 0) : sourceFrame
+        })
+        XCTAssertEqual(SurfaceDerivation.deriveBorder(world: fullWorld)?.token, source)
+
         controller.axManager.confirmFrameWrite(for: request.token.windowId, frame: incomingFrame)
         let incoming = try XCTUnwrap(SurfaceDerivation.deriveAnimationBorder(world: world, previous: original))
         XCTAssertEqual(incoming.token, request.token)
         XCTAssertEqual(incoming.frame, incomingFrame)
         XCTAssertTrue(incoming.isMoving)
         XCTAssertEqual(manager.nativeManagedFocusToken, source)
+        XCTAssertEqual(SurfaceDerivation.deriveBorder(world: fullWorld), incoming)
+
+        controller.axManager.invalidateAppliedFrame(for: request.token.windowId)
+        XCTAssertEqual(SurfaceDerivation.deriveBorder(world: fullWorld, previous: incoming), incoming)
+        XCTAssertEqual(SurfaceDerivation.deriveAnimationBorder(world: world, previous: incoming), incoming)
 
         let nextFrame = incomingFrame.offsetBy(dx: -35, dy: 0)
         controller.axManager.confirmFrameWrite(for: request.token.windowId, frame: nextFrame)

@@ -37,7 +37,7 @@ struct WorldView {
         controller.layoutRefreshController.workspaceSwipe.borderTransition()
     }
 
-    var pendingAnimatedFocusToken: WindowToken? {
+    var pendingAnimatedFocusRequest: ManagedFocusRequest? {
         let manager = controller.workspaceManager
         guard manager.pendingFocusedToken != nil,
               manager.nativeFocusOwner != .ownedSurface,
@@ -50,7 +50,7 @@ struct WorldView {
               ),
               manager.workspace(for: request.token) == request.workspaceId
         else { return nil }
-        return request.token
+        return request
     }
 
     func workspaceSlideFrame(for entry: WindowState) -> CGRect? {

@@ -655,6 +655,48 @@ final class ManagedFocusAdmissionTests: XCTestCase {
         XCTAssertNil(SurfaceDerivation.deriveBorder(world: world))
     }
 
+    func testMissingPopoutFocusPreservesParentBorderUntilOneRecheck() throws {
+        for resolvesToParent in [true, false] {
+            let fixture = try makeParentContinuityFixture(pid: 468_270)
+            let controller = fixture.controller
+            let manager = controller.workspaceManager
+            defer {
+                controller.factResolver.factProvider = nil
+                controller.hasStartedServices = false
+                controller.eventIntake.close()
+                controller.layoutRefreshController.resetState()
+            }
+            controller.eventIntake.open(sink: controller.eventInterpreter)
+            controller.hasStartedServices = true
+            let pid = fixture.child.pid
+            controller.axEventHandler.frontmostApplicationPIDProvider = { pid }
+            let world = parentContinuityWorld(fixture)
+            var borderTokensAtRead: [WindowToken?] = []
+            controller.factResolver.factProvider = { _ in
+                borderTokensAtRead.append(SurfaceDerivation.deriveBorder(world: world)?.token)
+                guard borderTokensAtRead.count == 2, resolvesToParent else { return nil }
+                return FocusedWindowFact(
+                    axRef: WindowAdmissionTestSupport.axRef(for: fixture.parent),
+                    isFullscreen: false,
+                    isSystemModalSurface: false
+                )
+            }
+
+            controller.axEventHandler.handleAppActivation(pid: fixture.child.pid, source: .focusedWindowChanged)
+            controller.eventIntake.drainNow()
+            controller.eventIntake.drainNow()
+
+            XCTAssertEqual(borderTokensAtRead, [fixture.parent, fixture.parent])
+            if resolvesToParent {
+                XCTAssertEqual(manager.nativeManagedFocusToken, fixture.parent)
+                XCTAssertEqual(SurfaceDerivation.deriveBorder(world: world)?.token, fixture.parent)
+            } else {
+                XCTAssertEqual(manager.nativeFocusOwner, .external(pid: fixture.child.pid, windowId: nil))
+                XCTAssertNil(SurfaceDerivation.deriveBorder(world: world))
+            }
+        }
+    }
+
     func testVerifiedParentContinuityRetainsSuppressionModalAndHiddenGates() throws {
         let suppressed = try makeParentContinuityFixture(pid: 468_210)
         suppressed.controller.workspaceManager.suppressFocusBorder(for: suppressed.parent)
