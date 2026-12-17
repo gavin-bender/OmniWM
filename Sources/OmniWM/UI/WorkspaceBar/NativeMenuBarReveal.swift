@@ -52,7 +52,7 @@ extension WorkspaceBarManager {
         nativeMenuBarReveal.start { [weak self] in
             guard let self, let controller = self.controller else { return }
             let pointer = controller.currentMouseLocation()
-            let needsWindows = !monitorsYieldingToMenuBar.isEmpty || nativeIslandMenuRevealMonitor != nil
+            let needsWindows = !monitorsYieldingToMenuBar.isEmpty || !nativeIslandMenuRevealDisplays.isEmpty
             var frames: [CGRect] = []
             var nativeIslandMenuIsOpen = false
             if needsWindows {
@@ -74,7 +74,8 @@ extension WorkspaceBarManager {
 
     private static func visibleNativeMenuBarFrames(in windows: [[String: Any]]) -> [CGRect] {
         let menuLevel = Int(CGWindowLevelForKey(.mainMenuWindow))
-        // WindowServer moves its menu window on-screen during a reveal, including touchscreen reveals.
+        // The Window Server menu tracks the visible surface. MenuBarAgent
+        // also leaves a status-level window on-screen while the menu is hidden.
         return windows.compactMap { window in
             guard window[kCGWindowLayer as String] as? Int == menuLevel,
                   window[kCGWindowOwnerName as String] as? String == "Window Server",
@@ -105,7 +106,8 @@ extension WorkspaceBarManager {
     func updateNativeMenuBarVisibility(
         pointer: CGPoint, monitors: [Monitor], nativeMenuFrames: [CGRect], nativeIslandMenuIsOpen: Bool = false
     ) {
-        let yieldingMonitors = monitors.filter { monitorsYieldingToMenuBar.contains($0.id) }
+        let trackedDisplays = monitorsYieldingToMenuBar.union(nativeIslandMenuRevealDisplays)
+        let yieldingMonitors = monitors.filter { trackedDisplays.contains($0.id) }
         var revealed = Set(yieldingMonitors.compactMap { monitor -> Monitor.ID? in
             let topEdge = CGRect(x: monitor.frame.minX, y: monitor.frame.maxY - 1, width: monitor.frame.width, height: 1)
             return nativeMenuFrames.contains { !$0.intersection(topEdge).isEmpty } ? monitor.id : nil

@@ -229,11 +229,12 @@ final class WorkspaceBarManagerTests: XCTestCase {
         let instance = try XCTUnwrap(manager.barsByMonitor[display.id])
         let panels = [instance.primary.panel, try XCTUnwrap(instance.secondary?.panel)]
         let nativeMenu = CGRect(x: 0, y: 1128, width: 1800, height: 54)
-        func sample(_ belowTop: CGFloat, monitors: [Monitor] = [], menuIsOpen: Bool = false) {
+        func sample(_ belowTop: CGFloat, monitors: [Monitor] = [], menuIsOpen: Bool = false,
+                    nativeMenuVisible: Bool = false) {
             manager.updateNativeMenuBarVisibility(
                 pointer: CGPoint(x: 20, y: display.frame.maxY - belowTop),
                 monitors: monitors.isEmpty ? [display] : monitors,
-                nativeMenuFrames: [nativeMenu], nativeIslandMenuIsOpen: menuIsOpen
+                nativeMenuFrames: nativeMenuVisible ? [nativeMenu] : [], nativeIslandMenuIsOpen: menuIsOpen
             )
         }
 
@@ -249,6 +250,11 @@ final class WorkspaceBarManagerTests: XCTestCase {
         XCTAssertFalse(panels.contains(where: \.isVisible))
         sample(120, menuIsOpen: true)
         XCTAssertFalse(panels.contains(where: \.isVisible))
+        sample(120)
+        XCTAssertTrue(panels.allSatisfy(\.isVisible))
+        sample(120, nativeMenuVisible: true)
+        XCTAssertFalse(panels.contains(where: \.isVisible),
+                       "The built-in bar yields even when macOS reveals its menu without an edge push")
         sample(120)
         XCTAssertTrue(panels.allSatisfy(\.isVisible))
     }
