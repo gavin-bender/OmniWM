@@ -7,6 +7,38 @@ import CoreGraphics
 import XCTest
 
 final class WindowSwitcherInputTests: XCTestCase {
+    @MainActor
+    func testRegisteredOptionShiftTabPassesThroughTabGroupAndWindowSwitcher() throws {
+        let center = HotkeyCenter()
+        let command = HotkeyCommand.workspace(.moveWorkspaceToNextMonitor)
+        center.updateBindings([
+            HotkeyBinding(
+                id: "moveWorkspaceToMonitor.next", command: command,
+                binding: KeyBinding(keyCode: UInt32(kVK_Tab), modifiers: UInt32(optionKey | shiftKey))
+            )
+        ], systemHyperTrigger: .none)
+        center.windowSwitcherEnabled = true
+        center.start()
+        defer { center.stop() }
+        XCTAssertTrue(center.carbonRegistrations.registeredCommands.contains(command))
+
+        let tab = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Tab), keyDown: true))
+        tab.flags = [.maskAlternate, .maskShift]
+        XCTAssertFalse(center.handleWindowSwitcherEvent(type: .keyDown, event: tab))
+        XCTAssertFalse(center.windowSwitcherInput.isActive)
+
+        center.cycleFocusedTabGroup = { _ in
+            XCTFail("The explicit binding should take precedence over the tab group")
+            return true
+        }
+        XCTAssertFalse(center.handleWindowSwitcherEvent(type: .keyDown, event: tab))
+
+        center.cycleFocusedTabGroup = nil
+        center.updateBindings([], systemHyperTrigger: .none)
+        XCTAssertTrue(center.handleWindowSwitcherEvent(type: .keyDown, event: tab))
+        XCTAssertTrue(center.windowSwitcherInput.isActive)
+    }
+
     func testCancellationSuppressesHeldTabAndAllowsNextPress() {
         var input = WindowSwitcherInput()
         XCTAssertEqual(key(&input, kVK_Tab).action, .begin(reverse: false, scope: .activeWorkspace))

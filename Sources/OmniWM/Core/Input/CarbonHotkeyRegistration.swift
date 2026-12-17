@@ -22,6 +22,12 @@ final class CarbonHotkeyRegistration {
         Set(idToRegistration.values.map(\.command))
     }
 
+    func containsBinding(keyCode: UInt32, rawFlags: UInt64) -> Bool {
+        idToRegistration.values.contains {
+            CommandHotkeyTapMatcher.matches($0.binding, keyCode: keyCode, rawFlags: rawFlags)
+        }
+    }
+
     func installEventHandler(center: HotkeyCenter) {
         var eventSpecs = [
             EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),

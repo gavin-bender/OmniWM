@@ -28,10 +28,13 @@ extension HotkeyCenter {
         }
         let modifiers = event.flags.intersection(WindowSwitcherInput.releaseModifiers)
         if type == .keyDown, keyCode == kVK_Tab, isRunning, !commandHotkeysSuspended,
-           keyboardModeInput.kind == .normal, !windowSwitcherInput.holdsKeyboard,
-           modifiers == .maskControl || modifiers == .maskAlternate {
+           keyboardModeInput.kind == .normal, !windowSwitcherInput.holdsKeyboard
+        {
             if suppressedHotkeyKeyCodes.contains(UInt32(keyCode)) { return true }
-            if cycleFocusedTabGroup?(event.flags.contains(.maskShift)) == true {
+            let reverse = event.flags.contains(.maskShift)
+            // Let a registered Shift-Tab chord override both implicit reverse actions.
+            if reverse, hasRegisteredTabBinding(rawFlags: event.flags.rawValue) { return false }
+            if (modifiers == .maskControl || modifiers == .maskAlternate), cycleFocusedTabGroup?(reverse) == true {
                 suppressedHotkeyKeyCodes.insert(UInt32(keyCode))
                 return true
             }
@@ -49,6 +52,14 @@ extension HotkeyCenter {
             DispatchQueue.main.async { [weak self] in self?.releaseWindowSwitcherTapIfIdle() }
         }
         return decision.consumed
+    }
+
+    private func hasRegisteredTabBinding(rawFlags: UInt64) -> Bool {
+        let keyCode = UInt32(kVK_Tab)
+        return carbonRegistrations.containsBinding(keyCode: keyCode, rawFlags: rawFlags)
+            || CommandHotkeyTapMatcher.match(
+                keyCode: keyCode, rawFlags: rawFlags, entries: sideSpecificDispatch
+            ) != nil
     }
 
     private var windowSwitcherMayReleaseTap: Bool {
