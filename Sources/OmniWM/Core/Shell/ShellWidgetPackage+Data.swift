@@ -20,7 +20,7 @@ extension ShellWidgetPackage {
 
     private func updateClock(
         _ instance: OpaquePointer,
-        _ next: borrowing ShellWidgetData,
+        _ next: ShellWidgetData,
         _ changed: UInt64
     ) {
         if changed & ShellDataKey.clock.bit != 0 {
@@ -56,7 +56,7 @@ extension ShellWidgetPackage {
 
     private func updateDevices(
         _ instance: OpaquePointer,
-        _ next: borrowing ShellWidgetData,
+        _ next: ShellWidgetData,
         _ changed: UInt64
     ) {
         if changed & ShellDataKey.battery.bit != 0 {
@@ -100,7 +100,7 @@ extension ShellWidgetPackage {
 
     private func updateAudio(
         _ instance: OpaquePointer,
-        _ next: borrowing ShellWidgetData,
+        _ next: ShellWidgetData,
         _ changed: UInt64
     ) {
         if changed & ShellDataKey.volume.bit != 0 {
@@ -142,7 +142,7 @@ extension ShellWidgetPackage {
 
     private func updateControls(
         _ instance: OpaquePointer,
-        _ next: borrowing ShellWidgetData,
+        _ next: ShellWidgetData,
         _ changed: UInt64
     ) {
         if changed & ShellDataKey.brightness.bit != 0 {
@@ -164,7 +164,7 @@ extension ShellWidgetPackage {
 
     private func updateServices(
         _ instance: OpaquePointer,
-        _ next: borrowing ShellWidgetData,
+        _ next: ShellWidgetData,
         _ changed: UInt64
     ) {
         updatePersonalServices(instance, next, changed)
@@ -196,7 +196,7 @@ extension ShellWidgetPackage {
 
     private func updatePersonalServices(
         _ instance: OpaquePointer,
-        _ next: borrowing ShellWidgetData,
+        _ next: ShellWidgetData,
         _ changed: UInt64
     ) {
         if changed & ShellDataKey.notifications.bit != 0 {
@@ -227,7 +227,7 @@ extension ShellWidgetPackage {
 
     private func updateDeviceSources(
         _ instance: OpaquePointer,
-        _ next: borrowing ShellWidgetData,
+        _ next: ShellWidgetData,
         _ changed: UInt64
     ) {
         updateNetworkSources(instance, next, changed)
@@ -278,7 +278,7 @@ extension ShellWidgetPackage {
 
     private func updateNetworkSources(
         _ instance: OpaquePointer,
-        _ next: borrowing ShellWidgetData,
+        _ next: ShellWidgetData,
         _ changed: UInt64
     ) {
         if changed & ShellDataKey.wifi.bit != 0 {
