@@ -6,6 +6,57 @@ import Testing
 @testable import OmniWM
 
 struct WindowSwitcherStageTests {
+    private func splitWallpaper() throws -> CGImage {
+        let context = try #require(CGContext(data: nil, width: 384, height: 96, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(gray: 0, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 192, height: 96))
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 192, y: 0, width: 192, height: 96))
+        return try #require(context.makeImage())
+    }
+
+    @Test func wallpaperBlurSoftensDetailAndPreservesOpaqueEdges() async throws {
+        let input = try splitWallpaper()
+        let image = await WindowSwitcherWallpaper.render(input, for: CGSize(width: 144, height: 96))
+        let result = try #require(image)
+        #expect(result.width == 144)
+        #expect(result.height == 96)
+        let context = try #require(CGContext(data: nil, width: 144, height: 96, bitsPerComponent: 8, bytesPerRow: 576,
+                                             space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(result, in: CGRect(x: 0, y: 0, width: 144, height: 96))
+        let pixels = try #require(context.data?.assumingMemoryBound(to: UInt8.self))
+        #expect(pixels[0] < 5)
+        #expect(pixels[143 * 4] > 250)
+        #expect(pixels[3] == 255)
+        #expect(pixels[144 * 96 * 4 - 1] == 255)
+        #expect(pixels[68 * 4] > 10)
+        #expect(pixels[76 * 4] < 250)
+    }
+
+    @MainActor @Test func wallpaperReuseAndFallback() async throws {
+        let wallpaper = WindowSwitcherWallpaper()
+        let source = try splitWallpaper()
+        let backdrop = CALayer()
+        backdrop.frame = CGRect(x: 0, y: 0, width: 160, height: 96)
+        wallpaper.apply(source, to: backdrop)
+        for _ in 0 ..< 100 where backdrop.sublayers == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let initial = try #require(backdrop.sublayers?.first?.contents)
+        let second = CALayer()
+        second.frame = backdrop.frame
+        wallpaper.apply(source, to: second)
+        let reused = try #require(second.sublayers?.first?.contents)
+        #expect((reused as AnyObject) === (initial as AnyObject))
+        let unavailable = CALayer()
+        unavailable.frame = backdrop.frame
+        wallpaper.apply(nil, to: unavailable)
+        #expect(unavailable.sublayers == nil)
+    }
+
     @Test func pageGeometry() {
         for size in [CGSize(width: 1440, height: 900), CGSize(width: 1024, height: 600),
                      CGSize(width: 1080, height: 1920), CGSize(width: 3440, height: 1440)] {

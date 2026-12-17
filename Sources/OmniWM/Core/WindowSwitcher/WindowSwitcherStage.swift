@@ -9,6 +9,7 @@ import QuartzCore
 final class WindowSwitcherStage: NSPanel {
     private let registry: OwnedWindowRegistry
     private let presenter: ParkedPreviewPresenter
+    private let wallpaper = WindowSwitcherWallpaper()
     private let canvas = NSView()
     private let counter = NSTextField(labelWithString: "")
     private var cards: [WindowSwitcherStageCard] = []
@@ -197,6 +198,9 @@ final class WindowSwitcherStage: NSPanel {
             glow.endPoint = CGPoint(x: point.x + 0.58, y: point.y + 0.74)
             glow.colors = [color.cgColor, color.withAlphaComponent(0).cgColor]
             gradient.addSublayer(glow)
+        }
+        if let display = NSScreen.screens.first(where: { $0.frame == frame })?.displayId {
+            wallpaper.apply(to: gradient, display: display)
         }
     }
 

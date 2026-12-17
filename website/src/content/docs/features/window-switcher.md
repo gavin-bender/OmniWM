@@ -55,6 +55,8 @@ Visible Workspaces and All Workspaces include the workspace name on each card. H
 
 Tap either shortcut to switch immediately. Holding the modifier opens a full-display grid on the interaction monitor. It shows up to 12 windows per page. Scroll to change pages or keep cycling with the keyboard. The transition respects Reduce Motion.
 
+The grid uses a lightly blurred version of the display’s wallpaper. It reuses the wallpaper sample from launch or the latest palette change when available. Otherwise it reads the wallpaper file. If neither is available, the grid uses a dark gradient. Opening the switcher never samples the screen in these modes.
+
 With a compatible yabai-sb Dock service, OmniWM temporarily scales eligible windows into the grid behind an input panel. The switcher does not record the screen. Windows on the active display return to their original positions before the selected window receives focus. Escape restores them without switching.
 
 Minimized windows, windows on another display and windows that cannot be safely presented still have selectable cards with app icons and titles.
