@@ -366,7 +366,6 @@ final class ServiceLifecycleManager {
         controller.shellAppWindowManager.restoreForManagementStop(hostedRestorations)
         controller.resetMouseWarpPolicy()
         controller.axEventHandler.cleanup()
-        controller.workspaceAutoNamingCoordinatorStorage?.reset()
 
         controller.tabRailManager.removeAll()
         controller.nativeFullscreenPlaceholderManager.removeAll()

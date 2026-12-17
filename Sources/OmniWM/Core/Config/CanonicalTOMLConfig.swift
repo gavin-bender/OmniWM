@@ -56,7 +56,6 @@ struct CanonicalTOMLConfig: Codable, Equatable {
         var pausePalettePasteDuringSecureInput: Bool?
         var language: String?
         var workspaceAutoBackAndForth: Bool?
-        var workspaceAutoNameWorkspaces: Bool?
     }
 
     struct Monitors: Codable, Equatable {
@@ -151,8 +150,7 @@ extension CanonicalTOMLConfig {
             captureFreeWorkspaceSwipes: export.captureFreeWorkspaceSwipes,
             pausePalettePasteDuringSecureInput: export.pausePalettePasteDuringSecureInput,
             language: export.language,
-            workspaceAutoBackAndForth: export.workspaceAutoBackAndForth,
-            workspaceAutoNameWorkspaces: export.workspaceAutoNameWorkspaces
+            workspaceAutoBackAndForth: export.workspaceAutoBackAndForth
         )
         focus = export.focus
         focus.edgeNavigationInterval = FocusSettings.normalizedEdgeNavigationInterval(focus.edgeNavigationInterval)
@@ -206,7 +204,6 @@ extension CanonicalTOMLConfig {
             windowSwitcher: windowSwitcher,
             keyboardModes: keyboardModes,
             workspaceAutoBackAndForth: general.workspaceAutoBackAndForth ?? false,
-            workspaceAutoNameWorkspaces: general.workspaceAutoNameWorkspaces ?? false,
             hotkeyBindings: hotkeys,
             systemHyperTrigger: general.systemHyperTrigger,
             hyperKeyModifiers: general.hyperKeyModifiers,

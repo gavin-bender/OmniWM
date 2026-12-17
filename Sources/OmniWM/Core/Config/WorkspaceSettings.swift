@@ -21,12 +21,6 @@ final class WorkspaceSettings {
         didSet { onChange?() }
     }
 
-    var autoNameWorkspaces = WorkspaceSettings.defaults.workspaceAutoNameWorkspaces {
-        didSet { onChange?() }
-    }
-
-    var automaticNames: [String: String] = [:]
-
     func configuredNames() -> [String] {
         configurations.map(\.name)
     }
@@ -41,20 +35,13 @@ final class WorkspaceSettings {
         return defaultLayoutType
     }
 
-    func manualDisplayName(for workspaceName: String) -> String? {
+    func displayName(for workspaceName: String) -> String {
         let configurations = self.configurations
         let span = configurations.span
         for index in span.indices where span[index].name == workspaceName {
-            return span[index].displayName.flatMap { $0.isEmpty ? nil : $0 }
+            return span[index].effectiveDisplayName
         }
-        return nil
-    }
-
-    func displayName(for workspaceName: String) -> String {
-        if let manual = manualDisplayName(for: workspaceName) {
-            return manual
-        }
-        return autoNameWorkspaces ? automaticNames[workspaceName] ?? workspaceName : workspaceName
+        return workspaceName
     }
 
     static func normalizedConfigurations(_ configs: [WorkspaceConfiguration]) -> [WorkspaceConfiguration] {

@@ -31,12 +31,6 @@ In **Settings → Keyboard Shortcuts**, search for **Top Bar** to change the cyc
 - macOS-hidden windows are marked with an eye-slash badge; selecting a hidden window unhides its app and focuses that exact window.
 - Non-empty [scratchpad](/features/scratchpads/) slots appear as pills; clicking a pill toggles that scratchpad.
 
-## Automatic workspace names
-
-Turn on **Automatically Name Workspaces with Apple Intelligence** under **Settings > Workspaces > Automatic Naming**. Apple Intelligence uses app names and window titles on this Mac to name workspaces with open windows and no manual label. Generated labels are temporary and are recreated after relaunch.
-
-To replace a manual label, right-click the workspace chip and choose **Set Automatic Name**. The menu action is available when automatic naming is on and Apple Intelligence is available. OmniWM keeps the manual label until generation succeeds.
-
 ## Battery & Wi-Fi
 
 Click the charge ring to see your Wi-Fi connection and scan for nearby networks. Allow Location access when prompted. Click the battery percentage for power controls or the current network for signal, band, and security details. The refresh button runs another scan.

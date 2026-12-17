@@ -41,7 +41,6 @@ final class WMController {
             desktopThemes.refreshWallpaperPlayback()
             publishPointerEdgeTopology()
             if isLockScreenActive {
-                workspaceAutoNamingCoordinatorStorage?.suspend()
                 windowSwitcherControllerStorage?.dismiss()
                 hotkeys.cancelArmedKeyboardMode()
                 layoutRefreshController.suspendForLockScreen()
@@ -49,9 +48,6 @@ final class WMController {
                 mouseEventHandler.handleInputSuppressionBegan()
             } else {
                 layoutRefreshController.awaitPostUnlockTopologySample()
-                if settings.workspaces.autoNameWorkspaces {
-                    workspaceAutoNamingCoordinator.refreshAll()
-                }
             }
         }
     }
@@ -258,16 +254,6 @@ final class WMController {
         let handler = WindowActionHandler(controller: self)
         windowActionHandlerStorage = handler
         return handler
-    }
-
-    @ObservationIgnored var workspaceAutoNamingCoordinatorStorage: WorkspaceAutoNamingCoordinator?
-    var workspaceAutoNamingCoordinator: WorkspaceAutoNamingCoordinator {
-        if let workspaceAutoNamingCoordinatorStorage {
-            return workspaceAutoNamingCoordinatorStorage
-        }
-        let coordinator = WorkspaceAutoNamingCoordinator(controller: self)
-        workspaceAutoNamingCoordinatorStorage = coordinator
-        return coordinator
     }
 
     @ObservationIgnored
@@ -490,11 +476,6 @@ extension WMController {
         pruneEdgePictures()
         layoutRefreshController.workspaceSwipe.handleInvalidation(workspaceId: workspaceId, domains: domains)
         surfaceReconciler.noteInvalidation(surfaceScope)
-        if surfaceScope == .full, settings.workspaces.autoNameWorkspaces,
-           domains.contains(.workspace) || domains.contains(.focus)
-        {
-            workspaceAutoNamingCoordinator.workspaceChanged(workspaceId)
-        }
         guard domains.contains(.workspace) || domains.contains(.fullscreen) else { return }
         guard runtimeFrameJobCancellationSuppressionDepth == 0 else { return }
         cancelPendingFrameJobsForInvalidation(workspaceId: workspaceId)
