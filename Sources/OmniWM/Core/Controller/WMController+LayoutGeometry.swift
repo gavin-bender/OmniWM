@@ -73,7 +73,7 @@ extension WMController {
     ) -> MonitorLayoutFrames {
         if usesImmersiveLayout(on: monitor, workspaceId: workspaceId) {
             let frame = monitor.hasNotch ? computeWorkingArea(
-                parentArea: monitor.visibleFrame,
+                parentArea: workspaceBarGeometry(for: monitor).layoutVisibleFrame,
                 scale: scale,
                 struts: workspaceBarReservedInsets(for: monitor)
             ) : monitor.frame
@@ -89,7 +89,9 @@ extension WMController {
     }
 
     private func buildLayoutFrames(for monitor: Monitor, scale: CGFloat) -> MonitorLayoutFrames {
-        let bar = workspaceBarBaseReservedInsets(for: monitor)
+        let geometry = workspaceBarGeometry(for: monitor)
+        let visibleFrame = geometry.layoutVisibleFrame
+        let bar = geometry.reservedInsets
         let room = workspaceBarRoom(for: monitor)
         let reserved = room.map { roomReservedInsets($0, bar: bar, monitor: monitor) } ?? bar
         var borderReservation = bar
@@ -97,7 +99,7 @@ extension WMController {
             borderReservation[keyPath: edge.strut] = 0
         }
         let gaps = settings.gaps.resolved(for: monitor)
-        let menuBarInset = max(0, monitor.frame.maxY - monitor.visibleFrame.maxY)
+        let menuBarInset = max(0, monitor.frame.maxY - visibleFrame.maxY)
         let normalizedTop = normalizedTopStrut(
             top: gaps.outerGapTop,
             menuBarInset: menuBarInset,
@@ -118,8 +120,8 @@ extension WMController {
             top: max(rawStruts.top, borderReservation.top + clearance),
             bottom: max(rawStruts.bottom, borderReservation.bottom + clearance)
         )
-        let rawWorkingFrame = computeWorkingArea(parentArea: monitor.visibleFrame, scale: scale, struts: rawStruts)
-        let workingFrame = computeWorkingArea(parentArea: monitor.visibleFrame, scale: scale, struts: effectiveStruts)
+        let rawWorkingFrame = computeWorkingArea(parentArea: visibleFrame, scale: scale, struts: rawStruts)
+        let workingFrame = computeWorkingArea(parentArea: visibleFrame, scale: scale, struts: effectiveStruts)
         let fullscreenLayoutFrame: CGRect
         let borderSafeFillFrame: CGRect
         if gaps.fullscreenUsesOuterGaps {
@@ -127,7 +129,7 @@ extension WMController {
             borderSafeFillFrame = workingFrame
         } else {
             (fullscreenLayoutFrame, borderSafeFillFrame) = ungappedFullscreenFrames(
-                for: monitor, scale: scale, reserved: reserved, borderReservation: borderReservation,
+                visibleFrame: visibleFrame, scale: scale, reserved: reserved, borderReservation: borderReservation,
                 clearance: clearance
             )
         }
@@ -224,18 +226,19 @@ extension WMController {
     }
 
     func workspaceBarReservedInsets(for monitor: Monitor) -> Struts {
-        let bar = workspaceBarBaseReservedInsets(for: monitor)
+        let bar = workspaceBarGeometry(for: monitor).reservedInsets
         guard let room = workspaceBarRoom(for: monitor) else { return bar }
         return roomReservedInsets(room, bar: bar, monitor: monitor)
     }
 
-    private func workspaceBarBaseReservedInsets(for monitor: Monitor) -> Struts {
+    private func workspaceBarGeometry(for monitor: Monitor) -> WorkspaceBarGeometry {
         let resolved = settings.workspaceBar.resolved(for: monitor)
         return WorkspaceBarGeometry.resolve(
             monitor: monitor,
             resolved: resolved,
-            isVisible: isWorkspaceBarConfiguredVisible(on: monitor, resolved: resolved)
-        ).reservedInsets
+            isVisible: isWorkspaceBarConfiguredVisible(on: monitor, resolved: resolved),
+            compactMenuBar: settings.island.compactMenuBar
+        )
     }
 
     private func workspaceBarRoom(for monitor: Monitor) -> WorkspaceBarRoom? {
@@ -310,19 +313,19 @@ extension WMController {
     }
 
     private func ungappedFullscreenFrames(
-        for monitor: Monitor,
+        visibleFrame: CGRect,
         scale: CGFloat,
         reserved: Struts,
         borderReservation: Struts,
         clearance: CGFloat
     ) -> (layout: CGRect, borderSafe: CGRect) {
         let layout = computeWorkingArea(
-            parentArea: monitor.visibleFrame,
+            parentArea: visibleFrame,
             scale: scale,
             struts: reserved
         )
         let borderSafe = computeWorkingArea(
-            parentArea: monitor.visibleFrame,
+            parentArea: visibleFrame,
             scale: scale,
             struts: Struts(
                 left: max(reserved.left, borderReservation.left + clearance),

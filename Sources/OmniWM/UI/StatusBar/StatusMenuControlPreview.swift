@@ -34,7 +34,7 @@ struct StatusMenuControlPreviewView: View {
             true
         case .focusedWindow,
              .workspaceBar,
-             .suppressedIsland,
+             .compactMenuBar,
              .keepAwake,
              .hiddenMenuIcons:
             false
@@ -64,11 +64,13 @@ private struct StatusMenuControlPreviewCanvas: View {
                 drawFocusedWindow(in: &context)
             case .workspaceBar:
                 drawWorkspaceBar(in: &context)
-            case .suppressedIsland:
+            case .compactMenuBar:
                 drawDisplay(CGRect(x: 5, y: 12, width: 62, height: 48), active: false, in: &context)
                 let island = CGRect(x: 25, y: 16, width: 22, height: 7)
                 context.fill(Path(roundedRect: island, cornerRadius: 3.5), with: .color(secondary))
-                context.draw(context.resolve(Image(systemName: "eye.slash")), at: CGPoint(x: 36, y: 40))
+                let tile = CGRect(x: 9, y: island.maxY, width: 54, height: 33)
+                context.fill(Path(roundedRect: tile, cornerRadius: 3), with: .color(accent.opacity(0.28)))
+                context.stroke(Path(roundedRect: tile, cornerRadius: 3), with: .color(accent), lineWidth: 1)
             case .keepAwake:
                 drawKeepAwake(in: &context)
             case .focusMouse:

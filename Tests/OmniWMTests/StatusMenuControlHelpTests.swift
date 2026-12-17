@@ -12,7 +12,7 @@ final class StatusMenuControlHelpTests: XCTestCase {
         let expectedIdentifiers: Set<String> = [
             "bordersEnabled",
             "workspaceBarEnabled",
-            "suppressMacOSDynamicIsland",
+            "compactMenuBar",
             "preventSleepEnabled",
             "focusFollowsMouse",
             "focusCrossesMonitorAtEdge",
@@ -42,7 +42,7 @@ final class StatusMenuControlHelpTests: XCTestCase {
         let expectedPreviews: [StatusMenuControl: StatusMenuControlPreview] = [
             .bordersEnabled: .focusedWindow,
             .workspaceBarEnabled: .workspaceBar,
-            .suppressMacOSDynamicIsland: .suppressedIsland,
+            .compactMenuBar: .compactMenuBar,
             .preventSleepEnabled: .keepAwake,
             .focusFollowsMouse: .focusMouse,
             .focusCrossesMonitorAtEdge: .focusEdge,
@@ -389,18 +389,34 @@ final class StatusMenuControlHelpTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(messages.first?.1).isEmpty)
     }
 
-    func testIslandSuppressionTileSharesSettingsAndRoundTripsOlderConfigs() throws {
+    func testCompactMenuBarMigratesAndRetiresLegacyKeyOnSave() throws {
+        let config = try SettingsTOMLCodec.encode(SettingsExport.defaults())
+        let legacy = String(decoding: config, as: UTF8.self)
+            .replacingOccurrences(of: "compactMenuBar = false", with: "suppressMacOSDynamicIsland = true")
+        let oldData = Data(legacy.utf8)
+        var decoded = try SettingsTOMLCodec.decode(oldData)
+        XCTAssertTrue(decoded.island.compactMenuBar)
+        decoded.island.compactMenuBar = false
+        let updated = try SettingsTOMLCodec.encode(decoded, preservingUnknownKeysFrom: oldData)
+        XCTAssertFalse(String(decoding: updated, as: UTF8.self).contains("suppressMacOSDynamicIsland"))
+        XCTAssertFalse(try SettingsTOMLCodec.decode(updated).island.compactMenuBar)
+        let mixed = Data(#"{"compactMenuBar":false,"suppressMacOSDynamicIsland":true}"#.utf8)
+        XCTAssertFalse(try JSONDecoder().decode(SettingsExport.Island.self, from: mixed).compactMenuBar)
+    }
+
+    func testCompactMenuBarTileSharesSettingsAndRoundTripsOlderConfigs() throws {
         let fixture = makeStatusMenuModelFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let island = fixture.model.settings.island
-        let tile = try XCTUnwrap(fixture.model.visibleToggleTiles.first { $0.control == .suppressMacOSDynamicIsland })
+        let tile = try XCTUnwrap(fixture.model.visibleToggleTiles.first { $0.control == .compactMenuBar })
         island.apply(try JSONDecoder().decode(SettingsExport.Island.self, from: Data(#"{"enabled":true}"#.utf8)))
         XCTAssertFalse(tile.isOn.wrappedValue)
         tile.isOn.wrappedValue = true
         XCTAssertTrue(island.enabled)
-        XCTAssertTrue(island.suppressMacOSDynamicIsland)
+        XCTAssertTrue(island.compactMenuBar)
         let saved = try JSONEncoder().encode(island.export())
-        island.suppressMacOSDynamicIsland = false
+        XCTAssertFalse(String(decoding: saved, as: UTF8.self).contains("suppressMacOSDynamicIsland"))
+        island.compactMenuBar = false
         XCTAssertFalse(tile.isOn.wrappedValue)
         island.apply(try JSONDecoder().decode(SettingsExport.Island.self, from: saved))
         XCTAssertTrue(tile.isOn.wrappedValue)

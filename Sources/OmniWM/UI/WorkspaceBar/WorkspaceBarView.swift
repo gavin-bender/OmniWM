@@ -14,7 +14,6 @@ struct WorkspaceBarView: View {
 
     var body: some View {
         orientedContent
-            .frame(maxHeight: model.zones?.reservesDisplayCorners == true ? .infinity : nil)
             .offset(y: model.isRetracted ? -Self.contentThickness(forBarHeight: model.snapshot.barHeight) : 0)
             .animation(
                 Self.fullscreenFade(enabled: motionPolicy.animationsEnabled, at: motionPolicy.animationSpeed),
@@ -140,6 +139,9 @@ private struct WorkspaceBarContentView: View {
                 width: snapshot.orientation.isVertical ? thickness : nil,
                 height: snapshot.orientation.isVertical ? nil : thickness
             )
+            // Center the configured widget row within the full island band before
+            // drawing its gradient, so there are no uncovered strips at either edge.
+            .frame(maxHeight: zones?.fillsIslandBand == true ? .infinity : nil)
             .background {
                 ZStack {
                     background
@@ -196,10 +198,7 @@ private struct WorkspaceBarContentView: View {
     private var background: some View {
         let style = snapshot.baseBackgroundStyle
         let outline = style.outline(contrast: colorSchemeContrast, colorScheme: colorScheme)
-        if zones?.reservesDisplayCorners == true {
-            // Both widget panels and the center use slices of the same opaque strip.
-            shaderFill
-        } else if style == .transparent {
+        if style == .transparent {
             if darkWallpaper != false, snapshot.barContrast != nil || position?.usesNotch == true {
                 let edge = position ?? .overlappingMenuBar
                 let stops = ShellBarContrast.gradientStops(opacity: snapshot.backgroundOpacity)

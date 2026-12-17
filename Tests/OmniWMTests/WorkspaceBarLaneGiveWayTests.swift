@@ -302,9 +302,16 @@ final class WorkspaceBarLaneClipTests: XCTestCase {
             return names.map { views[$0]!.convert(views[$0]!.bounds, to: host).minX.rounded() }
         }
         let trailing = bar - inset - size.width
+        // Display corners need more room than the four-point inset on flat screens.
+        let cornerInset: CGFloat = 20
+        let cornerTrailing = bar - cornerInset - size.width
         XCTAssertEqual(
             minX(zones: WorkspaceBarZones(notch: notch, mode: .rightOfNotch)),
-            [inset, notch.upperBound + gap, trailing]
+            [cornerInset, notch.upperBound + gap, cornerTrailing]
+        )
+        XCTAssertEqual(
+            minX(zones: WorkspaceBarZones(notch: notch, mode: .nativeDynamicIsland, fillsIslandBand: true)),
+            [cornerInset, notch.lowerBound - gap - size.width, cornerTrailing]
         )
         XCTAssertEqual(
             minX(zones: WorkspaceBarZones(notch: nil, mode: .rightOfNotch)),

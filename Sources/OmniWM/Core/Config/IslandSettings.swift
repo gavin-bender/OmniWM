@@ -11,16 +11,16 @@ final class IslandSettings {
         didSet { onChange?() }
     }
 
-    var suppressMacOSDynamicIsland = SettingsExport.Island.defaults().suppressMacOSDynamicIsland {
+    var compactMenuBar = SettingsExport.Island.defaults().compactMenuBar {
         didSet { onChange?() }
     }
 
     func export() -> SettingsExport.Island {
-        SettingsExport.Island(enabled: enabled, suppressMacOSDynamicIsland: suppressMacOSDynamicIsland)
+        SettingsExport.Island(enabled: enabled, compactMenuBar: compactMenuBar)
     }
 
     func apply(_ values: SettingsExport.Island) {
         enabled = values.enabled
-        suppressMacOSDynamicIsland = values.suppressMacOSDynamicIsland
+        compactMenuBar = values.compactMenuBar
     }
 }

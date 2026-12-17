@@ -50,33 +50,10 @@ final class WorkspaceBarWallpaperSamples {
 }
 
 extension WorkspaceBarManager {
-    func refreshNativeBackdrop(for instance: WorkspaceBarInstance, wallpaperURL: URL? = nil) {
-        guard let backdrop = instance.nativeBackdrop, let left = instance.primary.lastAppliedFrame,
-              let right = instance.secondary?.lastAppliedFrame
-        else { return }
-        backdrop.update(instance: instance, left: left, right: right) {
-            let monitor = instance.monitor
-            let pixels = OverviewWallpaperCache.bucketedPixelSize(monitor.frame.width * monitor.backingScale)
-            // The desktop can still be transitioning after macOS accepts the new wallpaper.
-            if let wallpaperURL,
-               let image = nativeBackdropWallpapers.fileImage(for: monitor.displayId, maxPixelSize: pixels,
-                                                            sourceURL: wallpaperURL)
-            {
-                return image
-            }
-            return nativeBackdropWallpapers.image(for: monitor.displayId, maxPixelSize: pixels)
-        }
-    }
-
-    private func invalidateNativeBackdrops() {
-        nativeBackdropWallpapers.invalidateCaptures()
-        for instance in barsByMonitor.values { instance.nativeBackdrop?.invalidateWallpaper() }
-    }
-
     func updateWallpaperMonitoring() {
         guard let shellHost,
               barsByMonitor.values.contains(where: {
-                  $0.nativeBackdrop != nil || $0.model.snapshot.baseBackgroundStyle == .transparent
+                  $0.model.snapshot.baseBackgroundStyle == .transparent
               })
         else {
             wallpaperRefresh?.cancel()
@@ -84,7 +61,6 @@ extension WorkspaceBarManager {
             wallpaperLayoutRefresh?.cancel()
             wallpaperLayoutRefresh = nil
             wallpaperSamples = nil
-            nativeBackdropWallpapers.clear()
             shellHost?.setWallpaperContrast([:])
             return
         }
@@ -93,7 +69,6 @@ extension WorkspaceBarManager {
             wallpaperRefresh = Task { [weak self] in
                 while !Task.isCancelled {
                     self?.wallpaperSamples?.images.removeAll()
-                    self?.invalidateNativeBackdrops()
                     self?.refreshWallpaperContrast()
                     try? await Task.sleep(for: .seconds(15))
                 }
@@ -104,10 +79,10 @@ extension WorkspaceBarManager {
 
     func wallpaperDidChange(on display: CGDirectDisplayID, to url: URL) {
         wallpaperSamples?.images.removeValue(forKey: display)
-        nativeBackdropWallpapers.invalidateCaptures()
-        if let instance = barsByMonitor[.init(displayId: display)], let backdrop = instance.nativeBackdrop {
-            backdrop.invalidateWallpaper()
-            refreshNativeBackdrop(for: instance, wallpaperURL: url)
+        if let samples = wallpaperSamples,
+           let image = samples.wallpapers.fileImage(for: display, maxPixelSize: 512, sourceURL: url)
+        {
+            samples.images[display] = image
         }
         scheduleWallpaperLayoutRefresh()
     }
@@ -128,16 +103,13 @@ extension WorkspaceBarManager {
         var values: [ShellBarKey: Bool] = [:]
         var widgets: [ShellBarKey: [String: Bool]] = [:]
         var visible = Set<ShellBarKey>()
-        for instance in barsByMonitor.values where instance.primary.panel.isVisible {
-            refreshNativeBackdrop(for: instance)
-        }
         for instance in barsByMonitor.values where instance.model.snapshot.baseBackgroundStyle == .transparent {
             let panels = [instance.primary, instance.secondary].compactMap { $0 }.filter { $0.panel.isVisible }
             let monitor = instance.monitor
             var darkWallpaper: [WorkspaceBarIslandSlice: Bool] = [:]
             defer { instance.model.darkWallpaper = darkWallpaper }
             guard !panels.isEmpty,
-                  let image = instance.nativeBackdrop?.wallpaper ?? wallpaperSamples.image(for: monitor.displayId)
+                  let image = wallpaperSamples.image(for: monitor.displayId)
             else { continue }
             for panel in panels {
                 guard let frame = panel.lastAppliedFrame else { continue }

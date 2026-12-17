@@ -44,6 +44,11 @@ enum SettingsTOMLCodec {
 
     private static func encodeFile(_ tree: [String: TOMLNode]) throws -> Data {
         var output = tree
+        // The renamed preference is a known legacy key, not an unknown user setting.
+        if case var .table(island) = output["island"], island["compactMenuBar"] != nil {
+            island.removeValue(forKey: "suppressMacOSDynamicIsland")
+            output["island"] = .table(island)
+        }
         for key in [
             "monitorBarOverrides", "monitorOrientationOverrides", "monitorNiriOverrides",
             "monitorDwindleOverrides", "monitorGapOverrides"

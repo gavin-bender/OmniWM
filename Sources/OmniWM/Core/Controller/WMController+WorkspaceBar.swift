@@ -141,10 +141,9 @@ extension WMController {
             || hasWindowOrLayoutEventSubscribers
     }
 
-    func setSuppressMacOSDynamicIsland(_ enabled: Bool) {
-        guard settings.island.suppressMacOSDynamicIsland != enabled else { return }
-        settings.island.suppressMacOSDynamicIsland = enabled
-        workspaceBarManager.updateMenuBarHold(on: workspaceManager.monitors)
+    func setCompactMenuBar(_ enabled: Bool) {
+        guard settings.island.compactMenuBar != enabled else { return }
+        settings.island.compactMenuBar = enabled
         updateWorkspaceBarSettings()
     }
 
@@ -157,9 +156,6 @@ extension WMController {
         workspaceBarManager.setup(controller: self, settings: settings)
         if !enabled {
             workspaceBarManager.cleanup(keepingShell: settings.island.enabled)
-            if settings.island.suppressMacOSDynamicIsland {
-                workspaceBarManager.updateMenuBarHold(on: workspaceManager.monitors)
-            }
         }
         workspaceManager.invalidateAllLayouts()
         layoutRefreshController.requestRelayout(reason: .monitorSettingsChanged)

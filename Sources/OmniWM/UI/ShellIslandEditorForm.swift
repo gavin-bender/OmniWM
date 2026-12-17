@@ -55,13 +55,13 @@ struct ShellIslandEditorForm: View {
                     Section { ProgressView("Loading style…").frame(maxWidth: .infinity) }
                 }
             }
-            Section("macOS") {
-                Toggle("Suppress macOS Dynamic Island", isOn: Binding(
-                    get: { editor.settings.island.suppressMacOSDynamicIsland },
-                    set: editor.controller.setSuppressMacOSDynamicIsland
+            Section("Workspace Bar") {
+                Toggle("Compact Menu Bar", isOn: Binding(
+                    get: { editor.settings.island.compactMenuBar },
+                    set: editor.controller.setCompactMenuBar
                 ))
                 SettingsCaption(
-                    localized: "Always auto-hide the macOS menu bar to suppress Live Activities on the built-in display. This affects the menu bar on all displays."
+                    localized: "Align tiled windows with the bottom of the Dynamic Island on the built-in display. Turn off to leave a small gap."
                 )
             }
             Section("All styles") {

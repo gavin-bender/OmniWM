@@ -140,7 +140,7 @@ extension WorkspaceBarManager {
 
     func applyVisibility(_ visible: Bool, on monitorId: Monitor.ID, pointer: CGPoint? = nil) {
         guard let instance = barsByMonitor[monitorId] else { return }
-        if nativeIslandMenuRevealDisplays.contains(monitorId), revealedMenuMonitors.contains(monitorId) {
+        if edgeMenuRevealDisplays.contains(monitorId), revealedMenuMonitors.contains(monitorId) {
             instance.applyVisibility(false)
             return
         }

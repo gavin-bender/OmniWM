@@ -26,12 +26,13 @@ final class WorkspaceBarFillLeftGeometryTests: XCTestCase {
             ),
             hasNotch: hasNotch,
             notchRange: notchRange,
+            notchHeight: hasNativeDynamicIsland ? 47.5 : 0,
             name: "Test",
             hasNativeDynamicIsland: hasNativeDynamicIsland
         )
     }
 
-    func testNativeDynamicIslandLeavesOneMenuBarRowAndAnUncoveredCenter() throws {
+    func testIslandUsesOneContinuousBackgroundAndKeepsWidgetsClearOfTheCapsule() throws {
         let monitor = makeMonitor(
             frame: CGRect(x: 200, y: 50, width: 1800, height: 1182),
             visibleTop: 1178,
@@ -42,15 +43,57 @@ final class WorkspaceBarFillLeftGeometryTests: XCTestCase {
         resolved.fullWidth = true
         resolved.fullWidthNotchMode = .nativeDynamicIsland
         let geometry = WorkspaceBarGeometry.resolve(monitor: monitor, resolved: resolved, isVisible: true)
-        let panels = try XCTUnwrap(geometry.nativeIslandSplit(on: monitor, resolved: resolved))
-        XCTAssertEqual(panels.activeFrame, CGRect(x: 200, y: 1178, width: 700, height: 54))
-        XCTAssertEqual(panels.secondaryFrame, CGRect(x: 1300, y: 1178, width: 700, height: 54))
+        let frame = geometry.frame(fittingLength: 0, monitor: monitor, resolved: resolved)
+        XCTAssertEqual(frame, CGRect(x: 200, y: 1184, width: 1800, height: 48))
+        let zones = try XCTUnwrap(geometry.zones(frame: frame, monitor: monitor, resolved: resolved))
+        XCTAssertTrue(zones.fillsIslandBand)
+        XCTAssertEqual(zones.notch, 793 ... 1007)
+        XCTAssertEqual(zones.outerInset, 20)
+        let spans = WorkspaceBarZoneLayout.spans(
+            of: [.init(lane: .leading, length: 900), .init(lane: .trailing, length: 900)],
+            length: frame.width, zones: zones, spacing: 8, inset: zones.outerInset
+        )
+        XCTAssertEqual(spans[0].start + spans[0].length, 785)
+        XCTAssertEqual(spans[1].start, 1015)
         XCTAssertEqual(geometry.barHeight, 44)
-        XCTAssertEqual(geometry.reservedInsets, .zero)
-        XCTAssertEqual(geometry.zones(frame: panels.activeFrame, monitor: monitor, resolved: resolved)?.outerInset, 20)
+        XCTAssertEqual(geometry.reservedInsets.top, 4)
+        XCTAssertEqual(geometry.layoutVisibleFrame.maxY - geometry.reservedInsets.top, 1180)
         XCTAssertNil(WorkspaceBarGeometry.nativeIslandGap(on: makeMonitor(), resolved: resolved))
         resolved.position = .belowMenuBar
         XCTAssertNil(WorkspaceBarGeometry.nativeIslandGap(on: monitor, resolved: resolved))
+    }
+
+    func testCompactIslandOnlyChangesReservedSpaceAcrossNativeMenuReveals() throws {
+        var resolved = makeResolved(notchMode: .off, height: 44, reserveLayoutSpace: true)
+        resolved.fullWidth = true
+        resolved.fullWidthNotchMode = .nativeDynamicIsland
+        var frames: [CGRect] = []
+        for inset: CGFloat in [0, 47.5, 54] {
+            let monitor = makeMonitor(
+                frame: CGRect(x: 0, y: 0, width: 1800, height: 1182),
+                visibleTop: 1182 - inset, notchRange: 865 ... 935, hasNativeDynamicIsland: true
+            )
+            for compact in [false, true] {
+                let bar = WorkspaceBarGeometry.resolve(
+                    monitor: monitor, resolved: resolved, isVisible: true, compactMenuBar: compact
+                )
+                frames.append(bar.frame(fittingLength: 0, monitor: monitor, resolved: resolved))
+                XCTAssertEqual(bar.barHeight, 44)
+                XCTAssertEqual(bar.layoutVisibleFrame.maxY - bar.reservedInsets.top, compact ? 1134 : 1130)
+                XCTAssertEqual(bar.layoutVisibleFrame.minY, monitor.visibleFrame.minY)
+                let hidden = WorkspaceBarGeometry.resolve(
+                    monitor: monitor, resolved: resolved, isVisible: false, compactMenuBar: compact
+                )
+                XCTAssertEqual(hidden.layoutVisibleFrame, monitor.visibleFrame)
+                XCTAssertEqual(hidden.reservedInsets, .zero)
+            }
+        }
+        XCTAssertTrue(frames.allSatisfy { $0 == frames.first })
+        let external = makeMonitor(hasNotch: false, notchRange: nil)
+        XCTAssertEqual(
+            WorkspaceBarGeometry.resolve(monitor: external, resolved: resolved, isVisible: true),
+            WorkspaceBarGeometry.resolve(monitor: external, resolved: resolved, isVisible: true, compactMenuBar: true)
+        )
     }
 
     private func makeResolved(

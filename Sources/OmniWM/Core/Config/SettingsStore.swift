@@ -288,7 +288,7 @@ final class SettingsStore {
         }
         workspaceBar.onChange = { [weak self] in self?.layoutConfigurationDidChange() }
         workspaceBar.onNotificationBadgesChange = { [weak self] in self?.scheduleSave() }
-        island.onChange = { [weak self] in self?.scheduleSave() }
+        island.onChange = { [weak self] in self?.layoutConfigurationDidChange() }
         shellPermissions.onChange = { [weak self] in self?.scheduleSave() }
         appTheming.onChange = { [weak self] in self?.scheduleSave() }
         workspaces.onChange = { [weak self] in self?.workspacesDidChange() }

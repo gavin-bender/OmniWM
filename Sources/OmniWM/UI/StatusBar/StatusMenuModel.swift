@@ -160,10 +160,10 @@ final class StatusMenuModel {
                 )
             ),
             ToggleTileSpec(
-                control: .suppressMacOSDynamicIsland,
+                control: .compactMenuBar,
                 isOn: Binding(
-                    get: { settings.island.suppressMacOSDynamicIsland },
-                    set: { controller?.setSuppressMacOSDynamicIsland($0) }
+                    get: { settings.island.compactMenuBar },
+                    set: { controller?.setCompactMenuBar($0) }
                 )
             ),
             ToggleTileSpec(

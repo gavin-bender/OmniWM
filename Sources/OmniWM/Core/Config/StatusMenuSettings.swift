@@ -71,6 +71,9 @@ final class StatusMenuSettings {
         showControlHelp = values.showControlHelp ?? defaults.showControlHelp ?? true
         showMenuItems = values.showMenuItems ?? defaults.showMenuItems ?? true
         hiddenControls = Self.normalizedIDs(values.hiddenControls)
+        if hiddenControls.remove("suppressMacOSDynamicIsland") != nil {
+            hiddenControls.insert("compactMenuBar")
+        }
         hiddenMenuItems = Self.normalizedIDs(values.hiddenMenuItems)
     }
 

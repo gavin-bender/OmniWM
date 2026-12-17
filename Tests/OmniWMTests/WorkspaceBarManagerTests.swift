@@ -41,7 +41,7 @@ final class WorkspaceBarManagerTests: XCTestCase {
     }
 
     func testTopBarShortcutsCycleAndToggleWithWorkspaceBarInitiallyDisabled() {
-        controller.settings.workspaceBar.enabled = false
+        controller.setWorkspaceBarEnabled(false)
         controller.workspaceManager.applyMonitorConfigurationChange([monitor])
         let menu = FakeMenuBarAutohide()
         controller.workspaceBarManager.menuBarHold = MenuBarAutohideHold(
@@ -210,6 +210,41 @@ final class WorkspaceBarManagerTests: XCTestCase {
         XCTAssertTrue(panel.isVisible)
     }
 
+    func testCompactMenuBarInvalidatesCachedLayoutWithoutChangingWindowGapsOrMenuPolicy() {
+        let settings = controller.settings
+        let bar = settings.workspaceBar
+        bar.enabled = true
+        bar.fullWidth = true
+        bar.fullWidthNotchMode = .nativeDynamicIsland
+        bar.position = .overlappingMenuBar
+        bar.reserveLayoutSpace = true
+        bar.autoHide = false
+        settings.borders.enabled = false
+        settings.gaps.outerGapTop = 0
+        let display = nativeIslandMonitor
+        let gaps = settings.gaps.export()
+        let menu = FakeMenuBarAutohide()
+        let manager = controller.workspaceBarManager
+        manager.menuBarHold = MenuBarAutohideHold(
+            system: menu.system, runtimeState: RuntimeStateStore(
+                directory: settings.settingsFileURL.deletingLastPathComponent(), deferSaves: false
+            )
+        )
+        manager.setup(controller: controller, settings: settings)
+        defer { manager.cleanup() }
+        manager.updateMenuBarHold(on: [display])
+        XCTAssertEqual(menu.preference, true)
+        let count = menu.calls.count
+        for compact in [false, true, true, false] {
+            controller.setCompactMenuBar(compact)
+            let frames = controller.layoutFrames(for: display, scale: 2)
+            XCTAssertEqual(display.frame.maxY - frames.workingFrame.maxY, compact ? 48 : 52)
+            XCTAssertEqual(display.frame.maxY - frames.fullscreenLayoutFrame.maxY, compact ? 48 : 52)
+            XCTAssertEqual(settings.gaps.export(), gaps)
+            XCTAssertEqual(menu.calls.count, count)
+        }
+    }
+
     func testNativeIslandTemporarilyYieldsToTheNativeMenuAndKeepsItOpenDuringTracking() async throws {
         let manager = makeManager()
         defer { manager.cleanup() }
@@ -227,74 +262,72 @@ final class WorkspaceBarManagerTests: XCTestCase {
         let bar = DesiredBarSurface(monitor: display, visible: true, snapshot: snapshot(itemCount: 1))
         manager.apply([bar])
         let instance = try XCTUnwrap(manager.barsByMonitor[display.id])
-        let panels = [instance.primary.panel, try XCTUnwrap(instance.secondary?.panel)]
+        XCTAssertNil(instance.secondary)
+        XCTAssertEqual(instance.primary.lastAppliedFrame?.width, display.frame.width)
+        let panel = instance.primary.panel
         let nativeMenu = CGRect(x: 0, y: 1128, width: 1800, height: 54)
         func sample(_ belowTop: CGFloat, monitors: [Monitor] = [], menuIsOpen: Bool = false,
                     nativeMenuVisible: Bool = false) {
             manager.updateNativeMenuBarVisibility(
                 pointer: CGPoint(x: 20, y: display.frame.maxY - belowTop),
                 monitors: monitors.isEmpty ? [display] : monitors,
-                nativeMenuFrames: nativeMenuVisible ? [nativeMenu] : [], nativeIslandMenuIsOpen: menuIsOpen
+                nativeMenuFrames: nativeMenuVisible ? [nativeMenu] : [], edgeMenuIsOpen: menuIsOpen
             )
         }
 
-        XCTAssertEqual(manager.nativeIslandMenuRevealDisplays, [display.id])
+        XCTAssertEqual(manager.edgeMenuRevealDisplays, [display.id])
         sample(MenuBarEdgePush.inset)
-        XCTAssertTrue(panels.allSatisfy(\.isVisible))
+        XCTAssertTrue(panel.isVisible)
         sample(0, monitors: [display, above])
-        XCTAssertTrue(panels.allSatisfy(\.isVisible))
+        XCTAssertTrue(panel.isVisible)
         sample(0)
-        XCTAssertFalse(panels.contains(where: \.isVisible))
+        XCTAssertFalse(panel.isVisible)
         manager.apply([bar])
         sample(30)
-        XCTAssertFalse(panels.contains(where: \.isVisible))
+        XCTAssertFalse(panel.isVisible)
         sample(120, menuIsOpen: true)
-        XCTAssertFalse(panels.contains(where: \.isVisible))
+        XCTAssertFalse(panel.isVisible)
         sample(120)
-        XCTAssertTrue(panels.allSatisfy(\.isVisible))
+        XCTAssertTrue(panel.isVisible)
         sample(120, nativeMenuVisible: true)
-        XCTAssertFalse(panels.contains(where: \.isVisible),
-                       "The built-in bar yields even when macOS reveals its menu without an edge push")
+        XCTAssertFalse(panel.isVisible, "The built-in bar yields even when macOS reveals its menu without an edge push")
         sample(120)
-        XCTAssertTrue(panels.allSatisfy(\.isVisible))
+        XCTAssertTrue(panel.isVisible)
     }
 
-    func testNativeIslandBackdropUsesTheNewThemeWallpaperImmediately() async throws {
+    func testExternalBarYieldsIndependentlyOfBuiltInIsland() async throws {
         let manager = makeManager()
         defer { manager.cleanup() }
+        controller.settings.workspaceBar.enabled = true
         try await manager.shellConfiguration.set(true, key: "fullWidth")
+        try await manager.shellConfiguration.set(true, key: "yieldToNativeMenuBar")
         try await manager.shellConfiguration.set(WorkspaceBarPosition.overlappingMenuBar, key: "position")
-        try await manager.shellConfiguration.set(WorkspaceBarFullWidthNotchMode.nativeDynamicIsland, key: "fullWidthNotchMode")
-        let display = nativeIslandMonitor
-        manager.nativeBackdropWallpapers.desktopImageURL = { _ in nil }
-        manager.nativeBackdropWallpapers.captureWallpaper = { _ in nil }
-        let scene = DesiredBarSurface(monitor: display, visible: true, snapshot: snapshot(itemCount: 1))
-        manager.apply([scene])
-        let instance = try XCTUnwrap(manager.barsByMonitor[display.id])
-        let backdrop = try XCTUnwrap(instance.nativeBackdrop)
-        let context = try XCTUnwrap(CGContext(
-            data: nil, width: 48, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-        ))
-        context.setFillColor(NSColor.darkGray.cgColor)
-        context.fill(CGRect(x: 0, y: 0, width: 48, height: 32))
-        let bitmap = try XCTUnwrap(context.makeImage())
-        let data = try XCTUnwrap(NSBitmapImageRep(cgImage: bitmap).representation(using: .png, properties: [:]))
-        let url = controller.settings.settingsFileURL.deletingLastPathComponent()
-            .appendingPathComponent("dark-wallpaper.png")
-        try data.write(to: url)
-        defer { try? FileManager.default.removeItem(at: url) }
-
-        XCTAssertNil(backdrop.wallpaper)
-        manager.nativeBackdropWallpapers.desktopImageURL = { _ in
-            XCTFail("The desktop can still report its previous wallpaper")
-            return nil
-        }
-        manager.wallpaperDidChange(on: display.displayId, to: url)
-        let updated = try XCTUnwrap(backdrop.wallpaper)
-        XCTAssertEqual(updated.width, bitmap.width)
-        manager.refreshShellAppearance()
-        XCTAssertTrue(backdrop.wallpaper === updated)
+        try await manager.shellConfiguration.set(
+            WorkspaceBarFullWidthNotchMode.nativeDynamicIsland, key: "fullWidthNotchMode"
+        )
+        let builtIn = nativeIslandMonitor
+        let external = Monitor(
+            id: .init(displayId: 92_201), displayId: 92_201,
+            frame: CGRect(x: builtIn.frame.maxX, y: 0, width: 1920, height: builtIn.frame.height),
+            visibleFrame: CGRect(x: builtIn.frame.maxX, y: 0, width: 1920, height: builtIn.frame.height - 24),
+            hasNotch: false, name: "External"
+        )
+        let displays = [builtIn, external]
+        manager.apply(displays.map { DesiredBarSurface(monitor: $0, visible: true, snapshot: snapshot(itemCount: 1)) })
+        let externalBar = try XCTUnwrap(manager.barsByMonitor[external.id])
+        let panel = externalBar.primary.panel
+        XCTAssertEqual(manager.edgeMenuRevealDisplays, [builtIn.id])
+        XCTAssertEqual(manager.monitorsYieldingToMenuBar, [external.id])
+        let externalMenu = CGRect(
+            x: external.frame.minX, y: external.frame.maxY - 24, width: external.frame.width, height: 24
+        )
+        manager.updateNativeMenuBarVisibility(
+            pointer: builtIn.frame.center, monitors: displays, nativeMenuFrames: [externalMenu]
+        )
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertTrue(manager.barsByMonitor[builtIn.id]?.primary.panel.isVisible == true)
+        manager.updateNativeMenuBarVisibility(pointer: builtIn.frame.center, monitors: displays, nativeMenuFrames: [])
+        XCTAssertTrue(panel.isVisible)
     }
 
     func testSavingBelowMenuBarMovesTheExistingPanelWhenTheSystemMenuBarIsHidden() async throws {
@@ -1510,7 +1543,7 @@ final class WorkspaceBarManagerTests: XCTestCase {
             id: monitor.id, displayId: monitor.displayId,
             frame: CGRect(x: 0, y: 0, width: 1800, height: 1182),
             visibleFrame: CGRect(x: 0, y: 25, width: 1800, height: 1103),
-            hasNotch: true, notchRange: 865 ... 935, name: "Dynamic Island", hasNativeDynamicIsland: true
+            hasNotch: true, notchRange: 865 ... 935, notchHeight: 47.5, name: "Dynamic Island", hasNativeDynamicIsland: true
         )
     }
 

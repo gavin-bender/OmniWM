@@ -155,6 +155,17 @@ final class WorkspaceBarShellTargetTests: XCTestCase {
         XCTAssertEqual(bottom.center.alphaComponent, 0)
     }
 
+    func testIslandGradientCoversTheFullBandAndContinuesBehindTheCapsule() throws {
+        let painted = try renderedBar(
+            fill: nil, border: nil, opacity: 0.6, transparent: true,
+            position: .overlappingMenuBar, islandBand: true
+        )
+        XCTAssertEqual(painted.low.alphaComponent, 0.6, accuracy: 0.04)
+        XCTAssertEqual(painted.center.alphaComponent, 0.3, accuracy: 0.03)
+        XCTAssertEqual(painted.edge.alphaComponent, painted.center.alphaComponent, accuracy: 0.01)
+        XCTAssertEqual(painted.high.alphaComponent, 0, accuracy: 0.04)
+    }
+
     private func renderedBar(
         fill: ShellThemeColor?,
         border: ShellThemeColor?,
@@ -163,6 +174,7 @@ final class WorkspaceBarShellTargetTests: XCTestCase {
         solidBlack: Bool = false,
         barContrast: ShellBarContrast? = nil,
         position: WorkspaceBarPosition = .bottom,
+        islandBand: Bool = false,
         widgets: [WorkspaceBarShellWidget] = []
     ) throws -> (center: NSColor, edge: NSColor, low: NSColor, high: NSColor) {
         var snapshot = WorkspaceBarSnapshot(
@@ -170,15 +182,17 @@ final class WorkspaceBarShellTargetTests: XCTestCase {
             backgroundOpacity: opacity,
             transparentBackground: transparent,
             solidBlackBackground: solidBlack,
-            barHeight: 24,
+            barHeight: islandBand ? 44 : 24,
             barFill: fill,
             barBorder: border
         )
         snapshot.barContrast = barContrast
         let model = WorkspaceBarModel(snapshot: snapshot.replacingShellWidgets(widgets))
         model.position = position
-        model.zones = WorkspaceBarZones(notch: nil, mode: .rightOfNotch)
-        let frame = CGRect(x: 0, y: 0, width: 80, height: 24)
+        model.zones = islandBand
+            ? WorkspaceBarZones(notch: 793 ... 1007, mode: .nativeDynamicIsland, fillsIslandBand: true)
+            : WorkspaceBarZones(notch: nil, mode: .rightOfNotch)
+        let frame = CGRect(x: 0, y: 0, width: islandBand ? 1800 : 80, height: islandBand ? 48 : 24)
         let hosting = NSHostingView(rootView: WorkspaceBarView(
             model: model,
             motionPolicy: MotionPolicy(animationsEnabled: false)

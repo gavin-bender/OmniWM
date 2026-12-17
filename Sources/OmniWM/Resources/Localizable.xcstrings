@@ -2,11 +2,253 @@
   "sourceLanguage" : "en",
   "strings" : {
     "Back to OmniWM" : {},
-    "Always auto-hide the macOS menu bar to suppress Live Activities on the built-in display. This affects the menu bar on all displays." : {
-
+    "Align tiled windows with the bottom of the Dynamic Island on the built-in display. Turn off to leave a small gap." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "محاذاة النوافذ المتجانبة مع أسفل Dynamic Island على الشاشة المدمجة. أوقف هذا الخيار لترك مسافة صغيرة."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Placér fliseinddelte vinduer helt op til underkanten af Dynamic Island på den indbyggede skærm. Slå fra for at efterlade et lille mellemrum."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gekachelte Fenster auf dem integrierten Display an der Unterkante der Dynamic Island ausrichten. Deaktivieren, um etwas Abstand zu lassen."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ευθυγράμμιση των παραθύρων σε παράθεση με το κάτω άκρο του Dynamic Island στην ενσωματωμένη οθόνη. Απενεργοποιήστε για να μείνει ένα μικρό κενό."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alinea las ventanas en mosaico con el borde inferior de la Dynamic Island en la pantalla integrada. Desactiva esta opción para dejar un pequeño espacio."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kohdista kaakeloidut ikkunat sisäisen näytön Dynamic Islandin alareunaan. Poista käytöstä, jos haluat jättää pienen välin."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aligne les fenêtres en mosaïque sur le bas de la Dynamic Island de l’écran intégré. Désactivez cette option pour laisser un petit espace."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "יישור חלונות מרוצפים עם הקצה התחתון של Dynamic Island בצג המובנה. ניתן לכבות כדי להשאיר רווח קטן."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "बिल्ट-इन डिस्प्ले पर टाइल की गई विंडो को Dynamic Island के निचले किनारे से सटाएँ। थोड़ा अंतर रखने के लिए इसे बंद करें।"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allinea le finestre affiancate al bordo inferiore della Dynamic Island sullo schermo integrato. Disattiva per lasciare un piccolo spazio."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内蔵ディスプレイで並べたウインドウをDynamic Islandの下端に揃えます。オフにすると少し隙間が空きます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "내장 디스플레이에서 타일로 배열된 윈도우를 Dynamic Island 하단에 맞춥니다. 끄면 작은 간격이 생깁니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Juster flislagte vinduer etter underkanten av Dynamic Island på den innebygde skjermen. Slå av for å beholde et lite mellomrom."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lijn vensters naast elkaar uit met de onderkant van het Dynamic Island op het ingebouwde scherm. Schakel dit uit om wat ruimte over te laten."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wyrównaj okna ułożone sąsiadująco do dolnej krawędzi Dynamic Island na wbudowanym ekranie. Wyłącz, aby pozostawić niewielki odstęp."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выровнять окна, расположенные плиткой, по нижнему краю Dynamic Island на встроенном дисплее. Выключите, чтобы оставить небольшой зазор."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poravnajte popločane prozore sa donjom ivicom funkcije Dynamic Island na ugrađenom ekranu. Isključite da biste ostavili mali razmak."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Justera fönster sida vid sida mot nederkanten av Dynamic Island på den inbyggda skärmen. Stäng av för att lämna ett litet mellanrum."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вирівняти вікна, розташовані плиткою, за нижнім краєм Dynamic Island на вбудованому дисплеї. Вимкніть, щоб залишити невеликий проміжок."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在内建显示器上，将平铺窗口与灵动岛底部对齐。关闭后会保留少量间距。"
+          }
+        }
+      }
     },
-    "Auto-hides the macOS menu bar on all displays to suppress Live Activities on the built-in Dynamic Island." : {
-
+    "Removes the extra space between the Dynamic Island and tiled windows." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يزيل المسافة الإضافية بين Dynamic Island والنوافذ المتجانبة."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fjerner den ekstra afstand mellem Dynamic Island og fliseinddelte vinduer."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entfernt den zusätzlichen Abstand zwischen der Dynamic Island und gekachelten Fenstern."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Αφαιρεί το επιπλέον κενό μεταξύ του Dynamic Island και των παραθύρων σε παράθεση."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elimina el espacio adicional entre la Dynamic Island y las ventanas en mosaico."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poistaa ylimääräisen välin Dynamic Islandin ja kaakeloitujen ikkunoiden välistä."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprime l’espace supplémentaire entre la Dynamic Island et les fenêtres en mosaïque."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "מסיר את הרווח הנוסף בין Dynamic Island לחלונות מרוצפים."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dynamic Island और टाइल की गई विंडो के बीच की अतिरिक्त जगह हटाता है।"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rimuove lo spazio aggiuntivo tra la Dynamic Island e le finestre affiancate."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dynamic Islandと並べたウインドウの間の余分な隙間をなくします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dynamic Island와 타일로 배열된 윈도우 사이의 여백을 없앱니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fjerner ekstra avstand mellom Dynamic Island og flislagte vinduer."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verwijdert de extra ruimte tussen het Dynamic Island en de naast elkaar geplaatste vensters."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usuwa dodatkowy odstęp między Dynamic Island a oknami ułożonymi sąsiadująco."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Убирает лишний отступ между Dynamic Island и окнами, расположенными плиткой."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uklanja dodatni razmak između funkcije Dynamic Island i popločanih prozora."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tar bort extra utrymme mellan Dynamic Island och fönster sida vid sida."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Прибирає зайвий відступ між Dynamic Island і вікнами, розташованими плиткою."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除灵动岛与平铺窗口之间的额外间距。"
+          }
+        }
+      }
     },
     "Controls use the closest system accent color. Choose the icon style in OmniWM’s Appearance settings." : {},
     "Apple Terminal Theme" : {},
@@ -14,8 +256,129 @@
     "Applying %@…" : {},
     "ChatGPT Theme" : {},
     "ChatGPT’s Settings control was unavailable. The theme is saved." : {},
-    "Suppress macOS Dynamic Island" : {
-
+    "Compact Menu Bar" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "شريط قوائم مضغوط"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kompakt menulinje"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kompakte Menüleiste"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Συμπαγής γραμμή μενού"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Barra de menús compacta"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiivis valikkorivi"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Barre des menus compacte"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "שורת תפריטים קומפקטית"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "कॉम्पैक्ट मेनू बार"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Barra dei menu compatta"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コンパクトなメニューバー"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "간결한 메뉴 막대"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kompakt menylinje"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compacte menubalk"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kompaktowy pasek menu"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Компактная строка меню"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kompaktna traka menija"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kompakt menyrad"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Компактна смуга меню"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "紧凑菜单栏"
+          }
+        }
+      }
     },
     "Updating the open ChatGPT window…" : {},
     "Updated the open ChatGPT window." : {},

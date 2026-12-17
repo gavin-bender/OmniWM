@@ -28,22 +28,22 @@ extension WorkspaceBarManager {
     func updateMenuBarRevealTracking(_ bars: [DesiredBarSurface]) {
         guard let controller else { return }
         monitorsYieldingToMenuBar = []
-        nativeIslandMenuRevealDisplays = []
+        edgeMenuRevealDisplays = []
         for bar in bars where bar.isRetained {
             let resolved = controller.workspaceBarPresentation(for: bar.monitor)
             if WorkspaceBarGeometry.nativeIslandGap(on: bar.monitor, resolved: resolved) != nil {
-                nativeIslandMenuRevealDisplays.insert(bar.monitor.id)
+                edgeMenuRevealDisplays.insert(bar.monitor.id)
             } else if resolved.yieldToNativeMenuBar,
                       WorkspaceBarGeometry.effectivePosition(for: bar.monitor, resolved: resolved) == .overlappingMenuBar
             {
                 monitorsYieldingToMenuBar.insert(bar.monitor.id)
             }
         }
-        if let monitor = nativeIslandMenuRevealMonitor, !nativeIslandMenuRevealDisplays.contains(monitor) {
-            nativeIslandMenuRevealMonitor = nil
+        if let monitor = edgeMenuRevealMonitor, !edgeMenuRevealDisplays.contains(monitor) {
+            edgeMenuRevealMonitor = nil
             revealedMenuMonitors.remove(monitor)
         }
-        if monitorsYieldingToMenuBar.isEmpty, nativeIslandMenuRevealDisplays.isEmpty {
+        if monitorsYieldingToMenuBar.isEmpty, edgeMenuRevealDisplays.isEmpty {
             nativeMenuBarReveal.stop()
             mouseMenuRevealMonitor = nil
             revealedMenuMonitors = []
@@ -52,22 +52,22 @@ extension WorkspaceBarManager {
         nativeMenuBarReveal.start { [weak self] in
             guard let self, let controller = self.controller else { return }
             let pointer = controller.currentMouseLocation()
-            let needsWindows = !monitorsYieldingToMenuBar.isEmpty || !nativeIslandMenuRevealDisplays.isEmpty
+            let needsWindows = !monitorsYieldingToMenuBar.isEmpty || !edgeMenuRevealDisplays.isEmpty
             var frames: [CGRect] = []
-            var nativeIslandMenuIsOpen = false
+            var edgeMenuIsOpen = false
             if needsWindows {
                 guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
                     as? [[String: Any]] else { return }
                 frames = Self.visibleNativeMenuBarFrames(in: windows)
-                if nativeIslandMenuRevealMonitor != nil {
-                    nativeIslandMenuIsOpen = Self.isNativeMenuOpen(in: windows, menuBarFrames: frames)
+                if edgeMenuRevealMonitor != nil {
+                    edgeMenuIsOpen = Self.isNativeMenuOpen(in: windows, menuBarFrames: frames)
                 }
             }
             updateNativeMenuBarVisibility(
                 pointer: pointer,
                 monitors: controller.workspaceManager.monitors,
                 nativeMenuFrames: frames,
-                nativeIslandMenuIsOpen: nativeIslandMenuIsOpen
+                edgeMenuIsOpen: edgeMenuIsOpen
             )
         }
     }
@@ -104,9 +104,9 @@ extension WorkspaceBarManager {
     }
 
     func updateNativeMenuBarVisibility(
-        pointer: CGPoint, monitors: [Monitor], nativeMenuFrames: [CGRect], nativeIslandMenuIsOpen: Bool = false
+        pointer: CGPoint, monitors: [Monitor], nativeMenuFrames: [CGRect], edgeMenuIsOpen: Bool = false
     ) {
-        let trackedDisplays = monitorsYieldingToMenuBar.union(nativeIslandMenuRevealDisplays)
+        let trackedDisplays = monitorsYieldingToMenuBar.union(edgeMenuRevealDisplays)
         let yieldingMonitors = monitors.filter { trackedDisplays.contains($0.id) }
         var revealed = Set(yieldingMonitors.compactMap { monitor -> Monitor.ID? in
             let topEdge = CGRect(x: monitor.frame.minX, y: monitor.frame.maxY - 1, width: monitor.frame.width, height: 1)
@@ -125,8 +125,8 @@ extension WorkspaceBarManager {
             }
         }
         mouseMenuRevealMonitor = edgeMonitor
-        updateNativeIslandMenuReveal(pointer: pointer, monitors: monitors, menuIsOpen: nativeIslandMenuIsOpen)
-        if let monitor = nativeIslandMenuRevealMonitor { revealed.insert(monitor) }
+        updateEdgeMenuReveal(pointer: pointer, monitors: monitors, menuIsOpen: edgeMenuIsOpen)
+        if let monitor = edgeMenuRevealMonitor { revealed.insert(monitor) }
         guard revealedMenuMonitors != revealed else { return }
         let changed = revealedMenuMonitors.symmetricDifference(revealed)
         revealedMenuMonitors = revealed
@@ -136,10 +136,10 @@ extension WorkspaceBarManager {
         updateFullscreenItemHover(at: pointer)
     }
 
-    private func updateNativeIslandMenuReveal(pointer: CGPoint, monitors: [Monitor], menuIsOpen: Bool) {
-        if let active = nativeIslandMenuRevealMonitor,
+    private func updateEdgeMenuReveal(pointer: CGPoint, monitors: [Monitor], menuIsOpen: Bool) {
+        if let active = edgeMenuRevealMonitor,
            let monitor = monitors.first(where: { $0.id == active }),
-           nativeIslandMenuRevealDisplays.contains(active),
+           edgeMenuRevealDisplays.contains(active),
            menuIsOpen || ((monitor.frame.minX ..< monitor.frame.maxX).contains(pointer.x)
                 && (0 ... WorkspaceBarGeometry.menuBarHeight(for: monitor)).contains(monitor.frame.maxY - pointer.y))
         {
@@ -147,8 +147,8 @@ extension WorkspaceBarManager {
         }
 
         // MenuBarEdgePush only lets the raw pointer reach this edge after sustained upward motion.
-        nativeIslandMenuRevealMonitor = monitors.first { monitor in
-            guard nativeIslandMenuRevealDisplays.contains(monitor.id),
+        edgeMenuRevealMonitor = monitors.first { monitor in
+            guard edgeMenuRevealDisplays.contains(monitor.id),
                   (monitor.frame.minX ..< monitor.frame.maxX).contains(pointer.x),
                   (0 ... 1).contains(monitor.frame.maxY - pointer.y) else { return false }
             let pointAbove = CGPoint(x: pointer.x, y: monitor.frame.maxY + 0.5)
@@ -196,7 +196,6 @@ extension WorkspaceBarManager {
         for (id, bar) in barsByMonitor {
             bar.primary.overlayWindowNumber = matchingWindows[id]
             bar.secondary?.overlayWindowNumber = matchingWindows[id]
-            bar.nativeBackdrop?.overlayWindowNumber = matchingWindows[id]
         }
         shellHost?.overlayDisplays = Set(matchingWindows.keys)
         shellHost?.reconcileIslandWindows()

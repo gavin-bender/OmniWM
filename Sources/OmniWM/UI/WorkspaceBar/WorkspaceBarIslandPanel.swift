@@ -12,8 +12,6 @@ final class WorkspaceBarIslandPanel {
 
     private var configuredLevel: NSWindow.Level = .normal
     private var usesTopEdge = false
-    private var sharesNativeIsland = false
-    private var nativeBackdropView: WorkspaceBarBackdropView?
     var overlayWindowNumber: Int? {
         didSet {
             if overlayWindowNumber != oldValue { updateLevel() }
@@ -21,18 +19,10 @@ final class WorkspaceBarIslandPanel {
     }
 
     private func updateLevel() {
-        let overlayCeiling = sharesNativeIsland ? NSWindow.Level.statusBar : Self.overlayCeiling
         let level = overlayWindowNumber != nil && usesTopEdge
-            ? NSWindow.Level(rawValue: min(configuredLevel.rawValue, overlayCeiling.rawValue))
+            ? NSWindow.Level(rawValue: min(configuredLevel.rawValue, Self.overlayCeiling.rawValue))
             : configuredLevel
         if panel.level != level { panel.level = level }
-        orderBelowOverlay()
-    }
-
-    func orderBelowOverlay() {
-        guard sharesNativeIsland, panel.isVisible, let overlayWindowNumber else { return }
-        // Spotlight and Siri use the status-bar level, which stays above the native menus.
-        panel.order(.below, relativeTo: overlayWindowNumber)
     }
 
     let panel: WorkspaceBarPanel
@@ -57,9 +47,8 @@ final class WorkspaceBarIslandPanel {
     }
 
     func applySettings(resolved: ResolvedBarSettings, monitor: Monitor) {
-        sharesNativeIsland = WorkspaceBarGeometry.nativeIslandGap(on: monitor, resolved: resolved) != nil
-        let fillsMenuBar = resolved.notchMode == .fillLeftOfNotch || sharesNativeIsland
-        updateNativeBackdropView()
+        let fillsMenuBar = resolved.notchMode == .fillLeftOfNotch
+            || WorkspaceBarGeometry.nativeIslandGap(on: monitor, resolved: resolved) != nil
         panel.collectionBehavior = fillsMenuBar
             ? [.canJoinAllSpaces, .stationary]
             : [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
@@ -74,29 +63,6 @@ final class WorkspaceBarIslandPanel {
             configuredLevel = level
         }
         updateLevel()
-    }
-
-    private func updateNativeBackdropView() {
-        if sharesNativeIsland, nativeBackdropView == nil {
-            let view = WorkspaceBarBackdropView(frame: hostingView.frame)
-            panel.contentView = view
-            hostingView.frame = view.bounds
-            hostingView.autoresizingMask = [.width, .height]
-            view.addSubview(hostingView)
-            nativeBackdropView = view
-            panel.backgroundColor = .windowBackgroundColor
-            panel.isOpaque = true
-        } else if !sharesNativeIsland, nativeBackdropView != nil {
-            hostingView.removeFromSuperview()
-            panel.contentView = hostingView
-            nativeBackdropView = nil
-            panel.backgroundColor = .clear
-            panel.isOpaque = false
-        }
-    }
-
-    func setNativeBackdrop(_ image: CGImage?, region: CGRect) {
-        nativeBackdropView?.update(image, region: region)
     }
 
     func applyFrame(

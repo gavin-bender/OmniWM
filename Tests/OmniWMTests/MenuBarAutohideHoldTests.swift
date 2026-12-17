@@ -84,54 +84,33 @@ final class MenuBarAutohideHoldTests: XCTestCase {
         }
     }
 
-    func testAlwaysSuppressOverridesNativeIslandSharingAndRestoresTheOriginalPreference() {
+    func testFullWidthMenuHoldSurvivesTemporaryAccessAndRestoresOriginalPreference() {
         for initial in [nil, false, true] as [Bool?] {
             let menu = FakeMenuBarAutohide()
             menu.preference = initial
             let hold = MenuBarAutohideHold(system: menu.system, runtimeState: store())
-            hold.update(topBarMode: nil, configuredHiding: true, sharesNativeIsland: true)
-            XCTAssertEqual(menu.preference, false)
-            hold.update(topBarMode: nil, configuredHiding: true, sharesNativeIsland: true, suppressNativeIsland: true)
+            hold.update(topBarMode: nil, configuredHiding: true)
             XCTAssertEqual(menu.preference, true)
             XCTAssertTrue(hold.setMenuAccess(true))
             XCTAssertEqual(menu.preference, false)
             XCTAssertTrue(hold.setMenuAccess(false))
             XCTAssertEqual(menu.preference, true)
-            hold.update(topBarMode: nil, configuredHiding: true, sharesNativeIsland: true)
-            XCTAssertEqual(menu.preference, false)
             hold.update(topBarMode: nil, configuredHiding: false)
             XCTAssertEqual(menu.preference, initial)
             XCTAssertNil(store().menuBarHideHold)
         }
     }
 
-    func testSharingTheNativeIslandKeepsTheMenuVisibleUntilReplacementOrHiddenMode() {
-        let menu = FakeMenuBarAutohide()
-        menu.preference = nil
-        let hold = MenuBarAutohideHold(system: menu.system, runtimeState: store())
-        hold.update(topBarMode: nil, configuredHiding: true)
-        XCTAssertEqual(menu.preference, true)
-        hold.update(topBarMode: .omniWM, configuredHiding: true, sharesNativeIsland: true)
-        XCTAssertEqual(menu.preference, false)
-        hold.update(topBarMode: .hidden, configuredHiding: false, sharesNativeIsland: true)
-        XCTAssertEqual(menu.preference, true)
-        hold.update(topBarMode: nil, configuredHiding: true, sharesNativeIsland: true)
-        XCTAssertEqual(menu.preference, false)
-        hold.update(topBarMode: nil, configuredHiding: false)
-        XCTAssertNil(menu.preference)
-        XCTAssertNil(store().menuBarHideHold)
-    }
-
-    func testNativeModeRevealsTheMenuBarWhileSuppressionIsEnabled() {
+    func testNativeModeAloneRequestsPersistentMenuAccess() {
         let menu = FakeMenuBarAutohide()
         menu.preference = nil
         let hold = MenuBarAutohideHold(system: menu.system, runtimeState: store())
 
-        hold.update(topBarMode: nil, configuredHiding: false, suppressNativeIsland: true)
+        hold.update(topBarMode: .hidden, configuredHiding: false)
         XCTAssertEqual(menu.preference, true)
-        hold.update(topBarMode: .native, configuredHiding: false, suppressNativeIsland: true)
+        hold.update(topBarMode: .native, configuredHiding: false)
         XCTAssertEqual(menu.preference, false)
-        hold.update(topBarMode: .omniWM, configuredHiding: true, suppressNativeIsland: true)
+        hold.update(topBarMode: .omniWM, configuredHiding: true)
         XCTAssertEqual(menu.preference, true)
         hold.update(topBarMode: nil, configuredHiding: false)
         XCTAssertNil(menu.preference)

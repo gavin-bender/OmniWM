@@ -13,7 +13,7 @@ final class IslandSettingsTests: XCTestCase {
             [String: TOMLNode].self,
             from: SettingsTOMLCodec.encode(defaults)
         )
-        XCTAssertEqual(tree["island"], .table(["enabled": .boolean(false)]))
+        XCTAssertEqual(tree["island"], .table(["enabled": .boolean(false), "compactMenuBar": .boolean(false)]))
 
         for barEnabled in [false, true] {
             for islandEnabled in [false, true] {
@@ -47,9 +47,11 @@ final class IslandSettingsTests: XCTestCase {
         )
         settings.workspaceBar.enabled = false
         settings.island.enabled = true
+        settings.island.compactMenuBar = true
 
         let saved = try SettingsTOMLCodec.decode(Data(contentsOf: settings.settingsFileURL))
         XCTAssertTrue(saved.island.enabled)
+        XCTAssertTrue(saved.island.compactMenuBar)
         XCTAssertFalse(saved.workspaceBar.enabled)
         XCTAssertEqual(saved, settings.toExport())
 

@@ -83,15 +83,9 @@ final class MenuBarAutohideHold {
         system.preference() == true
     }
 
-    func update(
-        topBarMode: TopBarMode?,
-        configuredHiding: Bool,
-        sharesNativeIsland: Bool = false,
-        suppressNativeIsland: Bool = false
-    ) {
-        let keepsMenu = topBarMode == .native || (sharesNativeIsland && topBarMode != .hidden && !suppressNativeIsland)
-        update(hiding: !keepsMenu && (suppressNativeIsland || topBarMode != nil || configuredHiding))
-        modeRequestsMenu = keepsMenu
+    func update(topBarMode: TopBarMode?, configuredHiding: Bool) {
+        update(hiding: topBarMode != .native && (topBarMode != nil || configuredHiding))
+        modeRequestsMenu = topBarMode == .native
         _ = reconcileMenuAccess()
     }
 
@@ -205,21 +199,11 @@ final class MenuBarAutohideHold {
 extension WorkspaceBarManager {
     func updateMenuBarHold(on monitors: [Monitor]) {
         guard let controller, let menuBarHold else { return }
-        var hidesMenu = false
-        var sharesNativeIsland = false
-        for monitor in monitors {
+        let hidesMenu = monitors.contains { monitor in
             let resolved = controller.workspaceBarPresentation(for: monitor)
-            guard controller.isWorkspaceBarEnabled(on: monitor, resolved: resolved) else { continue }
-            hidesMenu = hidesMenu || Self.hidesMenuBar(resolved)
-            sharesNativeIsland = sharesNativeIsland || WorkspaceBarGeometry.nativeIslandGap(on: monitor, resolved: resolved) != nil
+            return controller.isWorkspaceBarEnabled(on: monitor, resolved: resolved) && Self.hidesMenuBar(resolved)
         }
-        menuBarHold.update(
-            topBarMode: controller.topBarMode,
-            configuredHiding: hidesMenu,
-            sharesNativeIsland: sharesNativeIsland,
-            suppressNativeIsland: controller.settings.island.suppressMacOSDynamicIsland
-                && controller.workspaceManager.monitors.contains(where: \.hasNativeDynamicIsland)
-        )
+        menuBarHold.update(topBarMode: controller.topBarMode, configuredHiding: hidesMenu)
     }
 
     static func hidesMenuBar(_ resolved: ResolvedBarSettings) -> Bool {

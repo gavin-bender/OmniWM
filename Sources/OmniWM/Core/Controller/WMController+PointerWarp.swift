@@ -25,7 +25,7 @@ extension WMController {
         topology.monitors = monitors
         topology.flipY = NSScreen.screens.first?.frame.maxY ?? 0
         if isEnabled, !mouseEventHandler.isInputSuppressed {
-            topology.menuBarPushDisplays = workspaceBarManager.nativeIslandMenuRevealDisplays
+            topology.menuBarPushDisplays = workspaceBarManager.edgeMenuRevealDisplays
             if let hold = workspaceBarManager.menuBarHold {
                 let desktopAutoHide = hold.nativeAutoHideEnabled
                 let fullscreenAutoHide = !UserDefaults.standard.bool(forKey: "AppleMenuBarVisibleInFullscreen")

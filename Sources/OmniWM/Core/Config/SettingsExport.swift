@@ -71,7 +71,7 @@ struct SettingsExport: Equatable {
 
     struct Island: Codable, Equatable {
         var enabled: Bool
-        var suppressMacOSDynamicIsland = false
+        var compactMenuBar = false
     }
 
     struct Focus: Codable, Equatable {
@@ -283,12 +283,17 @@ private enum ClipboardCodingKey: String, CodingKey {
 }
 
 extension SettingsExport.Island {
+    private enum LegacyKeys: String, CodingKey {
+        case suppressMacOSDynamicIsland
+    }
+
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let defaults = Self.defaults()
         enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? defaults.enabled
-        suppressMacOSDynamicIsland = try container.decodeIfPresent(Bool.self, forKey: .suppressMacOSDynamicIsland)
-            ?? defaults.suppressMacOSDynamicIsland
+        compactMenuBar = try container.decodeIfPresent(Bool.self, forKey: .compactMenuBar)
+            ?? decoder.container(keyedBy: LegacyKeys.self).decodeIfPresent(Bool.self, forKey: .suppressMacOSDynamicIsland)
+            ?? defaults.compactMenuBar
     }
 }
 
