@@ -6,6 +6,8 @@ import ApplicationServices
 
 @MainActor
 final class ShellMenuBarApps {
+    private static let revealSettleDelay: Duration = .milliseconds(250)
+
     private let service = MenuBarItemService()
     private lazy var forwarder = HiddenBarClickForwarder(itemService: service)
     let menuSession = HiddenBarMenuSession(allowsChangingLabel: true)
@@ -17,23 +19,24 @@ final class ShellMenuBarApps {
     private var retiredBitmaps: Set<String> = []
     private var bitmapGeneration = 0
 
-    func setDemand(_ demanded: Bool, host: ShellWidgetHost) {
+    func setDemand(_ demanded: Bool, host: ShellWidgetHost, hold: MenuBarAutohideHold? = nil) {
         guard demanded != (scan != nil) else { return }
         if demanded {
             service.start()
             scan = Task { [weak self, weak host] in
+                var lastHiddenScan: Set<pid_t>?
                 while !Task.isCancelled {
                     guard let self, let host else { return }
-                    if host.feed?.data.menuBarApps.selected == nil {
-                        await refresh(host: host)
+                    if activation == nil, host.feed?.data.menuBarApps.selected == nil {
+                        lastHiddenScan = await refresh(host: host, hold: hold, lastHiddenScan: lastHiddenScan)
                     }
                     try? await Task.sleep(for: .seconds(5))
                 }
             }
         } else {
-            if host.feed?.data.menuBarApps.selected != nil { host.closeHiddenBarMenu() }
             scan?.cancel()
             scan = nil
+            if host.feed?.data.menuBarApps.selected != nil { host.closeHiddenBarMenu() }
             if activation == nil { service.stop() }
         }
     }
@@ -67,11 +70,31 @@ final class ShellMenuBarApps {
         feed.setMenuBarApps(data)
     }
 
-    func open(_ item: Item, onOpen: @escaping (HiddenBarMenuSession.OpenResult) -> Void) {
+    func open(_ item: Item, hold: MenuBarAutohideHold?, onOpen: @escaping (HiddenBarMenuSession.OpenResult) -> Void) {
+        readMenu(item, release: nil) { [weak self] result in
+            guard result != .menu, item.target.hasMenu != false, let self,
+                  let release = hold?.acquireMenuAccessIfHidden()
+            else {
+                onOpen(result)
+                return
+            }
+            readMenu(item, release: release, onOpen: onOpen)
+        }
+    }
+
+    private func readMenu(
+        _ item: Item,
+        release: (@MainActor () -> Void)?,
+        onOpen: @escaping (HiddenBarMenuSession.OpenResult) -> Void
+    ) {
         menuSession.acquire(
             target: .init(key: item.target.key, ownerPID: item.target.pid, cachedItems: item.siblings),
-            resolve: { [weak self] in await self?.resolve(item.target) },
-            release: { _ in },
+            resolve: { [weak self] in
+                if release != nil { try? await Task.sleep(for: Self.revealSettleDelay) }
+                guard !Task.isCancelled else { return nil }
+                return await self?.resolve(item.target)
+            },
+            release: { _ in release?() },
             onOpen: onOpen
         )
     }
@@ -89,16 +112,16 @@ final class ShellMenuBarApps {
             await previous?.value
             guard let self else { return }
             forwarder.onCursorWarp = onCursorWarp
-            let needsAccess = !Task.isCancelled && hold?.nativeAutoHideEnabled == true
-            let hasAccess = needsAccess && hold?.setMenuAccess(true, source: .menuBarApps) == true
+            let release = Task.isCancelled ? nil : hold?.acquireMenuAccessIfHidden()
             defer {
-                if hasAccess { hold?.setMenuAccess(false, source: .menuBarApps) }
+                release?()
                 if generation == activationGeneration {
                     activation = nil
                     if scan == nil { service.stop() }
                 }
             }
 
+            if release != nil { try? await Task.sleep(for: Self.revealSettleDelay) }
             guard !Task.isCancelled, let freshItems = await resolve(item.target), !Task.isCancelled,
                   let target = HiddenBarActivationPolicy.activationTarget(
                       for: item.target.key, cachedItems: item.siblings, cachedIcons: [:],
@@ -114,7 +137,7 @@ final class ShellMenuBarApps {
                 if !Task.isCancelled { onFailure() }
                 return
             }
-            if hasAccess { await waitForNativeMenu(owner: target.pid) }
+            if release != nil { await waitForNativeMenu(owner: target.pid) }
         }
     }
 
@@ -142,10 +165,12 @@ final class ShellMenuBarApps {
         return fresh.itemsByBundleID[bundle]
     }
 
-    private func refresh(host: ShellWidgetHost) async {
+    private func refresh(
+        host: ShellWidgetHost, hold: MenuBarAutohideHold?, lastHiddenScan: Set<pid_t>?
+    ) async -> Set<pid_t>? {
         guard AXIsProcessTrusted() else {
             publish(.empty, icons: [:], trusted: false, host: host)
-            return
+            return nil
         }
         let protected = HiddenBarSettingsPolicy.protectedSystemHostBundleIDs
         let candidates = NSWorkspace.shared.runningApplications.compactMap { app -> MenuBarAppCandidate? in
@@ -153,13 +178,21 @@ final class ShellMenuBarApps {
                   let bundleID = app.bundleIdentifier, !protected.contains(bundleID) else { return nil }
             return MenuBarAppCandidate(bundleID: bundleID, pid: app.processIdentifier)
         }
+        let hiddenScan = hold?.needsTemporaryMenuAccess == true ? Set(candidates.map(\.pid)) : nil
+        // Revealing every polling cycle would keep interrupting the hidden bar.
+        if let hiddenScan, hiddenScan == lastHiddenScan { return lastHiddenScan }
+        let release = candidates.isEmpty ? nil : hold?.acquireMenuAccessIfHidden()
+        defer { release?() }
+        if release != nil { try? await Task.sleep(for: Self.revealSettleDelay) }
+        guard !Task.isCancelled else { return lastHiddenScan }
         let resolution = await service.listItems(candidates: candidates)
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return lastHiddenScan }
         let icons = await HiddenBarIconCaptureService.captureVisible(
             resolution.items, timeout: HiddenBarIconCaptureService.captureDeadline
         )
-        guard !Task.isCancelled, host.feed?.data.menuBarApps.selected == nil else { return }
+        guard !Task.isCancelled, host.feed?.data.menuBarApps.selected == nil else { return lastHiddenScan }
         publish(resolution, icons: icons, trusted: true, host: host)
+        return hiddenScan
     }
 
     private func publish(

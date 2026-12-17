@@ -98,7 +98,7 @@ extension WorkspaceBarManager {
         presentMenuBarDropdown(
             host: host, anchor: anchor, monitor: monitor, session: apps.menuSession,
             appItem: key, anchorSource: anchorSource, retriesNatively: true,
-            open: { apps.open(item, onOpen: $0) },
+            open: { apps.open(item, hold: menuBarHold, onOpen: $0) },
             activate: activate
         )
     }

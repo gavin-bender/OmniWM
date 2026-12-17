@@ -54,6 +54,7 @@ struct MenuBarItemActivationCandidate: Sendable {
     var allowsClick = true
     var allowsUnpositioned = false
     var verifiesClickTarget = false
+    var menuBarFrames: [CGRect] = []
 }
 
 enum MenuBarItemActivation: Sendable {
@@ -253,7 +254,7 @@ enum MenuBarItemLocator {
                     continue
                 }
                 let item = elements[target.key.ordinal]
-                guard item.frame == target.bounds else {
+                guard candidate.verifiesClickTarget || item.frame == target.bounds else {
                     previousFrames.removeValue(forKey: candidate.pid)
                     continue
                 }
@@ -263,7 +264,9 @@ enum MenuBarItemLocator {
                     let mutableLabel = candidate.verifiesClickTarget && elements.count == 1
                         && identity?.identifier == nil && target.semanticIdentity?.identifier == nil
                     guard identity == target.semanticIdentity || mutableLabel else { return .unavailable }
-                    let verifiedClick = candidate.verifiesClickTarget && candidate.allowsClick && hitsItem(item)
+                    let verifiedClick = candidate.verifiesClickTarget && candidate.allowsClick
+                        && !item.frame.isEmpty && candidate.menuBarFrames.contains { $0.contains(item.frame) }
+                        && !HiddenBarClickForwarder.isCoveredByOwnWindow(item.frame.center) && hitsItem(item)
                     if verifiedClick, !candidate.useAXPress { return .clickFrame(item.frame) }
                     if candidate.verifiesClickTarget || usesAXPress(for: candidate, hosted: item.hosted) {
                         if performAXAction(

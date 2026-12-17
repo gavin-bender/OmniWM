@@ -150,7 +150,7 @@ extension WorkspaceBarManager {
         host.onBadgesDemandChange = { [weak self] in self?.setShellBadgeDemand($0) }
         host.onMenuBarAppsDemand = { [weak self, weak host] demanded in
             guard let self, let host else { return }
-            shellMenuBarApps.setDemand(demanded, host: host)
+            shellMenuBarApps.setDemand(demanded, host: host, hold: menuBarHold)
         }
         host.onBadgeRefresh = { [weak self] in self?.notificationBadges.readNow() }
         notificationBadges.onLabelsChange = { [weak self] in

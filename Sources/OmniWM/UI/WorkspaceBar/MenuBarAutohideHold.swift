@@ -18,9 +18,9 @@ struct MenuBarHideHold: Codable, Equatable {
 
 @MainActor
 final class MenuBarAutohideHold {
-    enum AccessSource {
+    enum AccessSource: Hashable {
         case hiddenBar
-        case menuBarApps
+        case temporary(UUID)
     }
 
     struct System {
@@ -86,6 +86,18 @@ final class MenuBarAutohideHold {
 
     var nativeAutoHideEnabled: Bool {
         system.preference() == true
+    }
+
+    var needsTemporaryMenuAccess: Bool {
+        nativeAutoHideEnabled || (deferredRequest ?? request) == true
+            || runtimeState.menuBarHideHold?.previous == true
+    }
+
+    func acquireMenuAccessIfHidden() -> (@MainActor () -> Void)? {
+        guard needsTemporaryMenuAccess else { return nil }
+        let source = AccessSource.temporary(UUID())
+        guard setMenuAccess(true, source: source) else { return nil }
+        return { [weak self] in self?.setMenuAccess(false, source: source) }
     }
 
     func update(topBarMode: TopBarMode?, configuredHiding: Bool, sharesNativeIsland: Bool = false) {

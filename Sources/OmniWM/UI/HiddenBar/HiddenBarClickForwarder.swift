@@ -43,19 +43,18 @@ final class HiddenBarClickForwarder {
             else { return nil }
             var candidate = Self.activationCandidate(
                 pid: app.processIdentifier,
-                covered: covered,
+                covered: covered && !fromMenuBarApps,
                 electron: Self.isElectronApp(app)
             )
             if fromMenuBarApps {
                 candidate.allowsUnpositioned = true
                 candidate.verifiesClickTarget = true
-                candidate.allowsClick = candidate.allowsClick && !target.bounds.isEmpty && NSScreen.screens
-                    .contains { screen in
-                        MenuBarItemService.menuBarFrame(
-                            frame: screen.frame, visibleFrame: screen.visibleFrame,
-                            safeAreaTop: screen.safeAreaInsets.top, thickness: NSStatusBar.system.thickness
-                        ).contains(target.bounds)
-                    }
+                candidate.menuBarFrames = NSScreen.screens.map { screen in
+                    MenuBarItemService.menuBarFrame(
+                        frame: screen.frame, visibleFrame: screen.visibleFrame,
+                        safeAreaTop: screen.safeAreaInsets.top, thickness: NSStatusBar.system.thickness
+                    )
+                }
             }
             return candidate
         }
