@@ -104,17 +104,69 @@ final class MenuBarItemService {
     func isMenuOpen(ownerPIDs: Set<pid_t>) async -> Bool? {
         guard !stopped else { return nil }
         let epoch = self.epoch
-        let menuBarFrames = NSScreen.screens.map { screen in
-            Self.menuBarFrame(
-                frame: screen.frame, visibleFrame: screen.visibleFrame,
-                safeAreaTop: screen.safeAreaInsets.top, thickness: NSStatusBar.system.thickness
-            )
-        }
+        let menuBarFrames = self.menuBarFrames
         let menuOpen = await Task.detached(priority: .userInitiated) {
             HiddenBarMenuGuard.isAnyMenuOpen(menuOwnerPIDs: ownerPIDs, menuBarFrames: menuBarFrames)
         }.value
         guard !Task.isCancelled, isCurrent(epoch) else { return nil }
         return menuOpen
+    }
+
+    struct Presentation {
+        let ownerPID: pid_t
+        let menuOwnerPIDs: Set<pid_t>
+        let existingWindows: Set<CGWindowID>
+    }
+
+    func presentationBaseline(ownerPID: pid_t) async -> Presentation? {
+        let hosts = HiddenBarRunningAppsSnapshot.menuOwnerPIDs(for: HiddenBarSettingsPolicy.protectedSystemHostBundleIDs)
+        let menuOwners = hosts.union([ownerPID])
+        guard let windows = await presentationWindows(ownerPID: ownerPID, menuOwnerPIDs: menuOwners) else { return nil }
+        return Presentation(ownerPID: ownerPID, menuOwnerPIDs: menuOwners, existingWindows: windows)
+    }
+
+    func isPresenting(_ presentation: Presentation) async -> Bool? {
+        guard let windows = await presentationWindows(
+            ownerPID: presentation.ownerPID, menuOwnerPIDs: presentation.menuOwnerPIDs
+        ) else { return nil }
+        return !windows.isSubset(of: presentation.existingWindows)
+    }
+
+    func waitWhilePresenting(_ presentation: Presentation) async {
+        let start = ContinuousClock.now
+        while !Task.isCancelled,
+              !HiddenBarMenuGuardPolicy.menuGuardWatchdogExpired(elapsed: start.duration(to: ContinuousClock.now)),
+              await isPresenting(presentation) == true
+        {
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+    }
+
+    private func presentationWindows(ownerPID: pid_t, menuOwnerPIDs: Set<pid_t>) async -> Set<CGWindowID>? {
+        guard !stopped else { return nil }
+        let epoch = self.epoch
+        let menuBarFrames = self.menuBarFrames
+        let windows = await Task.detached(priority: .userInitiated) { () -> Set<CGWindowID>? in
+            guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return nil }
+            let windows = HiddenBarMenuGuard.windowInfos(in: list.filter {
+                ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0
+            })
+            return HiddenBarMenuGuard.presentationWindows(
+                in: windows, ownerPID: ownerPID, menuOwnerPIDs: menuOwnerPIDs, menuBarFrames: menuBarFrames
+            )
+        }.value
+        guard !Task.isCancelled, isCurrent(epoch) else { return nil }
+        return windows
+    }
+
+    private var menuBarFrames: [CGRect] {
+        NSScreen.screens.map { screen in
+            Self.menuBarFrame(
+                frame: screen.frame, visibleFrame: screen.visibleFrame,
+                safeAreaTop: screen.safeAreaInsets.top, thickness: NSStatusBar.system.thickness
+            )
+        }
     }
 
     static func menuBarFrame(frame: CGRect, visibleFrame: CGRect, safeAreaTop: CGFloat, thickness: CGFloat) -> CGRect {

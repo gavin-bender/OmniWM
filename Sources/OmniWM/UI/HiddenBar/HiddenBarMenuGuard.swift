@@ -10,6 +10,7 @@ enum HiddenBarMenuGuard {
         let ownerPID: pid_t
         let title: String?
         let bounds: CGRect
+        var id: CGWindowID? = nil
     }
 
     static func isMenuOpen(
@@ -17,16 +18,34 @@ enum HiddenBarMenuGuard {
         menuOwnerPIDs: Set<pid_t>,
         menuBarFrames: [CGRect]
     ) -> Bool {
-        guard !menuOwnerPIDs.isEmpty else { return false }
-        let popUpLevel = Int(CGWindowLevelForKey(.popUpMenuWindow))
-        let menuLevels: Set<Int> = [popUpLevel, popUpLevel - 1]
-        let statusBarLevel = Int(CGWindowLevelForKey(.statusWindow))
-        return windows.contains { window in
-            guard menuOwnerPIDs.contains(window.ownerPID) else { return false }
-            if menuLevels.contains(window.layer), window.title?.isEmpty ?? true { return true }
-            return window.layer == statusBarLevel && !window.bounds.isEmpty && !menuBarFrames.isEmpty
-                && !menuBarFrames.contains { $0.contains(window.bounds) }
+        windows.contains {
+            menuOwnerPIDs.contains($0.ownerPID) && isMenuWindow($0, menuBarFrames: menuBarFrames)
         }
+    }
+
+    static func presentationWindows(
+        in windows: [WindowInfo], ownerPID: pid_t, menuOwnerPIDs: Set<pid_t>, menuBarFrames: [CGRect]
+    ) -> Set<CGWindowID> {
+        Set(windows.compactMap { window in
+            guard let id = window.id else { return nil }
+            if window.ownerPID == ownerPID, !window.bounds.isEmpty,
+               !menuBarFrames.contains(where: { $0.contains(window.bounds) })
+            {
+                return id
+            }
+            return menuOwnerPIDs.contains(window.ownerPID) && isMenuWindow(window, menuBarFrames: menuBarFrames)
+                ? id : nil
+        })
+    }
+
+    private static func isMenuWindow(_ window: WindowInfo, menuBarFrames: [CGRect]) -> Bool {
+        let popUpLevel = Int(CGWindowLevelForKey(.popUpMenuWindow))
+        if (window.layer == popUpLevel || window.layer == popUpLevel - 1), window.title?.isEmpty ?? true {
+            return true
+        }
+        let statusBarLevel = Int(CGWindowLevelForKey(.statusWindow))
+        return window.layer == statusBarLevel && !window.bounds.isEmpty && !menuBarFrames.isEmpty
+            && !menuBarFrames.contains { $0.contains(window.bounds) }
     }
 
     static func isAnyMenuOpen(menuOwnerPIDs: Set<pid_t>, menuBarFrames: [CGRect]) -> Bool? {
@@ -44,7 +63,8 @@ enum HiddenBarMenuGuard {
             let bounds = (info[kCGWindowBounds as String] as? NSDictionary)
                 .flatMap { CGRect(dictionaryRepresentation: $0) } ?? .zero
             return WindowInfo(
-                layer: layer, ownerPID: pid, title: info[kCGWindowName as String] as? String, bounds: bounds
+                layer: layer, ownerPID: pid, title: info[kCGWindowName as String] as? String, bounds: bounds,
+                id: info[kCGWindowNumber as String] as? CGWindowID
             )
         }
     }

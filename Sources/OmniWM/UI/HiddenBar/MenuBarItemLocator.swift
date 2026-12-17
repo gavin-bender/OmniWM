@@ -267,7 +267,8 @@ enum MenuBarItemLocator {
                     let verifiedClick = candidate.verifiesClickTarget && candidate.allowsClick
                         && !item.frame.isEmpty && candidate.menuBarFrames.contains { $0.contains(item.frame) }
                         && !HiddenBarClickForwarder.isCoveredByOwnWindow(item.frame.center) && hitsItem(item)
-                    if verifiedClick, !candidate.useAXPress { return .clickFrame(item.frame) }
+                    if verifiedClick { return .clickFrame(item.frame) }
+                    if candidate.verifiesClickTarget, showMenu(of: item.element) { return .axPressed }
                     if candidate.verifiesClickTarget || usesAXPress(for: candidate, hosted: item.hosted) {
                         if performAXAction(
                             item.element,
@@ -277,7 +278,7 @@ enum MenuBarItemLocator {
                             return .axPressed
                         }
                     }
-                    if candidate.verifiesClickTarget { return verifiedClick ? .clickFrame(item.frame) : .unavailable }
+                    if candidate.verifiesClickTarget { return .unavailable }
                     return fallback(for: candidate, frame: item.frame, hosted: item.hosted)
                 }
                 previousFrames[candidate.pid] = item.frame
@@ -285,6 +286,14 @@ enum MenuBarItemLocator {
             Thread.sleep(forTimeInterval: settlePollInterval)
         }
         return .unavailable
+    }
+
+    private static func showMenu(of element: AXUIElement) -> Bool {
+        var actions: CFArray?
+        guard AXUIElementCopyActionNames(element, &actions) == .success,
+              let names = actions as? [String], names.contains(kAXShowMenuAction)
+        else { return false }
+        return performAXAction(element, kAXShowMenuAction as CFString, noteKey: "hiddenBarAXShowMenuFailed") == .success
     }
 
     private static func hitsItem(_ item: MenuBarItemElement) -> Bool {

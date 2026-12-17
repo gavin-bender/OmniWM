@@ -63,6 +63,7 @@ final class PanelDismissalMonitor {
         ) { [weak self] event in
             let point = event.cgEvent?.location
             MainActor.assumeIsolated {
+                guard !HiddenBarClickForwarder.isMenuBarAppClick(event) else { return }
                 let location = point.map { ScreenCoordinateSpace.toAppKit(point: $0) } ?? event.locationInWindow
                 self?.handlePointer(location: location)
             }
@@ -115,6 +116,7 @@ final class PanelDismissalMonitor {
 
     func handleLocalEvent(_ event: NSEvent) -> Bool {
         guard !hasOwnedChildPresentation, !panels.isEmpty else { return false }
+        if event.type == .leftMouseDown, HiddenBarClickForwarder.isMenuBarAppClick(event) { return true }
         if event.type == .keyDown {
             if event.keyCode == 53 {
                 return handleEscape()

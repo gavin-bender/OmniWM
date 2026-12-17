@@ -54,6 +54,18 @@ extension WorkspaceBarManager {
             host.closeHiddenBarMenu()
             return
         }
+        let isCurrent: @MainActor @Sendable () -> Bool = { [weak host, weak parent] in
+            guard let host, let parent else { return false }
+            return host.popout === parent && host.feed?.data.menuBarApps.selected == key.shellID
+        }
+        let handoff = MenuBarAppHandoff(isCurrent: isCurrent) { [weak host] opened in
+            guard let host, isCurrent() else { return }
+            if opened {
+                host.closePopout(animated: false, restoreFocus: false)
+            } else {
+                host.hiddenBarMenu?.update(page: Self.unavailableHiddenBarMenu)
+            }
+        }
         let visible = apps.item(for: key)
         let hidden = feed.data.hiddenBar
         if visible?.target.bounds.isEmpty != false, hidden.enabled, hidden.available,
@@ -64,35 +76,17 @@ extension WorkspaceBarManager {
                 host: host, anchor: anchor, monitor: monitor, session: controller.menuSession,
                 appItem: key, anchorSource: anchorSource,
                 open: { controller.openMenu(key, onOpen: $0) },
-                activate: { [weak host] in
-                    host?.closePopout(animated: false)
-                    controller.activate(key)
-                }
+                activate: { controller.activate(key, handoff: handoff) }
             )
             return
         }
         guard let item = visible, feed.data.menuBarApps.items.contains(where: { $0.id == key.shellID })
         else { return }
-        let activate: () -> Void = { [weak self, weak host, weak parent] in
+        let activate: () -> Void = { [weak self] in
             guard let self else { return }
-            var dismissed = false
             apps.activate(
                 item, hold: menuBarHold, onCursorWarp: controller?.hiddenBarController.onCursorWarp,
-                prepare: {
-                    guard let host, let parent, host.popout === parent,
-                          host.feed?.data.menuBarApps.selected == key.shellID else { return false }
-                    host.closePopout(animated: false)
-                    dismissed = true
-                    return true
-                },
-                onFailure: {
-                    guard let host else { return }
-                    if dismissed, host.popout == nil {
-                        _ = host.togglePopout(of: "control-center", on: monitor)
-                    } else if host.feed?.data.menuBarApps.selected == key.shellID {
-                        host.hiddenBarMenu?.update(page: Self.unavailableHiddenBarMenu)
-                    }
-                }
+                handoff: handoff
             )
         }
         presentMenuBarDropdown(

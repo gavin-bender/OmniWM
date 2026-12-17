@@ -4,11 +4,17 @@
 import AppKit
 import ApplicationServices
 
+struct MenuBarAppHandoff {
+    let isCurrent: @MainActor () -> Bool
+    let complete: @MainActor (Bool) -> Void
+}
+
 @MainActor
 final class HiddenBarClickForwarder {
     private static let warpSettleDelay: Duration = .milliseconds(10)
     private static let cursorRestoreDelay: Duration = .milliseconds(50)
     private static let menuOpenCheckDelay: Duration = .milliseconds(1500)
+    private static let menuBarAppClickTag: Int64 = 0x4F4D4E494D454E55
 
     var onCursorWarp: ((CGPoint) -> Void)?
 
@@ -21,11 +27,34 @@ final class HiddenBarClickForwarder {
     }
 
     @discardableResult
-    func forward(to target: ResolvedMenuBarItem, fromMenuBarApps: Bool = false) async -> Bool {
+    func forward(to target: ResolvedMenuBarItem) async -> Bool {
+        await forward(to: target, handoff: nil)
+    }
+
+    func openMenuBarApp(
+        _ target: ResolvedMenuBarItem, handoff: MenuBarAppHandoff
+    ) async -> MenuBarItemService.Presentation? {
+        guard handoff.isCurrent(),
+              let baseline = await itemService.presentationBaseline(ownerPID: target.pid), handoff.isCurrent(),
+              await forward(to: target, handoff: handoff)
+        else { return nil }
+        let deadline = ContinuousClock.now.advanced(by: Self.menuOpenCheckDelay)
+        while !Task.isCancelled, handoff.isCurrent(), ContinuousClock.now < deadline {
+            if await itemService.isPresenting(baseline) == true { return baseline }
+            try? await Task.sleep(for: .milliseconds(75))
+        }
+        return nil
+    }
+
+    static func isMenuBarAppClick(_ event: NSEvent) -> Bool {
+        event.cgEvent?.getIntegerValueField(.eventSourceUserData) == menuBarAppClickTag
+    }
+
+    private func forward(to target: ResolvedMenuBarItem, handoff: MenuBarAppHandoff?) async -> Bool {
         diagnosticTask?.cancel()
         diagnosticTask = nil
         diagnosticGeneration += 1
-        return await run(target, fromMenuBarApps: fromMenuBarApps)
+        return await run(target, handoff: handoff)
     }
 
     func cancel() {
@@ -34,19 +63,19 @@ final class HiddenBarClickForwarder {
         diagnosticTask = nil
     }
 
-    private func run(_ target: ResolvedMenuBarItem, fromMenuBarApps: Bool) async -> Bool {
+    private func run(_ target: ResolvedMenuBarItem, handoff: MenuBarAppHandoff?) async -> Bool {
         let key = target.key
-        let covered = Self.isCoveredByOwnWindow(CGPoint(x: target.bounds.midX, y: target.bounds.midY))
+        let covered = handoff == nil && Self.isCoveredByOwnWindow(target.bounds.center)
         let candidates: [MenuBarItemActivationCandidate] = NSWorkspace.shared.runningApplications.compactMap { app in
             guard app.bundleIdentifier == key.bundleID,
                   app.processIdentifier == target.pid
             else { return nil }
             var candidate = Self.activationCandidate(
                 pid: app.processIdentifier,
-                covered: covered && !fromMenuBarApps,
+                covered: covered,
                 electron: Self.isElectronApp(app)
             )
-            if fromMenuBarApps {
+            if handoff != nil {
                 candidate.allowsUnpositioned = true
                 candidate.verifiesClickTarget = true
                 candidate.menuBarFrames = NSScreen.screens.map { screen in
@@ -64,14 +93,14 @@ final class HiddenBarClickForwarder {
             candidates: candidates,
             target: target
         )
-        guard !Task.isCancelled else { return false }
+        guard !Task.isCancelled, handoff?.isCurrent() != false else { return false }
 
         switch activation {
         case .axPressed:
             return true
         case let .clickFrame(frame):
-            guard await postClick(at: frame), !Task.isCancelled else { return false }
-            scheduleMenuOpenDiagnostic(bundleID: key.bundleID)
+            guard await postClick(at: frame, handoff: handoff), !Task.isCancelled else { return false }
+            if handoff == nil { scheduleMenuOpenDiagnostic(bundleID: key.bundleID) }
             return true
         case .unavailable:
             FallbackFiringRecorder.shared.note(.ax, "hiddenBarLocateTimeout")
@@ -112,7 +141,7 @@ final class HiddenBarClickForwarder {
         return FileManager.default.fileExists(atPath: framework.path)
     }
 
-    private func postClick(at frame: CGRect) async -> Bool {
+    private func postClick(at frame: CGRect, handoff: MenuBarAppHandoff?) async -> Bool {
         guard let source = CGEventSource(stateID: .hidSystemState) else {
             FallbackFiringRecorder.shared.note(.input, "hiddenBarClickSourceFailed")
             return false
@@ -135,6 +164,7 @@ final class HiddenBarClickForwarder {
 
         for event in [mouseDown, mouseUp] {
             event.setIntegerValueField(.mouseEventClickState, value: 1)
+            if handoff != nil { event.setIntegerValueField(.eventSourceUserData, value: Self.menuBarAppClickTag) }
         }
 
         let restorePoint = CGEvent(source: nil)?.location
@@ -147,7 +177,7 @@ final class HiddenBarClickForwarder {
         CGWarpMouseCursorPosition(clickPoint)
         onCursorWarp?(ScreenCoordinateSpace.toAppKit(point: clickPoint))
         try? await Task.sleep(for: Self.warpSettleDelay)
-        guard !Task.isCancelled else { return false }
+        guard !Task.isCancelled, handoff?.isCurrent() != false else { return false }
         mouseDown.post(tap: .cghidEventTap)
         mouseUp.post(tap: .cghidEventTap)
         try? await Task.sleep(for: Self.cursorRestoreDelay)

@@ -65,6 +65,7 @@ final class ShellMenuBarApps {
 
     func select(_ key: MenuBarItemKey?, host: ShellWidgetHost) {
         guard let feed = host.feed else { return }
+        if key != nil { activation?.cancel() }
         var data = feed.data.menuBarApps
         data.selected = key?.shellID
         feed.setMenuBarApps(data)
@@ -101,7 +102,7 @@ final class ShellMenuBarApps {
 
     func activate(
         _ item: Item, hold: MenuBarAutohideHold?, onCursorWarp: ((CGPoint) -> Void)?,
-        prepare: @escaping () -> Bool, onFailure: @escaping () -> Void
+        handoff: MenuBarAppHandoff
     ) {
         let previous = activation
         previous?.cancel()
@@ -128,30 +129,15 @@ final class ShellMenuBarApps {
                       freshItems: freshItems, freshIcons: [:], allowsChangingLabel: true
                   )
             else {
-                if !Task.isCancelled { onFailure() }
+                if !Task.isCancelled { handoff.complete(false) }
                 return
             }
-            guard prepare() else { return }
-
-            guard await forwarder.forward(to: target, fromMenuBarApps: true) else {
-                if !Task.isCancelled { onFailure() }
+            guard let presentation = await forwarder.openMenuBarApp(target, handoff: handoff) else {
+                if !Task.isCancelled { handoff.complete(false) }
                 return
             }
-            if release != nil { await waitForNativeMenu(owner: target.pid) }
-        }
-    }
-
-    private func waitForNativeMenu(owner: pid_t) async {
-        let hosts = HiddenBarRunningAppsSnapshot
-            .menuOwnerPIDs(for: HiddenBarSettingsPolicy.protectedSystemHostBundleIDs)
-        let pids = hosts.union([owner])
-        let start = ContinuousClock.now
-        try? await Task.sleep(for: .milliseconds(750))
-        while !Task.isCancelled,
-              !HiddenBarMenuGuardPolicy.menuGuardWatchdogExpired(elapsed: start.duration(to: ContinuousClock.now)),
-              await service.isMenuOpen(ownerPIDs: pids) == true
-        {
-            try? await Task.sleep(for: .milliseconds(300))
+            handoff.complete(true)
+            if release != nil { await service.waitWhilePresenting(presentation) }
         }
     }
 

@@ -334,9 +334,9 @@ extension ShellWidgetHost {
         }
     }
 
-    func closeHiddenBarMenu() {
+    func closeHiddenBarMenu(restoreFocus: Bool = true) {
         let menu = hiddenBarMenu
-        if let menu { releaseShellFocus(from: menu.popout.surface, restore: true) }
+        if let menu { releaseShellFocus(from: menu.popout.surface, restore: restoreFocus) }
         hiddenBarMenu = nil
         menu?.close()
         let onClose = onHiddenBarMenuClose

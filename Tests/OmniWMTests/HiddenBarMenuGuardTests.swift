@@ -105,6 +105,36 @@ final class HiddenBarMenuGuardTests: XCTestCase {
         }
     }
 
+    func testMenuBarAppPresentationRequiresANewWindowFromTheAppOrMenuHost() {
+        let menuBar = CGRect(x: 0, y: 0, width: 2560, height: 24)
+        let panel = CGRect(x: 2100, y: 25, width: 280, height: 180)
+        let appWindow = HiddenBarMenuGuard.WindowInfo(layer: 0, ownerPID: 500, title: "Settings", bounds: panel, id: 1)
+        let item = HiddenBarMenuGuard.WindowInfo(
+            layer: Int(CGWindowLevelForKey(.statusWindow)), ownerPID: 500, title: nil,
+            bounds: CGRect(x: 2400, y: 0, width: 28, height: 24), id: 2
+        )
+        let otherApp = HiddenBarMenuGuard.WindowInfo(
+            layer: popUpLevel, ownerPID: 600, title: nil, bounds: panel, id: 3
+        )
+        let initial = [appWindow, item, otherApp]
+        func presentations(_ windows: [HiddenBarMenuGuard.WindowInfo]) -> Set<CGWindowID> {
+            HiddenBarMenuGuard.presentationWindows(
+                in: windows, ownerPID: 500, menuOwnerPIDs: [500, 501], menuBarFrames: [menuBar]
+            )
+        }
+
+        let baseline = presentations(initial)
+        XCTAssertEqual(baseline, [1])
+        XCTAssertTrue(presentations(initial).isSubset(of: baseline))
+        let customPanel = HiddenBarMenuGuard.WindowInfo(
+            layer: Int(CGWindowLevelForKey(.floatingWindow)), ownerPID: 500, title: "App controls", bounds: panel, id: 4
+        )
+        let hostedMenu = HiddenBarMenuGuard.WindowInfo(
+            layer: popUpLevel, ownerPID: 501, title: nil, bounds: panel, id: 5
+        )
+        XCTAssertEqual(presentations(initial + [customPanel, hostedMenu]).subtracting(baseline), [4, 5])
+    }
+
     @MainActor
     func testMenuBarFrameUsesThicknessNotchAndVisibleFrameGap() {
         let frame = CGRect(x: -1680, y: 1000, width: 1680, height: 1050)
