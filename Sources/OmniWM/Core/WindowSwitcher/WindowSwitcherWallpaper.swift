@@ -13,13 +13,13 @@ final class WindowSwitcherWallpaper {
     private var blurred: CGImage?
     private var rendering: Task<Void, Never>?
 
-    func apply(to backdrop: CALayer, display: CGDirectDisplayID) {
+    func apply(to backdrop: CALayer, display: CGDirectDisplayID, tint: [CGColor]) {
         let sample = display == CGMainDisplayID() ? WallpaperSample.shared.image(for: CGDisplayBounds(display)) : nil
         let image = sample ?? files.fileImage(for: display, maxPixelSize: 1024)
-        apply(image, to: backdrop)
+        apply(image, to: backdrop, tint: tint)
     }
 
-    func apply(_ image: CGImage?, to backdrop: CALayer) {
+    func apply(_ image: CGImage?, to backdrop: CALayer, tint: [CGColor]) {
         rendering?.cancel()
         rendering = nil
         let bounds = backdrop.bounds.size
@@ -30,13 +30,13 @@ final class WindowSwitcherWallpaper {
         }
         guard let image, bounds.width > 0, bounds.height > 0 else { return }
         if let blurred {
-            install(blurred, on: backdrop)
+            install(blurred, on: backdrop, tint: tint)
             return
         }
         rendering = Task { [weak self, weak backdrop] in
             guard let result = await Self.render(image, for: bounds), !Task.isCancelled, let self else { return }
             blurred = result
-            if let backdrop { install(result, on: backdrop) }
+            if let backdrop { install(result, on: backdrop, tint: tint) }
         }
     }
 
@@ -56,7 +56,7 @@ final class WindowSwitcherWallpaper {
         return CIContext(options: [.cacheIntermediates: false]).createCGImage(result, from: output)
     }
 
-    private func install(_ image: CGImage, on backdrop: CALayer) {
+    private func install(_ image: CGImage, on backdrop: CALayer, tint: [CGColor]) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let wallpaper = CALayer()
@@ -64,10 +64,10 @@ final class WindowSwitcherWallpaper {
         wallpaper.contents = image
         wallpaper.contentsGravity = .resizeAspectFill
         wallpaper.masksToBounds = true
-        // Give white labels contrast, keeping more of the wallpaper in the middle.
+        // Apply the current theme independently of the cached image.
         let dim = CAGradientLayer()
         dim.frame = wallpaper.bounds
-        dim.colors = [0.49, 0.32, 0.49].map { NSColor.black.withAlphaComponent($0).cgColor }
+        dim.colors = tint
         wallpaper.addSublayer(dim)
         backdrop.addSublayer(wallpaper)
         CATransaction.commit()

@@ -9,6 +9,8 @@ import QuartzCore
 final class WindowSwitcherStage: NSPanel {
     private let registry: OwnedWindowRegistry
     private let presenter: ParkedPreviewPresenter
+    private let resolvePalette: () -> WindowSwitcherPalette
+    private var palette: WindowSwitcherPalette?
     private let wallpaper = WindowSwitcherWallpaper()
     private let canvas = NSView()
     private let counter = NSTextField(labelWithString: "")
@@ -28,10 +30,17 @@ final class WindowSwitcherStage: NSPanel {
 
     convenience init(controller: WMController) {
         self.init(registry: controller.ownedWindowRegistry,
-                  presenter: ParkedPreviewPresenter(controller: controller, allowsVisible: true))
+                  presenter: ParkedPreviewPresenter(controller: controller, allowsVisible: true)) { [weak controller] in
+            WindowSwitcherPalette(theme: controller?.workspaceBarManager.commandPaletteConfig.theme ?? .native,
+                                  dark: AppThemeService.liveSystemIsDark())
+        }
     }
 
-    init(registry: OwnedWindowRegistry, presenter: ParkedPreviewPresenter) {
+    init(registry: OwnedWindowRegistry, presenter: ParkedPreviewPresenter,
+         resolvePalette: @escaping () -> WindowSwitcherPalette = {
+             WindowSwitcherPalette(theme: .native, dark: AppThemeService.liveSystemIsDark())
+         }) {
+        self.resolvePalette = resolvePalette
         self.registry = registry
         self.presenter = presenter
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -44,7 +53,6 @@ final class WindowSwitcherStage: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         isReleasedWhenClosed = false
         animationBehavior = .none
-        appearance = NSAppearance(named: .darkAqua)
         canvas.wantsLayer = true
         contentView = canvas
         setAccessibilityLabel(String(localized: "Window Switcher"))
@@ -66,13 +74,16 @@ final class WindowSwitcherStage: NSPanel {
                 card.item.handle !== item.handle || card.item.isMinimized != item.isMinimized ||
                     card.item.title != item.title || card.item.workspaceName != item.workspaceName
             }
+        if opening { palette = resolvePalette() }
+        guard let palette else { return }
         if opening {
+            appearance = palette.appearance
             setFrame(screen, display: false)
             registry.register(self, surfaceId: "window-switcher", policy: SurfacePolicy(
                 kind: .utility, hitTestPolicy: .interactive, capturePolicy: .excluded,
                 suppressesManagedFocusRecovery: true
             ))
-            addBackdrop()
+            addBackdrop(palette)
         }
         if rebuild {
             transition?.cancel()
@@ -82,14 +93,14 @@ final class WindowSwitcherStage: NSPanel {
             canvas.subviews.forEach { $0.removeFromSuperview() }
             cards = zip(pageItems, layout.frames).map { item, frame in
                 let card = WindowSwitcherStageCard(item: item, frame: frame, caption: layout.caption,
-                                                    showWorkspace: content.scope != .activeWorkspace)
+                                                    showWorkspace: content.scope != .activeWorkspace, palette: palette)
                 let token = item.handle.id
                 card.onSelect = { [weak self] in self?.onSelect(token) }
                 card.onClose = { [weak self] in self?.onClose(token) }
                 canvas.addSubview(card)
                 return card
             }
-            addControls(content, layout: layout)
+            addControls(content, layout: layout, palette: palette)
         }
         let selected = content.items.firstIndex { $0.handle.id == content.selected } ?? 0
         counter.stringValue = content.items.isEmpty ? "" : String(localized: "\(selected + 1) of \(content.items.count)")
@@ -176,20 +187,16 @@ final class WindowSwitcherStage: NSPanel {
         canvas.layer?.add(animation, forKey: "fade")
     }
 
-    private func addBackdrop() {
+    private func addBackdrop(_ palette: WindowSwitcherPalette) {
         let gradient = CAGradientLayer()
         gradient.frame = canvas.bounds
         gradient.startPoint = CGPoint(x: 0, y: 1)
         gradient.endPoint = CGPoint(x: 1, y: 0)
-        gradient.colors = [
-            NSColor(srgbRed: 0.086, green: 0.098, blue: 0.176, alpha: 1).cgColor,
-            NSColor(srgbRed: 0.161, green: 0.137, blue: 0.224, alpha: 1).cgColor,
-            NSColor(srgbRed: 0.098, green: 0.094, blue: 0.137, alpha: 1).cgColor
-        ]
+        gradient.colors = palette.backdrop
         canvas.layer?.insertSublayer(gradient, at: 0)
         for (point, color) in [
-            (CGPoint(x: 0.2, y: 0.9), NSColor(srgbRed: 0.35, green: 0.36, blue: 0.57, alpha: 0.25)),
-            (CGPoint(x: 0.79, y: 0.17), NSColor(srgbRed: 0.65, green: 0.38, blue: 0.31, alpha: 0.18))
+            (CGPoint(x: 0.2, y: 0.9), palette.startGlow),
+            (CGPoint(x: 0.79, y: 0.17), palette.endGlow)
         ] {
             let glow = CAGradientLayer()
             glow.frame = gradient.bounds
@@ -200,11 +207,12 @@ final class WindowSwitcherStage: NSPanel {
             gradient.addSublayer(glow)
         }
         if let display = NSScreen.screens.first(where: { $0.frame == frame })?.displayId {
-            wallpaper.apply(to: gradient, display: display)
+            wallpaper.apply(to: gradient, display: display, tint: palette.wallpaperTint)
         }
     }
 
-    private func addControls(_ content: WindowSwitcherPanel.Content, layout: WindowSwitcherStageLayout) {
+    private func addControls(_ content: WindowSwitcherPanel.Content, layout: WindowSwitcherStageLayout,
+                             palette: WindowSwitcherPalette) {
         let title = switch content.scope {
         case .activeWorkspace: String(localized: "Active Workspace")
         case .visibleWorkspaces: String(localized: "Visible Workspaces")
@@ -212,6 +220,7 @@ final class WindowSwitcherStage: NSPanel {
         }
         let button = NSButton(title: "◇  " + title, target: self, action: #selector(changeScope))
         button.isBordered = false
+        button.contentTintColor = palette.foreground
         button.font = .systemFont(ofSize: min(23, max(16, frame.width * 0.014)), weight: .semibold)
         button.toolTip = String(localized: "Press S to change workspace scope")
         button.sizeToFit()
@@ -219,12 +228,13 @@ final class WindowSwitcherStage: NSPanel {
         if content.showsFooter { canvas.addSubview(button) }
         counter.font = .monospacedDigitSystemFont(ofSize: 15, weight: .regular)
         counter.alignment = .right
-        counter.textColor = NSColor(white: 0.84, alpha: 1)
+        counter.textColor = palette.secondary
         counter.frame = CGRect(x: canvas.bounds.width - layout.margin - 142, y: layout.headerY - 10,
                                width: 142, height: 20)
         if content.showsFooter { canvas.addSubview(counter) }
         if content.items.isEmpty {
             let empty = NSTextField(labelWithString: String(localized: "No windows in this workspace"))
+            empty.textColor = palette.foreground
             empty.sizeToFit()
             empty.setFrameOrigin(CGPoint(x: canvas.bounds.midX - empty.frame.width / 2, y: canvas.bounds.midY))
             canvas.addSubview(empty)
@@ -238,16 +248,17 @@ final class WindowSwitcherStage: NSPanel {
             for key in keys {
                 let cap = NSTextField(labelWithString: " " + key + " ")
                 cap.font = .systemFont(ofSize: 12, weight: .medium)
+                cap.textColor = palette.foreground
                 cap.alignment = .center
                 cap.wantsLayer = true
                 cap.layer?.cornerRadius = 5
-                cap.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.10).cgColor
-                cap.layer?.borderColor = NSColor.white.withAlphaComponent(0.13).cgColor
+                cap.layer?.backgroundColor = palette.foreground.withAlphaComponent(0.10).cgColor
+                cap.layer?.borderColor = palette.foreground.withAlphaComponent(0.13).cgColor
                 cap.layer?.borderWidth = 1
                 bar.addArrangedSubview(cap)
             }
             let label = NSTextField(labelWithString: text)
-            label.textColor = NSColor(white: 0.84, alpha: 1)
+            label.textColor = palette.secondary
             bar.addArrangedSubview(label)
             bar.setCustomSpacing(24, after: label)
         }

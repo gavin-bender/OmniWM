@@ -36,24 +36,54 @@ struct WindowSwitcherStageTests {
         #expect(pixels[76 * 4] < 250)
     }
 
+    @MainActor @Test func gradientsFollowThemeAndAppearance() throws {
+        var theme = ShellTheme.native
+        let red = SettingsColor(red: 1, green: 0, blue: 0, alpha: 0.5)
+        let blue = SettingsColor(red: 0, green: 0, blue: 1, alpha: 0.3)
+        theme.borderGradient = BorderGradient(enabled: true, start: red, end: blue,
+                                              direction: .topLeftToBottomRight,
+                                              dark: .init(start: blue, end: red))
+        theme.dark[ShellRole.background.rawValue] = NSColor.black.withAlphaComponent(0.1)
+        let light = WindowSwitcherPalette(theme: theme, dark: false)
+        let dark = WindowSwitcherPalette(theme: theme, dark: true)
+        #expect(light.startGlow.redComponent == 1)
+        #expect(light.endGlow.blueComponent == 1)
+        #expect(dark.startGlow.blueComponent == 1)
+        #expect(dark.endGlow.redComponent == 1)
+        #expect(dark.backdrop.allSatisfy { $0.alpha == 1 })
+        #expect(dark.card.allSatisfy { $0.alpha == 1 })
+        #expect(dark.wallpaperTint.allSatisfy { $0.alpha > 0 && $0.alpha < 1 })
+        theme.borderGradient = nil
+        theme.dark[ShellRole.accent.rawValue] = NSColor(srgbRed: 0, green: 1, blue: 0, alpha: 1)
+        let alternate = WindowSwitcherPalette(theme: theme, dark: true)
+        #expect(alternate.startGlow.greenComponent == 1)
+        #expect(alternate.card != dark.card)
+        #expect(alternate.backdrop != dark.backdrop)
+        #expect(alternate.wallpaperTint != dark.wallpaperTint)
+    }
+
     @MainActor @Test func wallpaperReuseAndFallback() async throws {
         let wallpaper = WindowSwitcherWallpaper()
         let source = try splitWallpaper()
         let backdrop = CALayer()
         backdrop.frame = CGRect(x: 0, y: 0, width: 160, height: 96)
-        wallpaper.apply(source, to: backdrop)
+        let light = WindowSwitcherPalette(theme: .native, dark: false)
+        let dark = WindowSwitcherPalette(theme: .native, dark: true)
+        wallpaper.apply(source, to: backdrop, tint: light.wallpaperTint)
         for _ in 0 ..< 100 where backdrop.sublayers == nil {
             try await Task.sleep(for: .milliseconds(20))
         }
         let initial = try #require(backdrop.sublayers?.first?.contents)
         let second = CALayer()
         second.frame = backdrop.frame
-        wallpaper.apply(source, to: second)
+        wallpaper.apply(source, to: second, tint: dark.wallpaperTint)
         let reused = try #require(second.sublayers?.first?.contents)
         #expect((reused as AnyObject) === (initial as AnyObject))
+        let tint = try #require(second.sublayers?.first?.sublayers?.first as? CAGradientLayer)
+        #expect(tint.colors as? [CGColor] == dark.wallpaperTint)
         let unavailable = CALayer()
         unavailable.frame = backdrop.frame
-        wallpaper.apply(nil, to: unavailable)
+        wallpaper.apply(nil, to: unavailable, tint: light.wallpaperTint)
         #expect(unavailable.sublayers == nil)
     }
 
@@ -94,7 +124,11 @@ struct WindowSwitcherStageTests {
         _ = NSApplication.shared
         let registry = OwnedWindowRegistry()
         let presenter = ParkedPreviewPresenter(parks: NativeParkedWindows()) { _ in false }
-        let stage = WindowSwitcherStage(registry: registry, presenter: presenter)
+        var openings = 0
+        let stage = WindowSwitcherStage(registry: registry, presenter: presenter) {
+            openings += 1
+            return WindowSwitcherPalette(theme: .native, dark: openings == 1)
+        }
         defer { stage.hide(); stage.close() }
         let items = (1 ... 4).map { index in
             WindowSwitcherItem(handle: WindowHandle(id: .init(pid: 1001, windowId: index)),
@@ -107,6 +141,7 @@ struct WindowSwitcherStageTests {
         stage.display(content, screen: screen, layout: layout)
         try await Task.sleep(for: .milliseconds(140))
         #expect(stage.isVisible)
+        #expect(stage.appearance?.name == .darkAqua)
         #expect(stage.frame == screen)
         #expect(stage.contentView?.bounds.size == screen.size)
         #expect(stage.contentView?.subviews.compactMap { $0 as? WindowSwitcherStageCard }.count == 4)
@@ -116,6 +151,8 @@ struct WindowSwitcherStageTests {
         stage.display(content, screen: screen, layout: layout)
         try await Task.sleep(for: .milliseconds(245))
         #expect(activations == 1)
+        #expect(stage.appearance?.name == .aqua)
+        #expect(openings == 2)
         #expect(stage.isVisible)
         stage.exit { activations += 1 }
         try await Task.sleep(for: .milliseconds(270))
