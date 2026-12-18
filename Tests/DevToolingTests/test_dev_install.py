@@ -10,9 +10,9 @@ class DevInstallTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="omniwm-dev-tests-")
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name) / "OmniWM"
         scripts = self.root / "Scripts"
-        scripts.mkdir()
+        scripts.mkdir(parents=True)
         source = Path(__file__).resolve().parents[2] / "Scripts" / "omniwm-dev.sh"
         self.script = scripts / source.name
         shutil.copy2(source, self.script)
@@ -41,6 +41,7 @@ class DevInstallTests(unittest.TestCase):
             "XDG_CONFIG_HOME": str(self.config),
         }
         self.environment.pop("OMNIWM_DEV_APP_NAME", None)
+        self.environment.pop("OMNIWM_BEACON_SOURCE", None)
 
     @staticmethod
     def write_command(path, body):
@@ -94,6 +95,30 @@ class DevInstallTests(unittest.TestCase):
         self.assertTrue((self.dev_app / "new-build").is_file())
         self.assertTrue((self.dev_app / "signed").is_file())
         self.assertTrue((self.root / "opened").is_file())
+
+    def test_dev_builds_prefer_sibling_beacon_unless_overridden(self):
+        observed = self.root / "beacon-source"
+        record = 'printf "%s" "${OMNIWM_BEACON_SOURCE-unset}" > "$OMNIWM_TEST_ROOT/beacon-source"\nexit 1\n'
+        self.write_command(self.root / "Scripts/package-app.sh", record)
+        self.set_remote_build(build=record)
+        sibling = self.root.parent / "vorssaint-utils"
+        marker = sibling / "Sources/Vorssaint/Services/CommandBar/BeaconWorkspaceLaunch.swift"
+        marker.parent.mkdir(parents=True)
+        (sibling / "build.sh").touch()
+
+        for action in ("install", "install-remote"):
+            with self.subTest(action=action):
+                marker.unlink(missing_ok=True)
+                self.environment.pop("OMNIWM_BEACON_SOURCE", None)
+                self.install(action)
+                self.assertEqual(observed.read_text(), "unset")
+                marker.touch()
+                self.install(action)
+                self.assertEqual(Path(observed.read_text()).resolve(), sibling.resolve())
+                for override in ("upstream", "off", "../other-checkout"):
+                    self.environment["OMNIWM_BEACON_SOURCE"] = override
+                    self.install(action)
+                    self.assertEqual(observed.read_text(), override)
 
     def test_remote_build_or_signing_failure_never_quits_the_app(self):
         self.dev_app.mkdir(parents=True)

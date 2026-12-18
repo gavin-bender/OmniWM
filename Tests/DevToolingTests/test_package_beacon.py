@@ -97,7 +97,7 @@ cp Info.plist "$app/"
         self.assertEqual((self.helper / "Contents/MacOS/Beacon").read_text().strip(), version)
 
     def test_first_build_cache_hit_and_branch_update(self):
-        self.assertIn(self.first, self.package())
+        self.assertIn(self.first, self.package(OMNIWM_BEACON_SOURCE="upstream"))
         self.assert_revision(self.first, "one")
         trace = self.root / "git.trace"
         self.assertIn("unchanged", self.package(GIT_TRACE=str(trace)))
@@ -138,6 +138,92 @@ cp Info.plist "$app/"
         self.package(OMNIWM_BEACON_SOURCE="off")
         self.assertFalse(self.helper.exists())
         self.package(success=False, OMNIWM_BEACON_SOURCE=str(self.root / "missing"))
+        (self.source / "version").write_text("unpushed\n")
         self.package(OMNIWM_BEACON_SOURCE=str(self.source))
-        self.assertTrue(self.helper.exists())
+        self.assertEqual((self.helper / "Contents/MacOS/Beacon").read_text(), "unpushed\n")
+        self.assertEqual(plistlib.loads(self.plist.read_bytes())["OMNIWMBeaconGitHash"], f"local-{self.first}")
         self.assertFalse(self.cache.exists())
+
+    def test_remote_runner_syncs_the_working_tree_without_copying_build_products(self):
+        remote_home = self.root / "remote home"
+        remote_home.mkdir()
+        out = self.root / "download"
+        out.mkdir()
+        script = self.root / "Scripts/omniwm-remote-dev.sh"
+        shutil.copy2(ROOT / "Scripts" / script.name, script)
+        subprocess.run(["git", "init", "-q", self.root], check=True)
+        subprocess.run(["git", "-C", self.root, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                        "-c", "commit.gpgsign=false", "commit", "-qm", "OmniWM", "--allow-empty"], check=True)
+
+        def write_script(path, body):
+            path.write_text("#!/bin/bash\nset -eu\n" + body)
+            path.chmod(0o755)
+
+        # Exercise real rsync and zip extraction, with a local stand-in for SSH
+        # and the remote compiler. The caller's checkout name contains spaces.
+        write_script(self.root / "tools/ssh", '''
+shift 4
+cd "$REMOTE_HOME"
+if [[ "$#" == 1 ]]; then exec /bin/bash -c "$1"; fi
+exec "$@"
+''')
+        write_script(self.root / "tools/scp", '''
+shift 3
+cp "$REMOTE_HOME/${1#*:}" "$2"
+''')
+        write_script(self.root / "Scripts/build-remote-dev.sh", '''
+mkdir -p "dist/$1.app"
+printf '%s\\n' "$6" "$7" > "dist/$1.app/beacon-source"
+if [[ "$6" == ../beacon-source ]]; then
+  cp "$6/Sources/widget.swift" "dist/$1.app/widget.swift"
+fi
+ditto -c -k --keepParent "dist/$1.app" dist/OmniWM-Remote-Dev.zip
+''')
+        checkout = self.source.name
+        widget = self.source / "Sources/widget.swift"
+        widget.write_text("old")
+        self.git("add", "Sources/widget.swift")
+        self.git("commit", "-qm", "widget")
+        revision = self.git("rev-parse", "HEAD")
+        widget.write_text("new")
+        extra = self.source / "Sources/untracked.swift"
+        extra.touch()
+        (self.source / "build").mkdir()
+        (self.source / "build/local-only").touch()
+
+        def run_remote(source):
+            return subprocess.run(["bash", script, out, "OmniWM Dev", "-"], cwd=self.root,
+                                  env={**self.env, "REMOTE_HOME": str(remote_home), "OMNIWM_REMOTE_HOST": "test-host",
+                                       "OMNIWM_BEACON_SOURCE": source}, capture_output=True, text=True)
+
+        result = run_remote(checkout)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        app = out / "OmniWM Dev.app"
+        self.assertEqual((app / "widget.swift").read_text(), "new")
+        self.assertEqual((app / "beacon-source").read_text().splitlines(), ["../beacon-source", revision])
+        mirror, = (remote_home / ".cache/omniwm-remote").glob("*/beacon-source")
+        self.assertTrue((mirror / "Sources/untracked.swift").exists())
+        self.assertFalse((mirror / ".git").exists())
+        self.assertFalse((mirror / "build/local-only").exists())
+
+        (mirror / "build").mkdir()
+        (mirror / "build/incremental-cache").touch()
+        extra.unlink()
+        original_time = widget.stat()
+        widget.write_text("two")
+        os.utime(widget, ns=(original_time.st_atime_ns, original_time.st_mtime_ns))
+        result = run_remote(checkout)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((app / "widget.swift").read_text(), "two")
+        self.assertFalse((mirror / "Sources/untracked.swift").exists())
+        self.assertTrue((mirror / "build/incremental-cache").exists())
+
+        for source, expected in (("", ""), ("off", "off"), ("upstream", "upstream"),
+                                 ("remote:/path with spaces", "/path with spaces")):
+            with self.subTest(source=source):
+                result = run_remote(source)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual((app / "beacon-source").read_text(), f"{expected}\n\n")
+        missing = run_remote("missing")
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("must point to a local Beacon checkout", missing.stderr)

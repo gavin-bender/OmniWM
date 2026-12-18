@@ -7,6 +7,7 @@ revision="$3"
 developer_dir="$4"
 ghostty="$5"
 beacon="$6"
+beacon_revision="${7:-}"
 
 fail() { echo "omniwm-remote: $*" >&2; exit 1; }
 [[ "$(uname -m)" == arm64 ]] || fail "the build host must be an Apple silicon Mac"
@@ -92,7 +93,8 @@ if [[ "$portable" == true ]]; then
 fi
 
 OMNIWM_APP_NAME="$app_name" OMNIWM_BUNDLE_ID=com.barut.OmniWM.dev OMNIWM_BUILD_REVISION="$revision" \
-  OMNIWM_BEACON_SOURCE="$beacon" bash Scripts/package-app.sh debug remote-dev "$products" "$identity"
+  OMNIWM_BEACON_SOURCE="$beacon" OMNIWM_BEACON_SOURCE_REVISION="$beacon_revision" \
+  bash Scripts/package-app.sh debug remote-dev "$products" "$identity"
 "dist/$app_name.app/Contents/MacOS/OmniWM" --check-bundled-resources
 rm -f dist/OmniWM-Remote-Dev.zip
 ditto -c -k --keepParent "dist/$app_name.app" dist/OmniWM-Remote-Dev.zip

@@ -150,8 +150,14 @@ use_copy() {
 }
 
 case "${1:-}" in
-  install) install_dev ;;
-  install-remote) install_remote_dev ;;
+  install|install-remote)
+    sibling="$ROOT_DIR/../vorssaint-utils"
+    if [[ -z "${OMNIWM_BEACON_SOURCE+x}" && -f "$sibling/build.sh" &&
+          -f "$sibling/Sources/Vorssaint/Services/CommandBar/BeaconWorkspaceLaunch.swift" ]]; then
+      export OMNIWM_BEACON_SOURCE="$sibling"
+    fi
+    if [[ "$1" == install ]]; then install_dev; else install_remote_dev; fi
+    ;;
   use) use_copy "${2:-}" ;;
   *) usage ;;
 esac

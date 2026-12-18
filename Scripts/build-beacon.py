@@ -1,4 +1,4 @@
-"""Resolve and stage the Beacon branch for OmniWM Dev packaging."""
+"""Build and stage Beacon from a working tree or the published branch."""
 
 import fcntl
 import os
@@ -55,6 +55,28 @@ def stage(source, revision, host, identity):
     run("bash", ROOT / "Scripts/package-beacon.sh", host, identity, "--sign-staged")
 
 
+def build_and_stage(source, revision, host, identity):
+    run("zsh", "./build.sh", "--beacon", cwd=source)
+    if not verified(source / STAGED_APP):
+        sys.exit(f"Beacon: verification failed for {revision}")
+    stage(source, revision, host, identity)
+
+
+def package_local(source, host, identity):
+    source = Path(source).resolve()
+    if not (source / "build.sh").is_file() or not (
+        source / "Sources/Vorssaint/Services/CommandBar/BeaconWorkspaceLaunch.swift"
+    ).is_file():
+        sys.exit("OMNIWM_BEACON_SOURCE must point to the Beacon fork of vorssaint-utils")
+    revision = os.environ.get("OMNIWM_BEACON_SOURCE_REVISION")
+    if not revision:
+        result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=source,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        revision = result.stdout.strip() if result.returncode == 0 else "unknown"
+    print(f"Beacon: building working tree {source} (local-{revision})", flush=True)
+    build_and_stage(source, f"local-{revision}", host, identity)
+
+
 def package(host, identity):
     repo = CACHE / "objects.git"
     marker = CACHE / "last-successful"
@@ -77,10 +99,7 @@ def package(host, identity):
         source = Path(temp)
         run("git", "--git-dir", repo, "--work-tree", source, "checkout", "--force", revision, "--", ".",
             cwd=source)
-        run("zsh", "./build.sh", "--beacon", cwd=source)
-        if not verified(source / STAGED_APP):
-            sys.exit(f"Beacon: verification failed for {revision}")
-        stage(source, revision, host, identity)
+        build_and_stage(source, revision, host, identity)
         destination = CACHE / revision
         if destination.exists():
             shutil.rmtree(destination)
@@ -92,12 +111,23 @@ def package(host, identity):
         shutil.rmtree(CACHE / last, ignore_errors=True)
 
 
-if __name__ == "__main__":
+def main(host, identity):
+    source = os.environ.get("OMNIWM_BEACON_SOURCE")
+    if source == "off":
+        return
+    if source and source != "upstream":
+        package_local(source, host, identity)
+        return
+
     CACHE.mkdir(parents=True, exist_ok=True)
     # Serialize fetches and cache promotion across simultaneous invocations.
     with (CACHE / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        try:
-            package(Path(sys.argv[1]).resolve(), sys.argv[2])
-        except (OSError, subprocess.CalledProcessError) as error:
-            sys.exit(f"Beacon packaging failed: {error}")
+        package(host, identity)
+
+
+if __name__ == "__main__":
+    try:
+        main(Path(sys.argv[1]).resolve(), sys.argv[2])
+    except (OSError, subprocess.CalledProcessError) as error:
+        sys.exit(f"Beacon packaging failed: {error}")
