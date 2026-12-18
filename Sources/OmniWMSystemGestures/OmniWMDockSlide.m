@@ -164,7 +164,7 @@ static int queueRequest(const struct sockaddr_un *addr, const void *request, siz
 
 // yabai-sb 2.1.45 WINDOW_ORDER_LIST with a single window. A relative
 // window of zero orders it out (0) or back into its existing level (-1).
-static bool orderParkedWindow(uint32_t window, int32_t order) {
+static int queueWindowOrder(uint32_t window, int32_t order) {
     struct __attribute__((packed)) {
         uint16_t length;
         uint8_t opcode;
@@ -173,7 +173,11 @@ static bool orderParkedWindow(uint32_t window, int32_t order) {
         int32_t order;
         uint32_t relative;
     } request = {17, 0x14, 1, window, order, 0};
-    int fd = queueRequest(NULL, &request, sizeof(request));
+    return queueRequest(NULL, &request, sizeof(request));
+}
+
+static bool orderParkedWindow(uint32_t window, int32_t order) {
+    int fd = queueWindowOrder(window, order);
     if (fd < 0) return false;
     uint8_t ack;
     bool accepted = reply(fd, &ack, sizeof(ack)) && ack == 0;
@@ -215,8 +219,8 @@ bool omniwm_dock_slide_move_window(uint32_t window, CGPoint target) {
 
 // All sockets in a submission share one deadline. Only synchronous callers
 // retain the moves buffer while the replies arrive.
-static void drainMoveReplies(struct pollfd *fds, size_t count, size_t pending, uint64_t deadline,
-                             OmniWMPhysicalSlideMove *moves) {
+static void drainSlideReplies(struct pollfd *fds, size_t count, size_t pending, uint64_t deadline,
+                              OmniWMPhysicalSlideMove *moves) {
     while (pending) {
         uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         int timeout = now < deadline ? (int)((deadline - now + 999999) / 1000000) : 0;
@@ -226,8 +230,8 @@ static void drainMoveReplies(struct pollfd *fds, size_t count, size_t pending, u
         for (size_t i = 0; i < count; ++i) {
             if (!fds[i].revents) continue;
             uint8_t ack;
-            bool accepted = read(fds[i].fd, &ack, 1) == 1 && (ack == 0 || ack == 3);
-            if (moves) moves[i].accepted = accepted;
+            ssize_t received = read(fds[i].fd, &ack, 1);
+            if (moves) moves[i].accepted = received == 1 && (ack == 0 || ack == 3);
             close(fds[i].fd);
             fds[i].fd = -1;
             --pending;
@@ -252,7 +256,35 @@ void omniwm_dock_slide_move_windows(OmniWMPhysicalSlideMove *moves, size_t count
         fds[i].events = POLLIN;
         if (fds[i].fd >= 0) ++pending;
     }
-    drainMoveReplies(fds, count, pending, clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 16000000, moves);
+    drainSlideReplies(fds, count, pending, clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 16000000, moves);
+}
+
+// Bound outstanding move and order replies together so a stalled Dock cannot
+// consume the process's descriptors. A full queue leaves requests unsubmitted.
+enum { maxPendingSlideReplies = 128 };
+static dispatch_queue_t slideReplies;
+static dispatch_semaphore_t slideReplySlots;
+
+static void prepareSlideReplies(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        slideReplies = dispatch_queue_create("com.barut.OmniWM.dock-slide-replies", DISPATCH_QUEUE_SERIAL);
+        slideReplySlots = dispatch_semaphore_create(maxPendingSlideReplies);
+    });
+}
+
+static void scheduleSlideReplies(struct pollfd *fds, size_t queued) {
+    if (!queued) {
+        free(fds);
+        return;
+    }
+    // Submit inline in Dock connection order. Only the reads run asynchronously,
+    // so teardown and subsequent frames can never be overtaken by an old write.
+    uint64_t deadline = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 16000000;
+    dispatch_async(slideReplies, ^{
+        drainSlideReplies(fds, queued, queued, deadline, NULL);
+        for (size_t i = 0; i < queued; ++i) dispatch_semaphore_signal(slideReplySlots);
+    });
 }
 
 void omniwm_dock_slide_enqueue_windows(OmniWMPhysicalSlideMove *moves, size_t count) {
@@ -261,40 +293,41 @@ void omniwm_dock_slide_enqueue_windows(OmniWMPhysicalSlideMove *moves, size_t co
     struct sockaddr_un addr;
     if (!dockAddress(&addr)) return;
 
-    // Keep a stalled Dock from consuming the process's descriptors. When full,
-    // leave the move unsubmitted so the next tick can retry the latest origin.
-    enum { maxPending = 128 };
-    static dispatch_queue_t replies;
-    static dispatch_semaphore_t slots;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        replies = dispatch_queue_create("com.barut.OmniWM.dock-slide-replies", DISPATCH_QUEUE_SERIAL);
-        slots = dispatch_semaphore_create(maxPending);
-    });
-    struct pollfd *fds = calloc(MIN(count, (size_t)maxPending), sizeof(*fds));
+    prepareSlideReplies();
+    struct pollfd *fds = calloc(MIN(count, (size_t)maxPendingSlideReplies), sizeof(*fds));
     if (!fds) return;
     size_t queued = 0;
     for (size_t i = 0; i < count; ++i) {
-        if (dispatch_semaphore_wait(slots, DISPATCH_TIME_NOW) != 0) break;
+        if (dispatch_semaphore_wait(slideReplySlots, DISPATCH_TIME_NOW) != 0) break;
         int fd = queueWindowMove(&addr, moves[i].window, moves[i].target);
         if (fd < 0) {
-            dispatch_semaphore_signal(slots);
+            dispatch_semaphore_signal(slideReplySlots);
             continue;
         }
         fds[queued++] = (struct pollfd){.fd = fd, .events = POLLIN};
         moves[i].accepted = true;
     }
-    if (!queued) {
+    scheduleSlideReplies(fds, queued);
+}
+
+bool omniwm_dock_slide_enqueue_window_order(uint32_t window, bool visible) {
+    if (!window) return false;
+    struct pollfd *fds = malloc(sizeof(*fds));
+    if (!fds) return false;
+    prepareSlideReplies();
+    if (dispatch_semaphore_wait(slideReplySlots, DISPATCH_TIME_NOW) != 0) {
         free(fds);
-        return;
+        return false;
     }
-    // Submit inline in Dock connection order. Only the reads run asynchronously,
-    // so teardown and subsequent frames can never be overtaken by an old write.
-    uint64_t deadline = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 16000000;
-    dispatch_async(replies, ^{
-        drainMoveReplies(fds, queued, queued, deadline, NULL);
-        for (size_t i = 0; i < queued; ++i) dispatch_semaphore_signal(slots);
-    });
+    int fd = queueWindowOrder(window, visible ? -1 : 0);
+    if (fd < 0) {
+        dispatch_semaphore_signal(slideReplySlots);
+        free(fds);
+        return false;
+    }
+    *fds = (struct pollfd){.fd = fd, .events = POLLIN};
+    scheduleSlideReplies(fds, 1);
+    return true;
 }
 
 // A column scroll only changes X. Leave scaling effects, resizes and vertical

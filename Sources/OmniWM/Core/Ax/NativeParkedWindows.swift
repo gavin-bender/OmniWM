@@ -15,6 +15,7 @@ final class NativeParkedWindows {
     private let owner: @MainActor (UInt32) -> Owner?
     private let orderedIn: @MainActor (UInt32) -> Bool?
     private let order: @MainActor (UInt32, Bool) -> Bool
+    private let enqueueOrder: (@MainActor (UInt32, Bool) -> Bool)?
     private let available: @MainActor () -> Bool
     private let key = "nativeParkedWindowOrders"
     private var records: [UInt32: Owner] = [:]
@@ -28,7 +29,7 @@ final class NativeParkedWindows {
     var visiblePreviewOwners: (@MainActor (Set<UInt32>) -> [UInt32: Owner]?)?
 
     convenience init(defaults: UserDefaults = .standard) {
-        self.init(defaults: defaults, owner: Self.windowOwner)
+        self.init(defaults: defaults, owner: Self.windowOwner, enqueueOrder: { omniwm_dock_slide_enqueue_window_order($0, $1) })
         visiblePreviewOwners = Self.queryVisiblePreviewOwners
     }
 
@@ -36,11 +37,13 @@ final class NativeParkedWindows {
          owner: @escaping @MainActor (UInt32) -> Owner?,
          orderedIn: @escaping @MainActor (UInt32) -> Bool? = { SkyLight.shared.isWindowOrderedIn($0) },
          order: @escaping @MainActor (UInt32, Bool) -> Bool = { omniwm_dock_order_parked_window($0, $1) },
+         enqueueOrder: (@MainActor (UInt32, Bool) -> Bool)? = nil,
          available: @escaping @MainActor () -> Bool = { omniwm_dock_slide_available() }) {
         self.defaults = defaults
         self.owner = owner
         self.orderedIn = orderedIn
         self.order = order
+        self.enqueueOrder = enqueueOrder
         self.available = available
     }
 
@@ -51,17 +54,29 @@ final class NativeParkedWindows {
         guard let windows = SkyLight.shared.queryWindowInfo(windowIds: ids) else { return nil }
         var owners: [UInt32: Owner] = [:]
         for (id, info) in windows {
-            guard info.id == id, info.attributes & 0x2 != 0,
-                  let date = NSRunningApplication(processIdentifier: info.pid)?.launchDate else { continue }
-            owners[id] = Owner(pid: info.pid, launchDate: date)
+            guard info.id == id, info.attributes & 0x2 != 0 else { continue }
+            owners[id] = processOwner(info.pid)
         }
         return owners
     }
 
     static func windowOwner(_ id: UInt32) -> Owner? {
-        guard let pid = windowPID(id),
-              let date = NSRunningApplication(processIdentifier: pid)?.launchDate else { return nil }
+        windowPID(id).flatMap(processOwner)
+    }
+
+    private static func processOwner(_ pid: pid_t) -> Owner? {
+        guard pid > 0, let date = NSRunningApplication(processIdentifier: pid)?.launchDate ?? kernelStartDate(pid) else { return nil }
         return Owner(pid: pid, launchDate: date)
+    }
+
+    // Finder can lack an AppKit launch date. Use the kernel's process start time
+    // rather than trusting a reusable PID, including when recovering after a restart.
+    static func kernelStartDate(_ pid: pid_t) -> Date? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard pid > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size,
+              info.pbi_start_tvsec > 0 else { return nil }
+        return Date(timeIntervalSince1970: Double(info.pbi_start_tvsec) + Double(info.pbi_start_tvusec) / 1_000_000)
     }
 
     static func windowPID(_ id: UInt32) -> pid_t? {
@@ -96,6 +111,43 @@ final class NativeParkedWindows {
         guard let id = UInt32(exactly: token.windowId), let saved = records[id],
               saved.pid == token.pid else { return false }
         return owner(id) == saved
+    }
+
+    var supportsSlideOrders: Bool { enqueueOrder != nil }
+
+    func slideOwner(_ info: WindowServerInfo) -> Owner? {
+        guard active, supportsSlideOrders, previews[info.id] == nil,
+              let identity = Self.processOwner(info.pid) else { return nil }
+        return (records[info.id].map { $0 == identity } ?? (info.isOrderedIn == true)) ? identity : nil
+    }
+
+    func enqueueSlideOrder(_ id: UInt32, owner identity: Owner, visible: Bool) -> Bool {
+        guard active, let enqueueOrder, previews[id] == nil else { return false }
+        let saved = records[id]
+        guard saved == nil ? !visible : saved == identity else { return false }
+        if saved == nil {
+            // Persist before sending even when no synchronous confirmation is expected.
+            records[id] = identity
+            save()
+        }
+        guard enqueueOrder(id, visible) else {
+            if saved == nil {
+                records[id] = nil
+                save()
+            }
+            return false
+        }
+        unconfirmedOrders.insert(id)
+        return true
+    }
+
+    func confirmSlideOrder(_ id: UInt32, owner identity: Owner, visible: Bool) {
+        guard records[id] == identity, previews[id] == nil else { return }
+        unconfirmedOrders.remove(id)
+        if visible {
+            records[id] = nil
+            save()
+        }
     }
 
     func hide(_ token: WindowToken) {
@@ -147,7 +199,7 @@ final class NativeParkedWindows {
         guard let saved = records[id] else { return }
         guard let current = owner(id) else {
             // A failed read cannot establish that the saved owner was replaced.
-            if NSRunningApplication(processIdentifier: saved.pid)?.launchDate == saved.launchDate { return }
+            if Self.processOwner(saved.pid) == saved { return }
             records[id] = nil
             unconfirmedOrders.remove(id)
             save()
@@ -337,7 +389,7 @@ extension NativeParkedWindows {
                           owner(id) == preview.owner, previewTransport.submit([id: preview], true),
                           previewTransport.geometry(id)?.atBase == true else { return false }
                 }
-            } else if current == nil, NSRunningApplication(processIdentifier: preview.owner.pid)?.launchDate == preview.owner.launchDate {
+            } else if current == nil, Self.processOwner(preview.owner.pid) == preview.owner {
                 return false
             }
             previews[id] = nil

@@ -56,6 +56,15 @@ final class WorkspaceSwipeMotion {
         return spring.value(at: timestamp).clamped(to: Self.progressBounds)
     }
 
+    // The incoming workspace eases into place, but the outgoing title bar can
+    // snap back to the display top if we ease it to a crawl across that edge.
+    // Keep position and velocity continuous at release and at the midpoint.
+    func upwardExitProgress(_ progress: Double) -> Double {
+        guard target == 1, progress < 1 else { return progress }
+        let travel = max(0, progress - max(0.5, trackedProgress))
+        return min(1, progress + travel * travel)
+    }
+
     func velocity(at timestamp: TimeInterval) -> Double {
         guard let spring, timestamp.isFinite else { return tracker.velocity() }
         let value = spring.value(at: timestamp)

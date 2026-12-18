@@ -7,7 +7,67 @@ import XCTest
 
 @MainActor
 final class LiveWorkspaceSlideCompositorTests: XCTestCase {
+    func testVerticalSwipeSkipsOnlyTheParkingStripOnEitherSide() {
+        for viewport in [CGRect(x: 0, y: 0, width: 1800, height: 1134), CGRect(x: 1800, y: 1182, width: 3440, height: 1415)] {
+            for width: CGFloat in [0, 0.5, 1, 1.5, 2, 348] {
+                for x in [viewport.minX - 900 + width, viewport.maxX - width] {
+                    let frame = CGRect(x: x, y: viewport.minY, width: 900, height: viewport.height)
+                    XCTAssertEqual(LiveWorkspaceSlide.participatesInVerticalSlide(frame, viewport: viewport), width > 1)
+                }
+            }
+        }
+    }
+
+    func testCornerDisplaysKeepPhysicalSwipeOnItsOwnScreenThroughReversals() throws {
+        let retina = CGRect(x: 0, y: 0, width: 1800, height: 1182)
+        let ultrawide = CGRect(x: 1800, y: -1440, width: 3440, height: 1440)
+        for (display, other, x, expectedX) in [(retina, ultrawide, 363.5, 363.0), (ultrawide, retina, 1799.5, 1800.0)] {
+            let layout = CGRect(x: x, y: display.minY + 48, width: 1437, height: 1134)
+            for incoming in [false, true] {
+                for direction: CGFloat in [-1, 1] {
+                    let stride = display.height * 1.1 * direction
+                    let path = try XCTUnwrap(LiveWorkspaceSlide.PhysicalPath(
+                        layout: layout, windowSize: layout.size, scale: .init(dx: 1, dy: 1), display: display,
+                        otherDisplays: [other], incoming: incoming, destinationOffset: .init(dx: 0, dy: stride),
+                        progressBounds: WorkspaceSwipeMotion.progressBounds
+                    ))
+                    for step in Array(-30...130) + Array((-30...130).reversed()) {
+                        let offset = ((incoming ? 1 : 0) - CGFloat(step) / 100) * stride
+                        let target = path.target(at: .init(dx: 0, dy: offset))
+                        XCTAssertEqual(target.x, expectedX)
+                        XCTAssertEqual(target.y, (layout.minY - offset).rounded())
+                        XCTAssertTrue(CGRect(origin: target, size: layout.size).intersection(other).isEmpty)
+                    }
+                }
+            }
+        }
+    }
+
+    func testPhysicalPathRejectsRealCrossingsIncludingOverscrollAndActualWindowWidth() throws {
+        let display = CGRect(x: 0, y: 0, width: 1800, height: 1182)
+        let other = CGRect(x: 1800, y: -1440, width: 3440, height: 1440)
+        func path(x: CGFloat, width: CGFloat, bounds: ClosedRange<Double>) -> LiveWorkspaceSlide.PhysicalPath? {
+            .init(layout: CGRect(x: x, y: 48, width: 1437, height: 1134),
+                  windowSize: CGSize(width: width, height: 1134), scale: .init(dx: 1, dy: 1),
+                  display: display, otherDisplays: [other], incoming: false,
+                  destinationOffset: .init(dx: 0, dy: 1200), progressBounds: bounds)
+        }
+        XCTAssertNil(path(x: 363, width: 1440, bounds: WorkspaceSwipeMotion.progressBounds))
+        XCTAssertNil(path(x: 380, width: 1437, bounds: WorkspaceSwipeMotion.progressBounds))
+        XCTAssertNotNil(path(x: 380, width: 1437, bounds: 0...1))
+        let partial = try XCTUnwrap(path(x: -817, width: 1165, bounds: WorkspaceSwipeMotion.progressBounds))
+        XCTAssertEqual(partial.target(at: .zero).x, -817)
+    }
+
     func testMenuBarClampRetriesLatestOriginOnceWithoutResizing() async throws {
+        try await verifyClampCorrection(atDisplayEdge: false)
+    }
+
+    func testPhysicalTopClampRetriesLatestOriginOnceWithoutResizing() async throws {
+        try await verifyClampCorrection(atDisplayEdge: true)
+    }
+
+    private func verifyClampCorrection(atDisplayEdge: Bool) async throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)
         let frame = CGRect(x: screen.frame.midX, y: screen.visibleFrame.maxY - 160, width: 240, height: 160)
@@ -21,7 +81,7 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
             window: .init(element: AXUIElementCreateApplication(getpid()), windowId: id),
             layout: frame, original: frame, parkOrigin: frame.origin, incoming: false
         )
-        // Leave the real panel pinned to the menu bar despite accepting the move.
+        // Simulate an app pinning the title bar despite accepting the move.
         var submitted: [CGPoint] = []
         let transport = LiveWorkspaceSlide.PhysicalMoves(available: { true }, submit: { moves in
             for index in moves.indices {
@@ -29,21 +89,186 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
                 moves[index].accepted = true
             }
         })
-        let slide = LiveWorkspaceSlide(members: [member], viewport: screen.visibleFrame, dockDisplay: screen.frame,
-                                       destinationOffset: .init(dx: 0, dy: 1), physicalMoves: transport)
+        let edge = atDisplayEdge ? screen.frame.maxY : screen.visibleFrame.maxY
+        let clamped = ScreenCoordinateSpace.toWindowServer(rect: frame.offsetBy(dx: 0, dy: edge - frame.maxY))
+        @MainActor final class Observation {
+            var frame = CGRect.zero
+        }
+        var readCount = 0
+        let observed = Observation()
+        observed.frame = clamped
+        let slide = LiveWorkspaceSlide(
+            members: [member], viewport: screen.visibleFrame, dockDisplay: screen.frame,
+            destinationOffset: .init(dx: 0, dy: 1), physicalMoves: transport,
+            readPhysicalWindows: { ids in
+                XCTAssertEqual(ids, [UInt32(id)])
+                readCount += 1
+                return [UInt32(id): .init(frame: observed.frame)]
+            }
+        )
         for dy: CGFloat in [45, 75, 45] {
+            let dy = dy + edge - frame.maxY
             let count = submitted.count
-            XCTAssertTrue(slide.update(source: .init(dx: 0, dy: dy), destination: .zero))
-            slide.correctTitleBarClamp(UInt32(id))
-            slide.correctTitleBarClamp(UInt32(id))
+            let source = CGVector(dx: 0, dy: dy)
             let target = ScreenCoordinateSpace.toWindowServer(rect: frame.offsetBy(dx: 0, dy: dy)).origin
+            let readsBefore = readCount
+            XCTAssertTrue(slide.update(source: source, destination: .zero))
+            XCTAssertEqual(readCount, readsBefore, "The display tick must not read WindowServer synchronously")
+            XCTAssertEqual(Array(submitted.dropFirst(count)), [target])
+            try await waitForSlideReadback { readCount > readsBefore }
+            XCTAssertEqual(Array(submitted.dropFirst(count)), [target, target])
+
+            XCTAssertTrue(slide.update(source: source, destination: .zero))
+            try await waitForSlideReadback { readCount > readsBefore + 1 }
             XCTAssertEqual(Array(submitted.dropFirst(count)), [target, target])
         }
+        let source = CGVector(dx: 0, dy: 60 + edge - frame.maxY)
+        let latest = ScreenCoordinateSpace.toWindowServer(rect: frame.offsetBy(dx: 0, dy: source.dy)).origin
+        let before = submitted.count
+        let reads = readCount
+        observed.frame.origin = latest
+        XCTAssertTrue(slide.update(source: source, destination: .zero))
+        try await waitForSlideReadback { readCount > reads }
+        // Notifications for all four distinct moves arrive together after readback.
+        for _ in 0..<4 { slide.windowFrameChanged(UInt32(id)) }
+        XCTAssertEqual(Array(submitted.dropFirst(before)), [latest])
+        slide.windowFrameChanged(UInt32(id))
+        try await waitForSlideReadback { readCount == reads + 2 }
+        XCTAssertEqual(Array(submitted.dropFirst(before)), [latest], "An extra notification isn't proof of a clamp")
+        observed.frame = clamped
+        slide.windowFrameChanged(UInt32(id))
+        slide.windowFrameChanged(UInt32(id))
+        try await waitForSlideReadback { readCount == reads + 3 }
+        XCTAssertEqual(Array(submitted.dropFirst(before)), [latest, latest], "Correct the late snap without waiting for another tick")
         _ = slide.restore(keepingIncomingPlacement: false) { _ in XCTFail("Unexpected restore failure") }
-        let count = submitted.count
-        slide.correctTitleBarClamp(UInt32(id))
-        XCTAssertEqual(submitted.count, count)
         XCTAssertEqual(panel.frame.size, frame.size)
+    }
+
+    private func waitForSlideReadback(_ isFinished: @MainActor () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .milliseconds(250)
+        while !isFinished(), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        XCTAssertTrue(isFinished(), "Timed out waiting for workspace slide readback")
+    }
+
+    func testUnverifiedOrderOwnerNeverBlocksOffscreenTicksOrReversal() async throws {
+        _ = NSApplication.shared
+        let display = try XCTUnwrap(NSScreen.main).frame
+        let layout = CGRect(x: display.midX - 90, y: display.midY - 60, width: 180, height: 120)
+        let panel = NSPanel(contentRect: layout, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(50))
+        let id = panel.windowNumber
+        let member = LiveWorkspaceSlide.Member(
+            token: .init(pid: getpid(), windowId: id),
+            window: .init(element: AXUIElementCreateApplication(getpid()), windowId: id),
+            layout: layout, original: layout, parkOrigin: layout.origin, incoming: false
+        )
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let parks = NativeParkedWindows(
+            defaults: defaults, owner: { _ in XCTFail("Synchronous owner query"); return nil },
+            orderedIn: { _ in XCTFail("Synchronous order query"); return nil },
+            enqueueOrder: { _, _ in XCTFail("Unverified order"); return false }, available: { true }
+        )
+        parks.start()
+        defer { parks.stop() }
+        var submitted: [CGPoint] = []
+        let slide = LiveWorkspaceSlide(
+            members: [member], viewport: display, dockDisplay: display,
+            destinationOffset: .init(dx: 0, dy: -display.height), nativeParks: parks,
+            physicalMoves: .init(available: { true }, submit: { moves in
+                for index in moves.indices {
+                    submitted.append(moves[index].target)
+                    moves[index].accepted = true
+                }
+            })
+        )
+        let travel = layout.union(layout.offsetBy(dx: 0, dy: display.height))
+        try XCTSkipIf(NSScreen.screens.contains { $0.frame != display && !travel.intersection($0.frame).isEmpty })
+        for step in 0..<20 {
+            XCTAssertTrue(slide.update(source: .init(dx: 0, dy: display.height - CGFloat(step)), destination: .zero))
+        }
+        XCTAssertFalse(parks.owns(member.token))
+        XCTAssertTrue(slide.update(source: .zero, destination: .zero))
+        let original = ScreenCoordinateSpace.toWindowServer(rect: layout).origin
+        XCTAssertEqual(submitted.last, CGPoint(x: original.x.rounded(), y: original.y.rounded()))
+        _ = slide.restore(keepingIncomingPlacement: false) { _ in XCTFail("Unexpected restore failure") }
+    }
+
+    func testDelayedReadbackCannotRevealAWindowAfterItWasReparked() async throws {
+        _ = NSApplication.shared
+        let display = try XCTUnwrap(NSScreen.main).frame
+        let layout = CGRect(x: display.midX - 100, y: display.midY - 100, width: 200, height: 200)
+        let away = CGVector(dx: 0, dy: -display.height)
+        let travel = layout.union(layout.offsetBy(dx: away.dx, dy: away.dy))
+        try XCTSkipIf(NSScreen.screens.contains { $0.frame != display && !travel.intersection($0.frame).isEmpty })
+        let panel = NSPanel(contentRect: layout, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(100))
+        let id = UInt32(panel.windowNumber)
+        let member = LiveWorkspaceSlide.Member(
+            token: .init(pid: getpid(), windowId: panel.windowNumber),
+            window: .init(element: AXUIElementCreateApplication(getpid()), windowId: panel.windowNumber),
+            layout: layout, original: layout, parkOrigin: layout.origin, incoming: false
+        )
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let owner = NativeParkedWindows.Owner(pid: getpid(), launchDate: Date())
+        var orderedIn = true
+        let parks = NativeParkedWindows(
+            defaults: defaults, owner: { _ in owner }, orderedIn: { _ in orderedIn },
+            order: { _, visible in orderedIn = visible; return true }, available: { true }
+        )
+        parks.start()
+        defer { parks.stop() }
+        var pending: CheckedContinuation<[UInt32: LiveWorkspaceSlide.PhysicalSample], Never>?
+        var readCount = 0
+        let slide = LiveWorkspaceSlide(
+            members: [member], viewport: display, dockDisplay: display,
+            destinationOffset: .init(dx: 0, dy: -away.dy), nativeParks: parks,
+            physicalMoves: .init(available: { true }, submit: { moves in
+                for index in moves.indices { moves[index].accepted = true }
+            }), readPhysicalWindows: { ids in
+                XCTAssertEqual(ids, [id])
+                readCount += 1
+                return await withCheckedContinuation { pending = $0 }
+            }
+        )
+        defer {
+            _ = slide.restore(keepingIncomingPlacement: false) { _ in XCTFail("Unexpected restore failure") }
+            pending?.resume(returning: [:])
+        }
+        XCTAssertTrue(slide.followsDisplayLink)
+        let visible = ScreenCoordinateSpace.toWindowServer(rect: layout)
+        func finishRead() throws {
+            let read = try XCTUnwrap(pending)
+            pending = nil
+            read.resume(returning: [id: .init(frame: visible)])
+        }
+
+        XCTAssertTrue(slide.update(source: away, destination: .zero))
+        XCTAssertTrue(slide.update(source: .zero, destination: .zero))
+        try await waitForSlideReadback { pending != nil }
+        XCTAssertTrue(slide.update(source: away, destination: .zero))
+        XCTAssertTrue(slide.update(source: .zero, destination: .zero))
+        XCTAssertEqual(readCount, 1)
+        try finishRead()
+        try await waitForSlideReadback {
+            XCTAssertTrue(slide.update(source: .zero, destination: .zero))
+            return pending != nil
+        }
+        XCTAssertFalse(orderedIn, "A read from the previous reveal must not order the window back in")
+        try finishRead()
+        try await waitForSlideReadback {
+            XCTAssertTrue(slide.update(source: .zero, destination: .zero))
+            return orderedIn
+        }
     }
 
     func testInteractiveSlideRetriesAbsoluteMovesForUnusualAspectRatios() async throws {
@@ -84,6 +309,84 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         XCTAssertEqual(SkyLight.shared.currentWindowBounds(UInt32(id)), ScreenCoordinateSpace.toWindowServer(rect: member.original))
     }
 
+    func testCoveredWindowWaitsForFrontAndUnexpectedOrderInIsReparkedOnlyWhileHidden() async throws {
+        _ = NSApplication.shared
+        let display = try XCTUnwrap(NSScreen.main).frame
+        let frame = CGRect(x: display.midX - 100, y: display.midY - 60, width: 200, height: 120)
+        let panels = (0..<2).map { _ in
+            NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        }
+        panels.forEach { $0.orderFrontRegardless() }
+        defer { panels.forEach { $0.orderOut(nil) } }
+        try await Task.sleep(for: .milliseconds(50))
+        var members = panels.map { panel in
+            LiveWorkspaceSlide.Member(
+                token: .init(pid: getpid(), windowId: panel.windowNumber),
+                window: .init(element: AXUIElementCreateApplication(getpid()), windowId: panel.windowNumber),
+                layout: frame, original: panel.frame, parkOrigin: .init(x: display.maxX - 1, y: frame.minY), incoming: true
+            )
+        }
+        let front = members[1].token
+        members[0].coveredBy = front
+        let frontID = UInt32(front.windowId)
+        let backID = UInt32(members[0].token.windowId)
+        let owner = NativeParkedWindows.Owner(pid: getpid(), launchDate: Date())
+        let owners = [frontID: owner, backID: owner]
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var hidden: [UInt32] = []
+        var revealed: [UInt32] = []
+        var orderedIn = Set(owners.keys)
+        let parks = NativeParkedWindows(
+            defaults: defaults, owner: { owners[$0] }, orderedIn: { orderedIn.contains($0) },
+            order: { id, _ in orderedIn.insert(id); return true },
+            enqueueOrder: { id, visible in
+                if visible { revealed.append(id) } else { hidden.append(id); orderedIn.remove(id) }
+                return true
+            }, available: { true }
+        )
+        parks.start()
+        defer { parks.stop() }
+        let away = CGVector(dx: 0, dy: display.height * 1.1)
+        var reads = 0
+        var frames: [UInt32: CGRect] = [:]
+        let slide = LiveWorkspaceSlide(
+            members: members, viewport: display, dockDisplay: display, destinationOffset: away,
+            nativeParks: parks, nativeOrderOwners: owners,
+            physicalMoves: .init(available: { true }, submit: { moves in
+                for i in moves.indices {
+                    frames[moves[i].window] = CGRect(origin: moves[i].target, size: frame.size)
+                    moves[i].accepted = true
+                }
+            }), readPhysicalWindows: { ids in
+                reads += 1
+                return Dictionary(uniqueKeysWithValues: ids.map { id in
+                    (id, .init(frame: frames[id] ?? .zero, pid: getpid(), isOrderedIn: orderedIn.contains(id)))
+                })
+            }
+        )
+        XCTAssertTrue(slide.update(source: .zero, destination: away))
+        try await waitForSlideReadback { reads == 1 }
+        orderedIn.insert(frontID)
+        slide.windowOrderedIn(front)
+        slide.windowOrderedIn(front)
+        XCTAssertEqual(hidden.filter { $0 == frontID }.count, 2, "Coalesce duplicate order-in notifications")
+        XCTAssertTrue(slide.update(source: .zero, destination: .zero))
+        try await waitForSlideReadback { reads == 2 }
+        XCTAssertEqual(revealed, [frontID])
+        orderedIn.insert(frontID)
+        slide.windowOrderedIn(front)
+        XCTAssertEqual(hidden.count, 3, "An intentional reveal must not be undone")
+        XCTAssertTrue(slide.update(source: .zero, destination: .zero))
+        try await waitForSlideReadback { !slide.isHoldingOffscreen(front) }
+        XCTAssertEqual(revealed, [frontID])
+        XCTAssertTrue(slide.update(source: .zero, destination: .zero))
+        try await waitForSlideReadback { revealed.contains(backID) }
+        XCTAssertEqual(revealed, [frontID, backID])
+        _ = slide.restore(keepingIncomingPlacement: true) { _ in }
+    }
+
     func testDelayedVisibleMovesRevealAndOneFailingWindowDoesNotStopItsNeighbor() async throws {
         _ = NSApplication.shared
         let display = try XCTUnwrap(NSScreen.main).frame
@@ -105,8 +408,21 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let owner = NativeParkedWindows.Owner(pid: getpid(), launchDate: Date())
-        let parks = NativeParkedWindows(defaults: defaults, owner: { _ in owner }, orderedIn: { _ in true },
-                                        order: { _, _ in true }, available: { true })
+        let owners = Dictionary(uniqueKeysWithValues: members.map { (UInt32($0.window.windowId), owner) })
+        var orderedIn = Set(owners.keys)
+        var revealRequests: [UInt32] = []
+        var synchronousOrderCount = 0
+        let parks = NativeParkedWindows(
+            defaults: defaults, owner: { owners[$0] }, orderedIn: { orderedIn.contains($0) },
+            order: { id, visible in
+                synchronousOrderCount += 1
+                if visible { orderedIn.insert(id) } else { orderedIn.remove(id) }
+                return true
+            }, enqueueOrder: { id, visible in
+                if visible { revealRequests.append(id) } else { orderedIn.remove(id) }
+                return true
+            }, available: { true }
+        )
         parks.start()
         defer { parks.stop() }
         let healthy = UInt32(panels[0].windowNumber)
@@ -118,8 +434,16 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
             }
         })
         let away = CGVector(dx: display.width * 1.1, dy: 0)
-        let slide = LiveWorkspaceSlide(members: members, viewport: display, dockDisplay: display,
-                                       destinationOffset: away, nativeParks: parks, physicalMoves: transport)
+        var readbacks = 0
+        let slide = LiveWorkspaceSlide(
+            members: members, viewport: display, dockDisplay: display,
+            destinationOffset: away, nativeParks: parks, nativeOrderOwners: owners, physicalMoves: transport,
+            readPhysicalWindows: { ids in
+                let windows = try? await SkyLight.shared.queryWindowInfoDeferred(windowIds: ids)
+                readbacks += 1
+                return (windows ?? [:]).mapValues { .init(frame: $0.frame, pid: $0.pid, isOrderedIn: orderedIn.contains($0.id)) }
+            }
+        )
         XCTAssertTrue(slide.update(source: .zero, destination: away))
         XCTAssertTrue(slide.isHoldingOffscreen(members[0].token))
         // The stale pre-park frame already matches this first reversal target.
@@ -136,10 +460,22 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(submitted.count, 4)
         let late = try XCTUnwrap(submitted.first)
         XCTAssertTrue(SkyLight.shared.moveWindow(healthy, to: late))
-        try await Task.sleep(for: .milliseconds(20))
+        // Drain the pre-reversal read, then let a single tick request a fresh one.
+        try await waitForSlideReadback { readbacks > 0 }
+        XCTAssertTrue(revealRequests.isEmpty)
         XCTAssertTrue(slide.update(source: .zero, destination: .init(dx: 20, dy: 0)))
-        XCTAssertFalse(slide.isHoldingOffscreen(members[0].token))
+        try await waitForSlideReadback { revealRequests.contains(healthy) }
+        XCTAssertEqual(revealRequests, [healthy], "The readback should reveal without a second display tick")
+        XCTAssertTrue(slide.isHoldingOffscreen(members[0].token), "Submitting an order is not confirmation")
+        XCTAssertTrue(parks.owns(members[0].token))
+        orderedIn.insert(healthy)
+        try await waitForSlideReadback {
+            XCTAssertTrue(slide.update(source: .zero, destination: .init(dx: 20, dy: 0)))
+            return !slide.isHoldingOffscreen(members[0].token)
+        }
+        XCTAssertFalse(parks.owns(members[0].token))
         XCTAssertTrue(slide.isHoldingOffscreen(members[1].token))
+        XCTAssertEqual(synchronousOrderCount, 0)
         XCTAssertEqual(SkyLight.shared.currentWindowBounds(healthy)?.size, frame.size)
         XCTAssertTrue(slide.update(source: .zero, destination: .init(dx: 0, dy: 3)))
         await slide.beginLanding()?.value
@@ -313,9 +649,11 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         // Reverse direction without lifting, then leave the display again.
         let returning = frame.offsetBy(dx: 0, dy: -24)
         XCTAssertTrue(slide.update(source: .init(dx: 0, dy: -24), destination: .zero))
-        try await Task.sleep(for: .milliseconds(12))
         XCTAssertTrue(parks.owns(member.token))
-        XCTAssertTrue(slide.update(source: .init(dx: 0, dy: -24), destination: .zero))
+        try await waitForSlideReadback {
+            XCTAssertTrue(slide.update(source: .init(dx: 0, dy: -24), destination: .zero))
+            return !parks.owns(member.token)
+        }
         XCTAssertFalse(parks.owns(member.token))
         XCTAssertEqual(SkyLight.shared.isWindowOrderedIn(UInt32(id)), true)
         XCTAssertEqual(SkyLight.shared.currentWindowBounds(UInt32(id)), ScreenCoordinateSpace.toWindowServer(rect: returning))

@@ -5,6 +5,35 @@
 import XCTest
 
 final class WorkspaceSwipeMotionTests: XCTestCase {
+    func testUpwardExitClearsDisplayBeforeLateTitleBarClamp() {
+        let motion = WorkspaceSwipeMotion(cumulativeUnits: 0, timestamp: 0)
+        motion.animateToDestination(startTime: 1, motion: .enabled)
+        // 3440x1440 display, 30-point menu inset, 44-point workspace bar.
+        let progress = motion.progress(at: 1.105)
+        let stride = 1410.0 * 1.1
+        XCTAssertLessThan(progress * stride, 1440)
+        XCTAssertGreaterThanOrEqual(motion.upwardExitProgress(progress) * stride, 1440)
+        XCTAssertEqual(motion.upwardExitProgress(0.5), 0.5)
+        XCTAssertEqual(motion.upwardExitProgress(0.99), 1)
+        XCTAssertEqual(motion.upwardExitProgress(1.1), 1.1)
+    }
+
+    func testUpwardExitDoesNotJumpAtReleaseOrChangeCancellation() {
+        for commit in [false, true] {
+            let motion = WorkspaceSwipeMotion(cumulativeUnits: 0, timestamp: 0)
+            motion.update(cumulativeUnits: 210, timestamp: 0.2)
+            XCTAssertEqual(motion.upwardExitProgress(0.7), 0.7)
+            XCTAssertTrue(motion.release(timestamp: 0.21, allowFlick: commit, animationTime: 1))
+            XCTAssertEqual(motion.upwardExitProgress(0.7), 0.7)
+            XCTAssertEqual(motion.upwardExitProgress(0.7001), 0.7001, accuracy: 0.0000001)
+            if commit {
+                XCTAssertGreaterThan(motion.upwardExitProgress(0.8), 0.8)
+            } else {
+                XCTAssertEqual(motion.upwardExitProgress(0.8), 0.8)
+            }
+        }
+    }
+
     func testQueuedSwitchShortensLandingWithoutJumpingOrRestarting() {
         let regular = WorkspaceSwipeMotion(cumulativeUnits: 0, timestamp: 0)
         let rapid = WorkspaceSwipeMotion(cumulativeUnits: 0, timestamp: 0)

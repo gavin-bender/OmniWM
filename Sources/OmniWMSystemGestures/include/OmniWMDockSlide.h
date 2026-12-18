@@ -34,6 +34,9 @@ void omniwm_dock_slide_move_windows(OmniWMPhysicalSlideMove *_Nonnull moves, siz
 // For animation ticks. Accepted means submitted to Dock. Verify placement using
 // WindowServer geometry on subsequent ticks. Restoration uses move_windows.
 void omniwm_dock_slide_enqueue_windows(OmniWMPhysicalSlideMove *_Nonnull moves, size_t count);
+// Submits inline and shares reply slots with enqueue_windows. True means the
+// request was written, not that Dock acknowledged or applied the order.
+bool omniwm_dock_slide_enqueue_window_order(uint32_t window, bool visible);
 bool omniwm_dock_slide_available(void);
 bool omniwm_dock_order_parked_window(uint32_t window, bool visible);
 bool omniwm_dock_show_parked_preview(uint32_t window);

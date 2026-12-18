@@ -49,6 +49,7 @@ extension WorkspaceSwipePresentation {
         }
 
         let directTouch: Bool
+        private static let trackpadRecognitionBlend = 2.0 / 120.0
         private var trackpadStart: (time: TimeInterval, progress: Double)?
 
         @MainActor func beginLiveTracking(at time: TimeInterval) {
@@ -59,9 +60,8 @@ extension WorkspaceSwipePresentation {
         func presentedProgress(at time: TimeInterval) -> Double {
             let value = motion.progress(at: time)
             guard let start = trackpadStart else { return value }
-            // Recognition has already consumed some finger travel. Introduce that
-            // distance over the first few frames while following new movement.
-            let remaining = max(0, min(1, 1 - (time - start.time) / 0.06))
+            // Catch up to the recognition travel without holding it back for several display intervals.
+            let remaining = max(0, min(1, 1 - (time - start.time) / Self.trackpadRecognitionBlend))
             if remaining == 0 { trackpadStart = nil }
             return value - start.progress * remaining * remaining
         }
@@ -130,7 +130,9 @@ extension WorkspaceSwipePresentation {
         }
 
         func offset(destination: Bool) -> CGVector {
-            let own = vector((CGFloat(progress) - (destination ? 1 : 0)) * stride * visualSign)
+            let exitsUpward = !destination && axis == .vertical && visualSign > 0 && liveSlide != nil && phase == .settling
+            let distance = exitsUpward ? motion.upwardExitProgress(progress) : progress
+            let own = vector((CGFloat(distance) - (destination ? 1 : 0)) * stride * visualSign)
             return CGVector(dx: own.dx + carried.dx, dy: own.dy + carried.dy)
         }
 

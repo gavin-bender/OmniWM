@@ -4,21 +4,32 @@ import AppKit
 
 @MainActor
 final class NativeMenuBarReveal {
-    private var timer: Timer?
+    private var polling: Task<Void, Never>?
 
-    func start(interval: TimeInterval = 0.1, _ sample: @escaping @MainActor () -> Void) {
-        guard timer == nil else { return }
-        sample()
-        let timer = Timer(timeInterval: interval, repeats: true) { _ in
-            MainActor.assumeIsolated { sample() }
+    func start(interval: Duration = .milliseconds(100), options: CGWindowListOption = [.optionOnScreenOnly],
+               _ sample: @escaping @MainActor ([[String: Any]]) -> Void) {
+        guard polling == nil else { return }
+        polling = Task {
+            while !Task.isCancelled {
+                let next = ContinuousClock.now + interval
+                if let windows = await Self.readWindows(options), !Task.isCancelled {
+                    sample(windows)
+                }
+                try? await Task.sleep(until: next, clock: .continuous)
+            }
         }
-        self.timer = timer
-        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    // A WindowServer round trip can take longer than a swipe frame. Keep just
+    // one read in flight and hand its snapshot back to the main actor for UI work.
+    @concurrent
+    private nonisolated static func readWindows(_ options: CGWindowListOption) async -> sending [[String: Any]]? {
+        CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]
     }
 
     func stop() {
-        timer?.invalidate()
-        timer = nil
+        polling?.cancel()
+        polling = nil
     }
 
     isolated deinit { stop() }
@@ -49,22 +60,12 @@ extension WorkspaceBarManager {
             revealedMenuMonitors = []
             return
         }
-        nativeMenuBarReveal.start { [weak self] in
+        nativeMenuBarReveal.start { [weak self] windows in
             guard let self, let controller = self.controller else { return }
-            let pointer = controller.currentMouseLocation()
-            let needsWindows = !monitorsYieldingToMenuBar.isEmpty || !edgeMenuRevealDisplays.isEmpty
-            var frames: [CGRect] = []
-            var edgeMenuIsOpen = false
-            if needsWindows {
-                guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
-                    as? [[String: Any]] else { return }
-                frames = Self.visibleNativeMenuBarFrames(in: windows)
-                if edgeMenuRevealMonitor != nil {
-                    edgeMenuIsOpen = Self.isNativeMenuOpen(in: windows, menuBarFrames: frames)
-                }
-            }
+            let frames = Self.visibleNativeMenuBarFrames(in: windows)
+            let edgeMenuIsOpen = edgeMenuRevealMonitor != nil && Self.isNativeMenuOpen(in: windows, menuBarFrames: frames)
             updateNativeMenuBarVisibility(
-                pointer: pointer,
+                pointer: controller.currentMouseLocation(),
                 monitors: controller.workspaceManager.monitors,
                 nativeMenuFrames: frames,
                 edgeMenuIsOpen: edgeMenuIsOpen
@@ -165,14 +166,12 @@ extension WorkspaceBarManager {
             return
         }
         // Nonactivating system overlays can appear without a workspace activation or window notification.
-        overlayMonitor.start(interval: 0.2) { [weak self] in
-            self?.refreshOverlayDisplays()
+        overlayMonitor.start(interval: .milliseconds(200), options: [.optionOnScreenOnly, .excludeDesktopElements]) { [weak self] windows in
+            self?.refreshOverlayDisplays(windows)
         }
     }
 
-    private func refreshOverlayDisplays() {
-        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-            as? [[String: Any]] else { return }
+    private func refreshOverlayDisplays(_ windows: [[String: Any]]) {
         let overlays = windows.compactMap { window -> (number: Int, frame: CGRect)? in
             guard window[kCGWindowLayer as String] as? Int == NSWindow.Level.statusBar.rawValue,
                   let number = window[kCGWindowNumber as String] as? Int,

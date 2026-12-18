@@ -7,6 +7,16 @@ import XCTest
 
 @MainActor
 final class NativeParkedWindowsTests: XCTestCase {
+    func testKernelStartDateIsStableAcrossParkingRecordRoundTrip() throws {
+        let pid = getpid()
+        let start = try XCTUnwrap(NativeParkedWindows.kernelStartDate(pid))
+        XCTAssertLessThanOrEqual(start, Date())
+        let owner = NativeParkedWindows.Owner(pid: pid, launchDate: start)
+        let saved = try JSONDecoder().decode(NativeParkedWindows.Owner.self, from: JSONEncoder().encode(owner))
+        XCTAssertEqual(saved.launchDate, NativeParkedWindows.kernelStartDate(pid))
+        XCTAssertNil(NativeParkedWindows.kernelStartDate(-1))
+    }
+
     func testOrderedOutWindowRemainsIdentifiableWithoutFocus() throws {
         let window = NSWindow(contentRect: CGRect(x: -300, y: -300, width: 20, height: 20),
                               styleMask: .borderless, backing: .buffered, defer: false)
@@ -14,6 +24,38 @@ final class NativeParkedWindowsTests: XCTestCase {
         let id = try XCTUnwrap(UInt32(exactly: window.windowNumber))
         window.orderOut(nil)
         XCTAssertEqual(NativeParkedWindows.windowPID(id), ProcessInfo.processInfo.processIdentifier)
+    }
+
+    func testSlideOrderKeepsRecoverableOwnershipUntilRevealIsConfirmed() throws {
+        let suite = "NativeParkedWindowsTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let token = WindowToken(pid: 7, windowId: 8)
+        let id = UInt32(token.windowId)
+        let identity = NativeParkedWindows.Owner(pid: token.pid, launchDate: Date())
+        let replacement = NativeParkedWindows.Owner(pid: token.pid, launchDate: Date(timeIntervalSince1970: 1))
+        var attempts = 0
+        var orders: [Bool] = []
+        let manager = NativeParkedWindows(defaults: defaults, owner: { _ in identity }, enqueueOrder: { _, visible in
+            attempts += 1
+            guard attempts > 1 else { return false }
+            orders.append(visible)
+            return true
+        }, available: { true })
+        manager.start()
+
+        XCTAssertFalse(manager.enqueueSlideOrder(id, owner: identity, visible: false))
+        XCTAssertFalse(manager.owns(token), "An unsubmitted hide must not acquire parking ownership")
+        XCTAssertTrue(manager.enqueueSlideOrder(id, owner: identity, visible: false))
+        manager.confirmSlideOrder(id, owner: identity, visible: false)
+        XCTAssertFalse(manager.enqueueSlideOrder(id, owner: replacement, visible: true))
+        XCTAssertTrue(manager.enqueueSlideOrder(id, owner: identity, visible: true))
+        XCTAssertTrue(manager.owns(token), "Ordering in has been submitted but not observed")
+        manager.confirmSlideOrder(id, owner: replacement, visible: true)
+        XCTAssertTrue(manager.owns(token))
+        manager.confirmSlideOrder(id, owner: identity, visible: true)
+        XCTAssertFalse(manager.owns(token))
+        XCTAssertEqual(orders, [false, true])
     }
 
     func testUnconfirmedRevealRetainsOwnershipForRetry() throws {

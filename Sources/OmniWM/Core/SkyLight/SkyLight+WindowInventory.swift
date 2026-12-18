@@ -107,10 +107,10 @@ extension SkyLight {
         )
     }
 
-    func queryWindowInfo(windowIds: Set<UInt32>) -> [UInt32: WindowServerInfo]? {
+    func queryWindowInfo(windowIds: Set<UInt32>, includeOrderedIn: Bool = false) -> [UInt32: WindowServerInfo]? {
         guard !windowIds.isEmpty else { return [:] }
         return MainThreadAXSpanTrace.measure(.windowServerBatchQuery, count: windowIds.count) {
-            windowInfoQuery(windowIds).read(connectionId: getMainConnectionID())
+            windowInfoQuery(windowIds, includeOrderedIn: includeOrderedIn).read(connectionId: getMainConnectionID())
         } succeeded: { $0 != nil }
     }
 

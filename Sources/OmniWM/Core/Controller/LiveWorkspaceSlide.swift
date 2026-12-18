@@ -13,6 +13,7 @@ final class LiveWorkspaceSlide {
         let original: CGRect
         let parkOrigin: CGPoint
         let incoming: Bool
+        var coveredBy: WindowToken?
     }
 
     struct HostedMember {
@@ -31,6 +32,54 @@ final class LiveWorkspaceSlide {
     var incomingRails: [TabRailInfo] = []
 
     typealias PositionWriter = @MainActor (Member, CGRect, Bool) -> Bool
+    struct PhysicalSample {
+        let frame: CGRect
+        var pid: pid_t? = nil
+        var isOrderedIn: Bool? = nil
+    }
+
+    typealias PhysicalReader = @MainActor (Set<UInt32>) async -> [UInt32: PhysicalSample]
+
+    /// Plan and submit the same integer WindowServer positions. A fractional Retina
+    /// layout edge is not necessarily the edge of the real, unresized window.
+    struct PhysicalPath {
+        private let origin: CGPoint
+        private let scale: CGVector
+
+        init?(layout: CGRect, windowSize: CGSize, scale: CGVector, display: CGRect, otherDisplays: [CGRect],
+              incoming: Bool, destinationOffset: CGVector, progressBounds: ClosedRange<Double>) {
+            self.scale = scale
+            var origin = layout.origin
+            // Round inward on the stationary axis only for edge rounding errors.
+            // Never pull a deliberately scrolled column back onto the display.
+            func aligned(_ value: CGFloat, length: CGFloat, minEdge: CGFloat, maxEdge: CGFloat) -> CGFloat {
+                let low = minEdge.rounded(.up)
+                let high = (maxEdge - length).rounded(.down)
+                guard low <= high else { return value }
+                let inside = value.rounded().clamped(to: low...high)
+                return abs(inside - value) <= FrameTolerance.frameWrite ? inside : value
+            }
+            if destinationOffset.dx == 0 {
+                origin.x = aligned(origin.x, length: windowSize.width, minEdge: display.minX, maxEdge: display.maxX)
+            }
+            if destinationOffset.dy == 0 {
+                origin.y = aligned(origin.y, length: windowSize.height, minEdge: display.minY, maxEdge: display.maxY)
+            }
+            self.origin = origin
+            // Crossing another display can change the native Space, even during rubber-banding.
+            func frame(at progress: CGFloat) -> CGRect {
+                let factor = (incoming ? 1 : 0) - progress
+                let offset = CGVector(dx: factor * destinationOffset.dx, dy: factor * destinationOffset.dy)
+                return CGRect(origin: target(at: offset), size: windowSize)
+            }
+            let travel = frame(at: progressBounds.lowerBound).union(frame(at: progressBounds.upperBound))
+            guard !otherDisplays.contains(where: { !travel.intersection($0).isEmpty }) else { return nil }
+        }
+
+        func target(at offset: CGVector) -> CGPoint {
+            CGPoint(x: (origin.x + offset.dx * scale.dx).rounded(), y: (origin.y - offset.dy * scale.dy).rounded())
+        }
+    }
 
     struct PhysicalMoves {
         let available: () -> Bool
@@ -73,6 +122,7 @@ final class LiveWorkspaceSlide {
         members: [Member], viewport: CGRect, dockDisplay: CGRect? = nil,
         destinationOffset: CGVector? = nil, progressBounds: ClosedRange<Double> = 0...1,
         nativeParks: NativeParkedWindows? = nil,
+        nativeOrderOwners: [UInt32: NativeParkedWindows.Owner] = [:], initialWindows: [UInt32: WindowServerInfo] = [:],
         hostedManager: ShellAppWindowManager? = nil, hostedMembers: [HostedMember] = [],
         physicalMoves: PhysicalMoves = .init(),
         writeDockPosition: @escaping PositionWriter = { member, frame, verify in
@@ -82,6 +132,10 @@ final class LiveWorkspaceSlide {
             let scope = AppAXEnhancedUIWriteScope(axApp: AXUIElementCreateApplication(pid), pid: pid, tracing: false)
             defer { _ = scope.restore() }
             return AXWindowService.setFrame(member.window, frame: frame, components: .position, verify: verify).failureReason == nil
+        },
+        readPhysicalWindows: @escaping PhysicalReader = { ids in
+            let windows = try? await SkyLight.shared.queryWindowInfoDeferred(windowIds: ids, includeOrderedIn: true)
+            return windows?.mapValues { PhysicalSample(frame: $0.frame, pid: $0.pid, isOrderedIn: $0.isOrderedIn) } ?? [:]
         }
     ) {
         self.hostedManager = hostedManager
@@ -91,13 +145,21 @@ final class LiveWorkspaceSlide {
             dockSlide = DockWorkspaceSlide(members: members, display: dockDisplay, viewport: viewport,
                                           destinationOffset: destinationOffset,
                                           progressBounds: progressBounds,
-                                          nativeParks: nativeParks, physicalMoves: physicalMoves, writePosition: writeDockPosition)
+                                          nativeParks: nativeParks, nativeOrderOwners: nativeOrderOwners,
+                                          initialWindows: initialWindows, physicalMoves: physicalMoves,
+                                          readWindows: readPhysicalWindows, writePosition: writeDockPosition)
         }
         let dock = dockSlide
         // A drag owns only windows it can actually move. Workspace placement handles
         // the remaining windows on commit and retains their original state on cancellation.
         self.members = members.filter { dock?.handles($0) == true }
         membersByWindowId = Dictionary(uniqueKeysWithValues: self.members.map { ($0.window.windowId, $0) })
+    }
+
+    // The one-point parking strip never enters the viewport during a vertical
+    // swipe. Translating it can flash a parked window on a corner display.
+    static func participatesInVerticalSlide(_ layout: CGRect, viewport: CGRect) -> Bool {
+        layout.intersection(viewport).width > FrameTolerance.frameWrite
     }
 
     static func stagingOrigin(
@@ -172,10 +234,16 @@ final class LiveWorkspaceSlide {
         dockSlide?.heldOffscreen.contains(token) == true
     }
 
-    func correctTitleBarClamp(_ id: UInt32) {
+    func windowFrameChanged(_ id: UInt32) {
         guard !restoring else { return }
-        dockSlide?.correctTitleBarClamp(id)
+        dockSlide?.windowFrameChanged(id)
     }
+
+    func windowOrderedIn(_ token: WindowToken) {
+        guard !restoring else { return }
+        dockSlide?.windowOrderedIn(token)
+    }
+
 
     func ownsTranslation(for id: Int) -> Bool {
         dockSlide?.owns(UInt32(id)) == true
@@ -201,27 +269,36 @@ extension WorkspaceSwipePresentation {
         let hideSide = refreshController.preferredHideSide(for: monitor)
         var members: [LiveWorkspaceSlide.Member] = []
         var hosted: [LiveWorkspaceSlide.HostedMember] = []
-        let ids = (flight.preparation.source.items + flight.destination.items).map { UInt32($0.token.windowId) }
-        let bounds = SkyLight.shared.getWindowBounds(ids)
+        func participants(_ workspace: Workspace) -> [WorkspaceSwipePreview.Item] {
+            guard flight.axis == .vertical else { return workspace.items }
+            return workspace.items.filter {
+                LiveWorkspaceSlide.participatesInVerticalSlide($0.frame, viewport: flight.preparation.frame)
+            }
+        }
+        let outgoing = participants(flight.preparation.source)
+        let incoming = participants(flight.destination)
+        let ids = (outgoing + incoming).map { UInt32($0.token.windowId) }
+        let inventory = SkyLight.shared.queryWindowInfo(windowIds: Set(ids), includeOrderedIn: true) ?? [:]
+        let nativeParks = controller.axManager.nativeParks
         let placementMonitors = controller.workspaceManager.monitors.map(HiddenPlacementMonitorContext.init)
-        for (workspace, incoming) in [(flight.preparation.source, false), (flight.destination, true)] {
-            for item in workspace.items {
+        for (workspace, items, isIncoming) in [(flight.preparation.source, outgoing, false), (flight.destination, incoming, true)] {
+            for item in items {
                 guard let entry = controller.workspaceManager.entry(for: item.handle) else { return false }
                 if let metadata = entry.target.hostedMetadata {
                     // AppKit moves attached windows with their parent.
                     guard metadata.role.parent == nil else { continue }
                     guard let window = controller.shellAppWindowManager.windows[item.token] else { return false }
                     hosted.append(.init(token: item.token, layout: item.frame, original: window.frame,
-                                        wasVisible: window.isVisible, incoming: incoming))
+                                        wasVisible: window.isVisible, incoming: isIncoming))
                     continue
                 }
                 guard let window = entry.axRef else { return false }
                 let original: CGRect
                 let id = UInt32(window.windowId)
-                let batch = bounds[id].flatMap { $0.isEmpty ? nil : $0 }
+                let batch = inventory[id].map(\.frame).flatMap { $0.isEmpty ? nil : $0 }
                 guard let base = batch ?? SkyLight.shared.currentWindowBounds(id), !base.isEmpty else { continue }
                 if let pending = pendingPhysicalRestores[item.token], pending.workspace == workspace.id,
-                   pending.member.incoming == incoming, pending.member.window == window {
+                   pending.member.incoming == isIncoming, pending.member.window == window {
                     original = pending.member.original
                 } else {
                     original = ScreenCoordinateSpace.toAppKit(rect: base)
@@ -230,16 +307,36 @@ extension WorkspaceSwipePresentation {
                     for: original, monitor: monitor, side: hideSide, reason: .workspaceInactive, hiddenPlacementMonitors: placementMonitors
                 ) else { continue }
                 members.append(.init(token: item.token, window: window, layout: item.frame, original: original,
-                                     parkOrigin: parkOrigin, incoming: incoming))
+                                     parkOrigin: parkOrigin, incoming: isIncoming))
             }
         }
         auditRetiredSlides()
         members.removeAll { pendingSlideResets[$0.token] != nil }
+        var nativeOrderOwners: [UInt32: NativeParkedWindows.Owner] = [:]
+        for member in members {
+            let id = UInt32(member.window.windowId)
+            if let info = inventory[id], info.pid == member.token.pid, let owner = nativeParks.slideOwner(info) {
+                nativeOrderOwners[id] = owner
+            }
+        }
+        let destinationFocus = flight.focusedWindow?.id ?? controller.workspaceManager.resolveWorkspaceFocusToken(in: flight.destination.id)
+        for focus in [controller.workspaceManager.nativeManagedFocusToken, destinationFocus].compactMap({ $0 }) {
+            guard let front = members.first(where: { $0.token == focus }),
+                  let level = inventory[UInt32(focus.windowId)]?.level else { continue }
+            for index in members.indices {
+                let member = members[index]
+                guard member.incoming == front.incoming, member.token != focus,
+                      inventory[UInt32(member.token.windowId)]?.level == level,
+                      front.layout.contains(member.layout) else { continue }
+                members[index].coveredBy = focus
+            }
+        }
         let slide = LiveWorkspaceSlide(
             members: members, viewport: flight.preparation.frame, dockDisplay: monitor.frame,
             destinationOffset: flight.offset(destination: true),
             progressBounds: flight.isKeyboard ? 0...1 : WorkspaceSwipeMotion.progressBounds,
-            nativeParks: controller.axManager.nativeParks,
+            nativeParks: nativeParks, nativeOrderOwners: nativeOrderOwners,
+            initialWindows: inventory,
             hostedManager: controller.shellAppWindowManager, hostedMembers: hosted
         )
         if TrackpadScrollTrace.shared.isActive {
@@ -259,8 +356,8 @@ extension WorkspaceSwipePresentation {
         }
         flight.liveSlide = slide
         slide.railManager = controller.tabRailManager
-        flight.liveSlide?.outgoingRails = flight.preparation.source.items.compactMap(\.tabRail)
-        flight.liveSlide?.incomingRails = flight.destination.items.compactMap(\.tabRail)
+        slide.outgoingRails = outgoing.compactMap(\.tabRail)
+        slide.incomingRails = incoming.compactMap(\.tabRail)
         install(flight, after: nil, tracksGesture: tracksGesture)
         let entries = slide.members.map { (pid: $0.token.pid, windowId: $0.token.windowId) }
         controller.axManager.cancelPendingFrameJobs(entries, reason: "workspace-slide")
@@ -406,7 +503,7 @@ extension WorkspaceSwipePresentation {
     func handleLiveFrameChange(_ id: UInt32) -> Bool {
         for flight in flights.values where !flight.committing {
             guard let slide = flight.liveSlide, slide.membersByWindowId[Int(id)] != nil else { continue }
-            slide.correctTitleBarClamp(id)
+            slide.windowFrameChanged(id)
             return true
         }
         return false
@@ -426,8 +523,10 @@ private final class DockWorkspaceSlide {
     private let display: CGRect
     private let viewport: CGRect
     private weak var nativeParks: NativeParkedWindows?
+    private let nativeOrderOwners: [UInt32: NativeParkedWindows.Owner]
+    private var pendingOrders: [UInt32: PendingOrder] = [:]
     private(set) var heldOffscreen: Set<WindowToken> = []
-    private var physicalCandidates: Set<UInt32> = []
+    private var physicalPaths: [UInt32: LiveWorkspaceSlide.PhysicalPath] = [:]
     private var physicallyMoved: Set<UInt32> = []
     private var physicalMoveAttempts: Set<UInt32> = []
     // A submitted position may become visible several display ticks later.
@@ -435,57 +534,76 @@ private final class DockWorkspaceSlide {
     private var revealOrigins: [UInt32: [CGPoint]] = [:]
     private var retryMoves: Set<UInt32> = []
     private var correctedOrigins: [UInt32: CGPoint] = [:]
+    private var expectedFrameChanges: [UInt32: Int] = [:]
+    private var parkGenerations: [UInt32: UInt64] = [:]
+    private var observations: [UInt32: PhysicalObservation] = [:]
+    private var readback: Task<Void, Never>?
     private let titleBarEdge: CGFloat
+
+    private struct PhysicalObservation {
+        let frame: CGRect
+        let requestedOrigin: CGPoint?
+        let confirmsReveal: Bool
+    }
+
+    private struct PendingOrder: Equatable {
+        let token: WindowToken
+        let visible: Bool
+        let submittedAt: ContinuousClock.Instant
+    }
     private var awaitingFirstPhysicalFrame = false
     private var needsStaging = true
     private var pendingStages: [UInt32: (targetX: CGFloat, deadline: ContinuousClock.Instant)] = [:]
     var isStaging: Bool { !pendingStages.isEmpty || awaitingFirstPhysicalFrame }
 
     private let transport: LiveWorkspaceSlide.PhysicalMoves
+    private let readWindows: LiveWorkspaceSlide.PhysicalReader
     private let writePosition: LiveWorkspaceSlide.PositionWriter
 
     init?(members: [LiveWorkspaceSlide.Member], display: CGRect, viewport: CGRect, destinationOffset: CGVector?,
           progressBounds: ClosedRange<Double>, nativeParks: NativeParkedWindows?,
-          physicalMoves: LiveWorkspaceSlide.PhysicalMoves, writePosition: @escaping LiveWorkspaceSlide.PositionWriter) {
+          nativeOrderOwners: [UInt32: NativeParkedWindows.Owner], initialWindows: [UInt32: WindowServerInfo],
+          physicalMoves: LiveWorkspaceSlide.PhysicalMoves, readWindows: @escaping LiveWorkspaceSlide.PhysicalReader,
+          writePosition: @escaping LiveWorkspaceSlide.PositionWriter) {
         transport = physicalMoves
         self.nativeParks = nativeParks
+        self.nativeOrderOwners = nativeOrderOwners
+        self.readWindows = readWindows
         self.writePosition = writePosition
         self.display = ScreenCoordinateSpace.toWindowServer(rect: display)
         self.viewport = ScreenCoordinateSpace.toWindowServer(rect: viewport)
         let visible = NSScreen.screens.first { $0.frame == display }?.visibleFrame ?? viewport
         titleBarEdge = ScreenCoordinateSpace.toWindowServer(rect: visible).minY
         guard !members.isEmpty, transport.available() else { return nil }
-        let otherDisplays = NSScreen.screens.map(\.frame).filter { $0 != display }
+        let otherDisplays = NSScreen.screens.map(\.frame).filter { $0 != display }.map { ScreenCoordinateSpace.toWindowServer(rect: $0) }
+        let scale = CGVector(dx: self.display.width / display.width, dy: self.display.height / display.height)
         for member in members {
             let id = UInt32(member.window.windowId)
-            var base = CGRect.zero
+            let known = initialWindows[id].flatMap { $0.pid == member.token.pid ? $0 : nil }
+            var base = known?.frame ?? .zero
             var matrix = CGAffineTransform.identity
-            guard omniwm_dock_slide_geometry(id, &base, &matrix),
-                  base.width >= 1, base.height >= 1,
+            // Reuse the preparation inventory when the drawing origin still agrees with it.
+            if base.isEmpty || !omniwm_dock_slide_transform(id, &matrix) || !omniwm_dock_slide_at_position(matrix, base.origin) {
+                guard omniwm_dock_slide_geometry(id, &base, &matrix) else { continue }
+            }
+            guard base.width >= 1, base.height >= 1,
                   omniwm_dock_slide_at_position(matrix, base.origin) else { continue }
-            // A physical move can change the native Space if the window crosses
-            // another display. Keep the drawing-only path for those configurations.
             if let destinationOffset {
-                // Finger tracking can rubber-band past either end of the slide.
-                let origin: CGFloat = member.incoming ? 1 : 0
-                func frame(at progress: CGFloat) -> CGRect {
-                    member.layout.offsetBy(dx: (origin - progress) * destinationOffset.dx,
-                                           dy: (origin - progress) * destinationOffset.dy)
-                }
-                let travel = frame(at: progressBounds.lowerBound).union(frame(at: progressBounds.upperBound))
-                if !otherDisplays.contains(where: { !travel.intersection($0).isEmpty }) {
-                    physicalCandidates.insert(id)
-                }
+                physicalPaths[id] = .init(
+                    layout: ScreenCoordinateSpace.toWindowServer(rect: member.layout), windowSize: base.size,
+                    scale: scale, display: self.display, otherDisplays: otherDisplays, incoming: member.incoming,
+                    destinationOffset: destinationOffset, progressBounds: progressBounds
+                )
             }
             // Only the scale-toggle protocol reconstructs height from an aspect ratio.
             // WINDOW_MOVE sends an absolute origin and works for arbitrary window sizes.
             let canTranslate = base.width.rounded() == base.width && base.height.rounded() == base.height &&
                 (base.width / (base.width / base.height)).rounded(.towardZero) == base.height
-            guard physicalCandidates.contains(id) || (canTranslate && (destinationOffset?.dx ?? 0) == 0) else { continue }
+            guard physicalPaths[id] != nil || (canTranslate && (destinationOffset?.dx ?? 0) == 0) else { continue }
             self.members.append(member)
             bases[id] = base
-            if member.incoming, physicalCandidates.contains(id), nativeParks?.owns(member.token) == true,
-               SkyLight.shared.isWindowOrderedIn(id) == false {
+            if member.incoming, physicalPaths[id] != nil, nativeParks?.owns(member.token) == true,
+               (known?.isOrderedIn ?? SkyLight.shared.isWindowOrderedIn(id)) == false {
                 heldOffscreen.insert(member.token)
                 revealOrigins[id] = []
             }
@@ -497,24 +615,139 @@ private final class DockWorkspaceSlide {
         bases[UInt32(member.window.windowId)] != nil
     }
 
-    // AppKit can independently constrain a title bar to the menu bar while
-    // a window is entering from above. Correct that specific displacement as
-    // soon as WindowServer reports it, including while the fingers are still.
-    // Never chase ordinary delayed frames or loop on our own notification.
-    func correctTitleBarClamp(_ id: UInt32) {
-        guard physicalCandidates.contains(id), physicalMoveAttempts.contains(id),
-              let target = bases[id]?.origin, target.y < titleBarEdge - FrameTolerance.frameWrite,
-              correctedOrigins[id] != target, !retryMoves.contains(id),
-              let actual = SkyLight.shared.currentWindowBounds(id),
-              abs(actual.minY - titleBarEdge) <= FrameTolerance.frameWrite,
-              abs(actual.minX - target.x) <= FrameTolerance.frameWrite else { return }
-        correctedOrigins[id] = target
-        var moves = [OmniWMPhysicalSlideMove(window: id, target: target, accepted: false)]
-        transport.enqueue(&moves)
-        if !moves[0].accepted { retryMoves.insert(id) }
-        if TrackpadScrollTrace.shared.isActive {
-            TrackpadScrollTrace.record(.workspaceMove(windowId: id, action: "correct-clamp", origin: target))
+    private func requestPhysicalReadback(_ positions: Set<UInt32>) {
+        let ids = positions.union(pendingOrders.keys)
+        guard readback == nil, !ids.isEmpty else { return }
+        let requests = ids.map { id in
+            (id: id, generation: parkGenerations[id, default: 0], target: bases[id]?.origin,
+             origins: revealOrigins[id] ?? [], order: pendingOrders[id])
         }
+        readback = Task { [weak self, readWindows] in
+            guard !Task.isCancelled else { return }
+            let windows = await readWindows(ids)
+            guard !Task.isCancelled, let self else { return }
+            readback = nil
+            var corrections: [OmniWMPhysicalSlideMove] = []
+            for request in requests {
+                guard parkGenerations[request.id, default: 0] == request.generation,
+                      let window = windows[request.id] else { continue }
+                if let order = request.order {
+                    observeSlideOrder(order, of: request.id, sample: window)
+                }
+                let frame = window.frame
+                guard positions.contains(request.id), !frame.isEmpty else { continue }
+                // Don't let an older read confirm a move submitted after that read began.
+                let confirmsReveal = request.origins.contains {
+                    abs($0.x - frame.minX) <= FrameTolerance.frameWrite &&
+                        abs($0.y - frame.minY) <= FrameTolerance.frameWrite
+                }
+                if confirmsReveal, let owner = nativeOrderOwners[request.id], window.pid == owner.pid,
+                   pendingOrders[request.id]?.visible != true, !retryMoves.contains(request.id),
+                   let latest = bases[request.id], hasVisibleArea(frame), hasVisibleArea(latest) {
+                    // The move was already queued. Don't spend another display interval
+                    // with the incoming window invisible after WindowServer confirms it.
+                    let token = WindowToken(pid: owner.pid, windowId: Int(request.id))
+                    if heldOffscreen.contains(token) { _ = enqueueSlideOrder(token, visible: true) }
+                }
+                observations[request.id] = PhysicalObservation(
+                    frame: frame, requestedOrigin: request.target, confirmsReveal: confirmsReveal
+                )
+                if let target = request.target, bases[request.id]?.origin == target,
+                   physicalMoveAttempts.contains(request.id), !retryMoves.contains(request.id),
+                   correctedOrigins[request.id] != target, isTitleBarClamp(frame, of: target)
+                {
+                    correctedOrigins[request.id] = target
+                    corrections.append(.init(window: request.id, target: target, accepted: false))
+                }
+            }
+            if !corrections.isEmpty {
+                transport.enqueue(&corrections)
+                for move in corrections {
+                    if !move.accepted { retryMoves.insert(move.window) }
+                    if TrackpadScrollTrace.shared.isActive {
+                        TrackpadScrollTrace.record(.workspaceMove(windowId: move.window, action: "correct-clamp", origin: move.target))
+                    }
+                }
+            }
+        }
+    }
+
+    private func stopPhysicalReadback() {
+        readback?.cancel()
+        readback = nil
+        observations.removeAll()
+        pendingOrders.removeAll()
+    }
+
+    func windowOrderedIn(_ token: WindowToken) {
+        // Apps may order themselves back in after clamping a parked title bar.
+        // Never fight an intentional reveal, including one still awaiting readback.
+        guard heldOffscreen.contains(token), let id = UInt32(exactly: token.windowId),
+              revealOrigins[id]?.isEmpty == true, pendingOrders[id] == nil,
+              nativeParks?.owns(token) == true else { return }
+        _ = enqueueSlideOrder(token, visible: false)
+    }
+
+    private func enqueueSlideOrder(_ token: WindowToken, visible: Bool) -> Bool {
+        let id = UInt32(token.windowId)
+        guard let owner = nativeOrderOwners[id],
+              nativeParks?.enqueueSlideOrder(id, owner: owner, visible: visible) == true else { return false }
+        pendingOrders[id] = PendingOrder(token: token, visible: visible, submittedAt: .now)
+        if TrackpadScrollTrace.shared.isActive, let base = bases[id] {
+            TrackpadScrollTrace.record(.workspaceMove(windowId: id,
+                action: visible ? "order-in-submitted" : "order-out-submitted", origin: base.origin))
+        }
+        return true
+    }
+
+    private func observeSlideOrder(_ request: PendingOrder, of id: UInt32, sample: LiveWorkspaceSlide.PhysicalSample) {
+        guard pendingOrders[id] == request, let owner = nativeOrderOwners[id], sample.pid == owner.pid,
+              let orderedIn = sample.isOrderedIn else { return }
+        if orderedIn == request.visible {
+            nativeParks?.confirmSlideOrder(id, owner: owner, visible: orderedIn)
+            pendingOrders[id] = nil
+            if orderedIn {
+                heldOffscreen.remove(request.token)
+                revealOrigins[id] = nil
+            }
+        } else if .now - request.submittedAt >= .milliseconds(25) {
+            _ = enqueueSlideOrder(request.token, visible: request.visible)
+        }
+    }
+
+    func windowFrameChanged(_ id: UInt32) {
+        // WindowServer can deliver several ticks' notifications together. An
+        // unmatched move after readback may be a title-bar snap; verify it
+        // asynchronously rather than replaying a potentially stale position.
+        if let expected = expectedFrameChanges[id], expected > 0 {
+            expectedFrameChanges[id] = expected - 1
+            return
+        }
+        guard let base = bases[id], base.minY < titleBarEdge - FrameTolerance.frameWrite,
+              physicalMoveAttempts.contains(id), hasVisibleArea(base), revealOrigins[id] == nil,
+              !retryMoves.contains(id), correctedOrigins[id] != base.origin else { return }
+        requestPhysicalReadback([id])
+    }
+
+    private func needsPhysicalMove(_ id: UInt32, target: CGPoint, observation: PhysicalObservation?) -> Bool {
+        if retryMoves.contains(id) || bases[id]?.origin != target || revealOrigins[id]?.isEmpty == true { return true }
+        guard let observation, observation.requestedOrigin == target, observation.frame.origin != target else { return false }
+        // The readback already corrects this case, at most once for each destination.
+        return !isTitleBarClamp(observation.frame, of: target)
+    }
+
+    private func hasVisibleArea(_ frame: CGRect) -> Bool {
+        let overlap = frame.intersection(viewport)
+        return overlap.width > FrameTolerance.frameWrite && overlap.height > FrameTolerance.frameWrite
+    }
+
+    private func isTitleBarClamp(_ observed: CGRect, of target: CGPoint) -> Bool {
+        guard abs(observed.minX - target.x) <= FrameTolerance.frameWrite else { return false }
+        // Some apps snap to the physical top of the display rather than below the menu bar.
+        func clamped(to edge: CGFloat) -> Bool {
+            target.y < edge - FrameTolerance.frameWrite && abs(observed.minY - edge) <= FrameTolerance.frameWrite
+        }
+        return clamped(to: titleBarEdge) || clamped(to: display.minY)
     }
 
     func presentedFrame(for window: UInt32) -> CGRect? {
@@ -529,43 +762,63 @@ private final class DockWorkspaceSlide {
         let firstFrame = needsStaging
         if firstFrame {
             needsStaging = false
-            let transformMembers = members.filter { !physicalCandidates.contains(UInt32($0.window.windowId)) }
+            let transformMembers = members.filter { physicalPaths[UInt32($0.window.windowId)] == nil }
             guard stageIncoming(transformMembers, incomingDY: destination.dy - source.dy) else { return false }
         }
         var physicalMoves: [OmniWMPhysicalSlideMove] = []
         var parking: Set<UInt32> = []
         var moves: [OmniWMDockSlideMove] = []
         var returningWindows: [WindowToken] = []
-        // Absolute moves don't depend on the previous frame. Only read back a
-        // window to reveal it safely or to retry a stationary target that drifted.
-        var targets: [(member: LiveWorkspaceSlide.Member, target: CGPoint, offscreen: Bool, readBack: Bool)] = []
-        targets.reserveCapacity(members.count)
-        var verify: [UInt32] = []
+        // Absolute moves don't depend on the previous frame. Read back only to
+        // confirm a reveal or to correct an app that has moved its own window.
+        var verify: Set<UInt32> = []
+        let observedFrames = observations
+        observations.removeAll(keepingCapacity: true)
         for member in members {
             let id = UInt32(member.window.windowId)
-            guard let base = bases[id] else { return false }
-            let offset = member.incoming ? destination : source
-            let frame = ScreenCoordinateSpace.toWindowServer(rect: member.layout.offsetBy(dx: offset.dx, dy: offset.dy))
-            let target = CGPoint(x: frame.minX.rounded(), y: frame.minY.rounded())
-            let offscreen = CGRect(origin: target, size: base.size).intersection(viewport).isEmpty
-            let readBack = physicalCandidates.contains(id) && !offscreen &&
-                (heldOffscreen.contains(member.token) || base.origin == target)
-            if readBack { verify.append(id) }
-            targets.append((member, target, offscreen, readBack))
-        }
-        let batchBounds = verify.count > 1 ? SkyLight.shared.getWindowBounds(verify) : [:]
-        for (member, target, offscreen, readBack) in targets {
-            let id = UInt32(member.window.windowId)
             guard var base = bases[id] else { return false }
-            if heldOffscreen.contains(member.token), offscreen, revealOrigins[id]?.isEmpty == true, !retryMoves.contains(id) { continue }
+            let offset = member.incoming ? destination : source
+            let path = physicalPaths[id]
+            let target: CGPoint
+            if let path {
+                target = path.target(at: offset)
+            } else {
+                let frame = ScreenCoordinateSpace.toWindowServer(rect: member.layout.offsetBy(dx: offset.dx, dy: offset.dy))
+                target = CGPoint(x: frame.minX.rounded(), y: frame.minY.rounded())
+            }
+            let offscreen = CGRect(origin: target, size: base.size).intersection(viewport).isEmpty
+            let held = heldOffscreen.contains(member.token)
+            let physical = path != nil
+            if held, revealOrigins[id]?.isEmpty == true {
+                if offscreen, !retryMoves.contains(id) { continue }
+                // Dock reveals at the back of the level. Don't let a fully covered
+                // window appear alone or win the ordering race before focus lands.
+                if !offscreen, let front = member.coveredBy, heldOffscreen.contains(front),
+                   nativeOrderOwners[UInt32(front.windowId)] != nil { continue }
+            }
             // Apps can pull an offscreen title bar back onto the display. Retire
             // the outgoing surface as soon as its last visible frame has passed.
-            if physicalCandidates.contains(id),
-               offscreen, let nativeParks {
-                nativeParks.hide(member.token)
-                if nativeParks.owns(member.token) {
+            if physical, offscreen, let nativeParks {
+                let parked: Bool
+                if nativeOrderOwners[id] != nil {
+                    // A reversal must supersede an order-in already queued to Dock.
+                    if pendingOrders[id]?.visible == true {
+                        pendingOrders[id] = nil
+                        parkGenerations[id, default: 0] &+= 1
+                    }
+                    parked = enqueueSlideOrder(member.token, visible: false)
+                } else if nativeParks.supportsSlideOrders {
+                    // No verified order owner at preparation. Keep using absolute
+                    // moves; never repeat synchronous identity queries on display ticks.
+                    parked = false
+                } else {
+                    nativeParks.hide(member.token)
+                    parked = nativeParks.owns(member.token)
+                }
+                if parked {
                     heldOffscreen.insert(member.token)
                     revealOrigins[id] = []
+                    parkGenerations[id, default: 0] &+= 1
                     parking.insert(id)
                     // The active workspace changes after the spring ends. Park now
                     // so any intervening app reordering cannot expose the title bar.
@@ -576,24 +829,18 @@ private final class DockWorkspaceSlide {
                     continue
                 }
             }
-            if physicalCandidates.contains(id) {
-                if readBack, let observed = batchBounds[id] ?? SkyLight.shared.currentWindowBounds(id), !observed.isEmpty {
-                    bases[id]?.size = observed.size
-                    let overlap = observed.intersection(viewport)
-                    // On reversal a stale pre-park frame can equal the new target.
-                    // Require a submission since parking before revealing it.
-                    if heldOffscreen.contains(member.token),
-                       overlap.width > FrameTolerance.frameWrite, overlap.height > FrameTolerance.frameWrite,
-                       revealOrigins[id]?.contains(where: {
-                           abs($0.x - observed.minX) <= FrameTolerance.frameWrite &&
-                           abs($0.y - observed.minY) <= FrameTolerance.frameWrite
-                       }) == true {
+            if physical {
+                let readBack = !offscreen && (held || (base.origin == target && physicalMoveAttempts.contains(id)) ||
+                    target.y < titleBarEdge - FrameTolerance.frameWrite)
+                if readBack { verify.insert(id) }
+                let observation = readBack ? observedFrames[id] : nil
+                if let observation {
+                    bases[id]?.size = observation.frame.size
+                    if held, nativeOrderOwners[id] == nil, observation.confirmsReveal, hasVisibleArea(observation.frame) {
                         returningWindows.append(member.token)
                     }
-                    // A reversal must supersede any previous move still in transit.
-                    if observed.origin == target, base.origin == target, !retryMoves.contains(id),
-                       revealOrigins[id]?.isEmpty != true { continue }
                 }
+                guard needsPhysicalMove(id, target: target, observation: observation) else { continue }
                 physicallyMoved.insert(id)
                 physicalMoveAttempts.insert(id)
                 physicalMoves.append(.init(window: id, target: target, accepted: false))
@@ -657,14 +904,15 @@ private final class DockWorkspaceSlide {
                     continue
                 }
                 retryMoves.remove(id)
-                if bases[id]?.origin != move.target { correctedOrigins[id] = nil }
+                if bases[id]?.origin != move.target {
+                    expectedFrameChanges[id, default: 0] += 1
+                    correctedOrigins[id] = nil
+                }
                 bases[id]?.origin = move.target
                 // A parking origin is never evidence of a reversal, even when
                 // the ordered-out window still intersects the viewport.
                 guard !parking.contains(id), revealOrigins[id] != nil, let size = bases[id]?.size else { continue }
-                let overlap = CGRect(origin: move.target, size: size).intersection(viewport)
-                if overlap.width > FrameTolerance.frameWrite, overlap.height > FrameTolerance.frameWrite,
-                   revealOrigins[id]?.last != move.target {
+                if hasVisibleArea(CGRect(origin: move.target, size: size)), revealOrigins[id]?.last != move.target {
                     revealOrigins[id]?.append(move.target)
                     if revealOrigins[id, default: []].count > 16 { revealOrigins[id]?.removeFirst() }
                 }
@@ -679,13 +927,21 @@ private final class DockWorkspaceSlide {
         }
         if let nativeParks {
             for token in returningWindows {
-                nativeParks.reveal(token)
-                if !nativeParks.owns(token) {
-                    heldOffscreen.remove(token)
-                    revealOrigins[UInt32(token.windowId)] = nil
+                let id = UInt32(token.windowId)
+                if nativeOrderOwners[id] != nil {
+                    if pendingOrders[id]?.visible != true {
+                        _ = enqueueSlideOrder(token, visible: true)
+                    }
+                } else {
+                    nativeParks.reveal(token)
+                    if !nativeParks.owns(token) {
+                        heldOffscreen.remove(token)
+                        revealOrigins[id] = nil
+                    }
                 }
             }
         }
+        requestPhysicalReadback(verify)
         return true
     }
 
@@ -720,16 +976,15 @@ private final class DockWorkspaceSlide {
 
     func owns(_ window: UInt32) -> Bool { ownedWindows.contains(window) }
 
-    func beginLanding(_ members: [LiveWorkspaceSlide.Member]) -> Task<Void, Never> {
+    func beginLanding(_ members: [LiveWorkspaceSlide.Member]) -> Task<Void, Never>? {
+        stopPhysicalReadback()
         // The spring hands off within three points of its endpoint. Layout can
         // legitimately deduplicate the final frame against its pre-slide cache.
         // Finish the physical translation before handing ownership back.
         var endpoints = members.compactMap { member -> OmniWMPhysicalSlideMove? in
             let id = UInt32(member.window.windowId)
-            guard member.incoming, physicalCandidates.contains(id) else { return nil }
-            let origin = ScreenCoordinateSpace.toWindowServer(rect: member.layout).origin
-            let target = CGPoint(x: origin.x.rounded(), y: origin.y.rounded())
-            return .init(window: id, target: target, accepted: false)
+            guard member.incoming, let path = physicalPaths[id] else { return nil }
+            return .init(window: id, target: path.target(at: .zero), accepted: false)
         }
         if !endpoints.isEmpty { transport.enqueue(&endpoints) }
         let targets = members.compactMap { member -> DockSlideLanding.Target? in
@@ -747,6 +1002,7 @@ private final class DockWorkspaceSlide {
 
     func restore(keepingIncomingPlacement: Bool, unparked: inout [LiveWorkspaceSlide.Member],
                  verifyLater: inout [LiveWorkspaceSlide.Member]) -> Set<UInt32> {
+        stopPhysicalReadback()
         landing?.stop()
         landing = nil
         if !keepingIncomingPlacement {

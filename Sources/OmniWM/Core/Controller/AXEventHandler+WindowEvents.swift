@@ -50,6 +50,11 @@ extension AXEventHandler {
         case let .visibilityChanged(windowId, orderedIn):
             if orderedIn { noteHostedWindowRestack(windowId: windowId) }
             let entry = controller.workspaceManager.entry(forWindowId: Int(windowId))
+            if orderedIn, let token = entry?.token {
+                for flight in controller.layoutRefreshController.workspaceSwipe.flights.values where !flight.committing {
+                    flight.liveSlide?.windowOrderedIn(token)
+                }
+            }
             guard !orderedIn || entry?.observedState.isNativeWithdrawn == true || hasVisibilityQuery(windowId: windowId)
             else { return }
             enqueueLifecycleQuery(windowId: windowId, kind: .visibilityChanged)
