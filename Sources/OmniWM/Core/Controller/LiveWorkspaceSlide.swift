@@ -534,9 +534,9 @@ private final class DockWorkspaceSlide {
     private var revealOrigins: [UInt32: [CGPoint]] = [:]
     private var retryMoves: Set<UInt32> = []
     private var correctedOrigins: [UInt32: CGPoint] = [:]
-    private var expectedFrameChanges: [UInt32: Int] = [:]
     private var parkGenerations: [UInt32: UInt64] = [:]
     private var observations: [UInt32: PhysicalObservation] = [:]
+    private var pendingPhysicalChecks: Set<UInt32> = []
     private var readback: Task<Void, Never>?
     private let titleBarEdge: CGFloat
 
@@ -616,8 +616,12 @@ private final class DockWorkspaceSlide {
     }
 
     private func requestPhysicalReadback(_ positions: Set<UInt32>) {
-        let ids = positions.union(pendingOrders.keys)
-        guard readback == nil, !ids.isEmpty else { return }
+        pendingPhysicalChecks.formUnion(positions)
+        guard readback == nil else { return }
+        let positionChecks = pendingPhysicalChecks
+        let ids = positionChecks.union(pendingOrders.keys)
+        guard !ids.isEmpty else { return }
+        pendingPhysicalChecks.removeAll(keepingCapacity: true)
         let requests = ids.map { id in
             (id: id, generation: parkGenerations[id, default: 0], target: bases[id]?.origin,
              origins: revealOrigins[id] ?? [], order: pendingOrders[id])
@@ -635,7 +639,7 @@ private final class DockWorkspaceSlide {
                     observeSlideOrder(order, of: request.id, sample: window)
                 }
                 let frame = window.frame
-                guard positions.contains(request.id), !frame.isEmpty else { continue }
+                guard positionChecks.contains(request.id), !frame.isEmpty else { continue }
                 // Don't let an older read confirm a move submitted after that read began.
                 let confirmsReveal = request.origins.contains {
                     abs($0.x - frame.minX) <= FrameTolerance.frameWrite &&
@@ -669,12 +673,16 @@ private final class DockWorkspaceSlide {
                     }
                 }
             }
+            // A frame-change notification can arrive after the current sample was taken.
+            // Check it against the latest target instead of dropping it behind that read.
+            if !pendingPhysicalChecks.isEmpty { requestPhysicalReadback([]) }
         }
     }
 
     private func stopPhysicalReadback() {
         readback?.cancel()
         readback = nil
+        pendingPhysicalChecks.removeAll()
         observations.removeAll()
         pendingOrders.removeAll()
     }
@@ -716,13 +724,9 @@ private final class DockWorkspaceSlide {
     }
 
     func windowFrameChanged(_ id: UInt32) {
-        // WindowServer can deliver several ticks' notifications together. An
-        // unmatched move after readback may be a title-bar snap; verify it
-        // asynchronously rather than replaying a potentially stale position.
-        if let expected = expectedFrameChanges[id], expected > 0 {
-            expectedFrameChanges[id] = expected - 1
-            return
-        }
+        // Move notifications can coalesce, so one notification per submitted
+        // move is not guaranteed. Check the actual position to tell our own
+        // move from an app snapping its title bar back to the menu bar.
         guard let base = bases[id], base.minY < titleBarEdge - FrameTolerance.frameWrite,
               physicalMoveAttempts.contains(id), hasVisibleArea(base), revealOrigins[id] == nil,
               !retryMoves.contains(id), correctedOrigins[id] != base.origin else { return }
@@ -904,10 +908,7 @@ private final class DockWorkspaceSlide {
                     continue
                 }
                 retryMoves.remove(id)
-                if bases[id]?.origin != move.target {
-                    expectedFrameChanges[id, default: 0] += 1
-                    correctedOrigins[id] = nil
-                }
+                if bases[id]?.origin != move.target { correctedOrigins[id] = nil }
                 bases[id]?.origin = move.target
                 // A parking origin is never evidence of a reversal, even when
                 // the ordered-out window still intersects the viewport.

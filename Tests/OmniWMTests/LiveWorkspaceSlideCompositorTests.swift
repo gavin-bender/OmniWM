@@ -95,6 +95,9 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
             var frame = CGRect.zero
         }
         var readCount = 0
+        var holdNextRead = false
+        var pendingRead: CheckedContinuation<Void, Never>?
+        defer { pendingRead?.resume() }
         let observed = Observation()
         observed.frame = clamped
         let slide = LiveWorkspaceSlide(
@@ -103,7 +106,12 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
             readPhysicalWindows: { ids in
                 XCTAssertEqual(ids, [UInt32(id)])
                 readCount += 1
-                return [UInt32(id): .init(frame: observed.frame)]
+                let sample = observed.frame
+                if holdNextRead {
+                    holdNextRead = false
+                    await withCheckedContinuation { pendingRead = $0 }
+                }
+                return [UInt32(id): .init(frame: sample)]
             }
         )
         for dy: CGFloat in [45, 75, 45] {
@@ -127,18 +135,20 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         let before = submitted.count
         let reads = readCount
         observed.frame.origin = latest
+        holdNextRead = true
         XCTAssertTrue(slide.update(source: source, destination: .zero))
-        try await waitForSlideReadback { readCount > reads }
-        // Notifications for all four distinct moves arrive together after readback.
-        for _ in 0..<4 { slide.windowFrameChanged(UInt32(id)) }
-        XCTAssertEqual(Array(submitted.dropFirst(before)), [latest])
-        slide.windowFrameChanged(UInt32(id))
-        try await waitForSlideReadback { readCount == reads + 2 }
-        XCTAssertEqual(Array(submitted.dropFirst(before)), [latest], "An extra notification isn't proof of a clamp")
+        try await waitForSlideReadback { pendingRead != nil }
+        // WindowServer can coalesce move notifications and deliver only one,
+        // after an app has snapped back but while the earlier read is in flight.
         observed.frame = clamped
         slide.windowFrameChanged(UInt32(id))
         slide.windowFrameChanged(UInt32(id))
-        try await waitForSlideReadback { readCount == reads + 3 }
+        XCTAssertEqual(Array(submitted.dropFirst(before)), [latest], "Do not correct without a confirming sample")
+        let staleRead = try XCTUnwrap(pendingRead)
+        pendingRead = nil
+        staleRead.resume()
+        try await waitForSlideReadback { submitted.count == before + 2 }
+        XCTAssertEqual(readCount, reads + 2, "Coalesce notifications into one follow-up read")
         XCTAssertEqual(Array(submitted.dropFirst(before)), [latest, latest], "Correct the late snap without waiting for another tick")
         _ = slide.restore(keepingIncomingPlacement: false) { _ in XCTFail("Unexpected restore failure") }
         XCTAssertEqual(panel.frame.size, frame.size)
