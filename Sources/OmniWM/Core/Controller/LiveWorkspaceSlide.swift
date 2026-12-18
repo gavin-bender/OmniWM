@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import AppKit
+import Dispatch
 import OmniWMSystemGestures
 import Synchronization
 
@@ -372,7 +373,7 @@ extension WorkspaceSwipePresentation {
         // A parked window with its own drawing offset can still overlap the desktop.
         // Position the first slide frame before making its surface visible.
         let start = mediaTimeProvider()
-        flight.beginLiveTracking(at: start)
+        if slide.followsDisplayLink { flight.beginLiveTracking(at: start) }
         present(flight, at: start)
         guard isCurrent(flight) else { return false }
         let waitingForPlacement = flight.liveSlide?.isStaging == true
@@ -533,6 +534,7 @@ private final class DockWorkspaceSlide {
     // Keep only the positions requested since this window was last parked.
     private var revealOrigins: [UInt32: [CGPoint]] = [:]
     private var retryMoves: Set<UInt32> = []
+    private var retriedStationaryMoves: Set<UInt32> = []
     private var correctedOrigins: [UInt32: CGPoint] = [:]
     private var parkGenerations: [UInt32: UInt64] = [:]
     private var observations: [UInt32: PhysicalObservation] = [:]
@@ -615,10 +617,14 @@ private final class DockWorkspaceSlide {
         bases[UInt32(member.window.windowId)] != nil
     }
 
-    private func requestPhysicalReadback(_ positions: Set<UInt32>) {
-        pendingPhysicalChecks.formUnion(positions)
-        guard readback == nil else { return }
-        let positionChecks = pendingPhysicalChecks
+    private func requestPhysicalReadback(_ positions: Set<UInt32>, followUpIfBusy: Bool = false) {
+        if readback != nil {
+            // Display ticks can ask again on the next frame. Preserve notifications
+            // because a snap may have happened after the in-flight sample.
+            if followUpIfBusy { pendingPhysicalChecks.formUnion(positions) }
+            return
+        }
+        let positionChecks = positions.union(pendingPhysicalChecks)
         let ids = positionChecks.union(pendingOrders.keys)
         guard !ids.isEmpty else { return }
         pendingPhysicalChecks.removeAll(keepingCapacity: true)
@@ -628,9 +634,34 @@ private final class DockWorkspaceSlide {
         }
         readback = Task { [weak self, readWindows] in
             guard !Task.isCancelled else { return }
+            let trace = TrackpadScrollTrace.workspaceReadbacks
+            let startedNs = trace.isActive ? DispatchTime.now().uptimeNanoseconds : nil
             let windows = await readWindows(ids)
             guard !Task.isCancelled, let self else { return }
             readback = nil
+            if let startedNs, trace.isActive {
+                let completedNs = DispatchTime.now().uptimeNanoseconds
+                let current = requests.filter { parkGenerations[$0.id, default: 0] == $0.generation }
+                let notable = current.contains { request in
+                    if request.order != nil { return true }
+                    guard let target = request.target else { return false }
+                    guard let frame = windows[request.id]?.frame, !frame.isEmpty else { return true }
+                    return abs(target.x - frame.minX) > FrameTolerance.frameWrite ||
+                        abs(target.y - frame.minY) > FrameTolerance.frameWrite
+                }
+                if notable {
+                    // Keep the other windows from the same query for comparison.
+                    // These timestamps bracket a read; they aren't compositor presentation times.
+                    for request in current {
+                        trace.record(.init(
+                            startedNs: startedNs, completedNs: completedNs, windowId: request.id,
+                            requested: request.target, latest: bases[request.id]?.origin,
+                            observed: windows[request.id]?.frame, requestedOrderIn: request.order?.visible,
+                            observedOrderIn: windows[request.id]?.isOrderedIn
+                        ))
+                    }
+                }
+            }
             var corrections: [OmniWMPhysicalSlideMove] = []
             for request in requests {
                 guard parkGenerations[request.id, default: 0] == request.generation,
@@ -730,14 +761,19 @@ private final class DockWorkspaceSlide {
         guard let base = bases[id], base.minY < titleBarEdge - FrameTolerance.frameWrite,
               physicalMoveAttempts.contains(id), hasVisibleArea(base), revealOrigins[id] == nil,
               !retryMoves.contains(id), correctedOrigins[id] != base.origin else { return }
-        requestPhysicalReadback([id])
+        requestPhysicalReadback([id], followUpIfBusy: true)
     }
 
-    private func needsPhysicalMove(_ id: UInt32, target: CGPoint, observation: PhysicalObservation?) -> Bool {
+    private func shouldSubmitPhysicalMove(_ id: UInt32, target: CGPoint, observation: PhysicalObservation?) -> Bool {
         if retryMoves.contains(id) || bases[id]?.origin != target || revealOrigins[id]?.isEmpty == true { return true }
-        guard let observation, observation.requestedOrigin == target, observation.frame.origin != target else { return false }
-        // The readback already corrects this case, at most once for each destination.
-        return !isTitleBarClamp(observation.frame, of: target)
+        guard let observation, observation.requestedOrigin == target,
+              abs(observation.frame.minX - target.x) > FrameTolerance.frameWrite ||
+              abs(observation.frame.minY - target.y) > FrameTolerance.frameWrite,
+              !isTitleBarClamp(observation.frame, of: target) else { return false }
+        // A parked window still needs a confirmed visible position before it can be ordered in.
+        if revealOrigins[id] != nil { return true }
+        // If an app keeps rejecting a held position, replaying it every tick can flash the window.
+        return retriedStationaryMoves.insert(id).inserted
     }
 
     private func hasVisibleArea(_ frame: CGRect) -> Bool {
@@ -751,7 +787,10 @@ private final class DockWorkspaceSlide {
         func clamped(to edge: CGFloat) -> Bool {
             target.y < edge - FrameTolerance.frameWrite && abs(observed.minY - edge) <= FrameTolerance.frameWrite
         }
-        return clamped(to: titleBarEdge) || clamped(to: display.minY)
+        if clamped(to: titleBarEdge) || clamped(to: display.minY) { return true }
+        // The WindowServer snap edge can differ from NSScreen.visibleFrame.
+        // Only widen the edge match for large jumps, not a lagging frame near the menu bar.
+        return abs(observed.minY - titleBarEdge) <= 8 && observed.minY - target.y >= 96
     }
 
     func presentedFrame(for window: UInt32) -> CGRect? {
@@ -844,7 +883,7 @@ private final class DockWorkspaceSlide {
                         returningWindows.append(member.token)
                     }
                 }
-                guard needsPhysicalMove(id, target: target, observation: observation) else { continue }
+                guard shouldSubmitPhysicalMove(id, target: target, observation: observation) else { continue }
                 physicallyMoved.insert(id)
                 physicalMoveAttempts.insert(id)
                 physicalMoves.append(.init(window: id, target: target, accepted: false))
@@ -908,7 +947,10 @@ private final class DockWorkspaceSlide {
                     continue
                 }
                 retryMoves.remove(id)
-                if bases[id]?.origin != move.target { correctedOrigins[id] = nil }
+                if bases[id]?.origin != move.target {
+                    correctedOrigins[id] = nil
+                    retriedStationaryMoves.remove(id)
+                }
                 bases[id]?.origin = move.target
                 // A parking origin is never evidence of a reversal, even when
                 // the ordered-out window still intersects the viewport.

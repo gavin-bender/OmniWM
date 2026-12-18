@@ -135,6 +135,23 @@ final class WindowAdmissionFrameLifecycleTests: XCTestCase {
         XCTAssertNil(dedupedDecision.request)
     }
 
+    func testStableBottomAnchoredHeightCapCompletesPlacementAndDeduplicatesExactTarget() throws {
+        let ledger = AXFrameApplicationLedger()
+        let pid: pid_t = 467_315
+        let window = AXWindowRef(element: AXUIElementCreateApplication(pid), windowId: 467_418)
+        let target = CGRect(x: 1452, y: 0, width: 892, height: 1130)
+        let observed = CGRect(x: 1452, y: 0, width: 892, height: 1128)
+
+        let settlement = try settleSizeConvergence(ledger, pid: pid, window: window, target: target, firstObserved: observed)
+
+        XCTAssertTrue(settlement.outcome.terminalRefusals.isEmpty)
+        XCTAssertTrue(settlement.outcome.terminalFailures.isEmpty)
+        XCTAssertTrue(settlement.outcome.stableSizeClamps.isEmpty, "A height cap is not a minimum-size constraint")
+        XCTAssertEqual(settlement.acceptedResults.map(\.confirmedFrame), [observed])
+        XCTAssertEqual(ledger.lastAppliedFrame(for: window.windowId), observed)
+        XCTAssertNil(WindowAdmissionTestSupport.frameRequest(ledger, pid: pid, window: window, frame: target))
+    }
+
     func testStableGhosttyWidthFloorConvergesWithoutTerminalRefusal() throws {
         let ledger = AXFrameApplicationLedger()
         let pid: pid_t = 467_312

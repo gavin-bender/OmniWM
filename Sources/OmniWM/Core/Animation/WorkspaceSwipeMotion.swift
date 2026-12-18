@@ -93,7 +93,8 @@ final class WorkspaceSwipeMotion {
         timestamp: TimeInterval,
         allowFlick: Bool,
         animationTime: TimeInterval,
-        motion: MotionSnapshot = .enabled
+        motion: MotionSnapshot = .enabled,
+        presentedProgress: Double? = nil
     ) -> Bool {
         guard target == nil, timestamp.isFinite, timestamp >= lastTimestamp,
               animationTime.isFinite else { return false }
@@ -106,6 +107,8 @@ final class WorkspaceSwipeMotion {
             projectedProgress: projected, target: destination, allowFlick: allowFlick
         ))
         target = destination
+        // Only the spring's starting point changes; projection uses the raw finger position.
+        if let presentedProgress { trackedProgress = presentedProgress }
         lastTimestamp = timestamp
         spring = SpringAnimation(
             from: trackedProgress,

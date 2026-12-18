@@ -559,6 +559,39 @@ final class WorkspaceSwipePresentationTests: XCTestCase {
         XCTAssertFalse(swipe.hasPresentation)
     }
 
+    func testLiveTrackpadLandingSubmitsExternalFocusAndQueuesWorkerRaise() throws {
+        var calls: [String] = []
+        let (controller, swipe, monitor, source) = try fixture(focusOperations: .init(
+            activateApp: { _ in },
+            focusSpecificWindow: { _, _, _ in calls.append("synchronous focus") },
+            submitFocusSpecificWindow: { _, _, _ in calls.append("submit focus") },
+            afterSubmittedFocus: { _ in },
+            raiseWindow: { _ in calls.append("synchronous raise") },
+            enqueueRetryRaise: { _, _, _, _, _ in calls.append("worker raise"); return true }
+        ))
+        let manager = controller.workspaceManager
+        let target = try XCTUnwrap(manager.workspaceId(named: "2"))
+        let token = WindowToken(pid: 764_945, windowId: 764_946)
+        _ = manager.addWindow(WindowAdmissionTestSupport.axRef(for: token), pid: token.pid, windowId: token.windowId, to: target)
+        let handle = try XCTUnwrap(manager.handle(for: token))
+        let destination = WorkspaceSwipePresentation.Workspace(id: target, items: [])
+        let flight = WorkspaceSwipePresentation.Flight(
+            preparation: .init(monitor: monitor, frame: monitor.visibleFrame, source: .init(id: source, items: []),
+                               previous: nil, next: destination),
+            destination: destination, axis: .vertical, cumulative: 0, isNext: true, timestamp: 1,
+            recognitionMovement: nil, captureFree: true, focusedWindow: handle
+        )
+        defer { swipe.cancelAll(reason: "test") }
+        try LayoutRefreshTestSupport.withBlocked(controller, in: source, reason: .workspaceTransition) {
+            swipe.install(flight, after: nil)
+            swipe.commit(flight)
+            XCTAssertTrue(calls.isEmpty, "Focus must wait for placement submission")
+            let placement = try XCTUnwrap(controller.layoutRefreshController.layoutState.pendingRefresh?.postLayoutActions.last)
+            placement.runIfCurrent(using: manager)
+            XCTAssertEqual(calls, ["submit focus", "worker raise"])
+        }
+    }
+
     func testEarlyNativeFocusObservationDoesNotSwitchWorkspacesUnderTheSlide() throws {
         let (controller, swipe, monitor, source) = try fixture()
         let manager = controller.workspaceManager
@@ -2009,9 +2042,10 @@ final class WorkspaceSwipePresentationTests: XCTestCase {
     private func fixture(
         previewSurface: WorkspaceSwipePreview? = nil,
         activateApp: @escaping (pid_t) -> Void = { _ in },
+        focusOperations: WindowFocusOperations? = nil,
         mediaTimeProvider: @escaping () -> TimeInterval = { 1.4 }
     ) throws -> (WMController, WorkspaceSwipePresentation, Monitor, WorkspaceDescriptor.ID) {
-        let controller = WMController(settings: makeSettings(), windowFocusOperations: WindowFocusOperations(
+        let controller = WMController(settings: makeSettings(), windowFocusOperations: focusOperations ?? WindowFocusOperations(
             activateApp: activateApp, focusSpecificWindow: { _, _, _ in }, raiseWindow: { _ in }
         ))
         controller.motionPolicy.animationsEnabled = true

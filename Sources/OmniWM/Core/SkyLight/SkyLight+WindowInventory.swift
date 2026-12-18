@@ -2,6 +2,7 @@
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
 import CoreGraphics
+import Dispatch
 import Foundation
 
 extension SkyLight {
@@ -33,7 +34,33 @@ extension SkyLight {
     }
 
     func queryWindowBounds(_ windowIds: [UInt32]) -> [UInt32: CGRect] {
-        let query = WindowBoundsQuery(
+        let query = windowBoundsQuery(windowIds)
+        return immediateQueryConnection()?.performNow { query.read(connectionId: $0) }
+            ?? query.read(connectionId: getMainConnectionID())
+            ?? [:]
+    }
+
+    struct WindowBoundsSample: Sendable {
+        let bounds: [UInt32: CGRect]
+        let startedNs: UInt64
+        let sampledNs: UInt64
+    }
+
+    func queryWindowBoundsDeferred(windowIds: Set<UInt32>) async throws -> WindowBoundsSample? {
+        try Task.checkCancellation()
+        guard !windowIds.isEmpty, let connection = windowInfoConnection() else { return nil }
+        let query = windowBoundsQuery(Array(windowIds))
+        return try await connection.perform { cid in
+            let startedNs = DispatchTime.now().uptimeNanoseconds
+            let bounds = query.read(connectionId: cid) ?? [:]
+            return WindowBoundsSample(
+                bounds: bounds, startedNs: startedNs, sampledNs: DispatchTime.now().uptimeNanoseconds
+            )
+        }
+    }
+
+    private func windowBoundsQuery(_ windowIds: [UInt32]) -> WindowBoundsQuery {
+        WindowBoundsQuery(
             windowIds: windowIds,
             windowQueryWindows: queries.windowQueryWindows,
             windowQueryResultCopyWindows: queries.windowQueryResultCopyWindows,
@@ -41,9 +68,6 @@ extension SkyLight {
             windowIteratorGetWindowID: queries.windowIteratorGetWindowID,
             windowIteratorGetBounds: queries.windowIteratorGetBounds
         )
-        return immediateQueryConnection()?.performNow { query.read(connectionId: $0) }
-            ?? query.read(connectionId: getMainConnectionID())
-            ?? [:]
     }
 
     private struct WindowInfoQuery: Sendable {

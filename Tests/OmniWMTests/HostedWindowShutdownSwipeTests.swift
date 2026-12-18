@@ -70,6 +70,54 @@ final class HostedWindowShutdownSwipeTests: XCTestCase {
         }
     }
 
+    func testTrackpadReleaseDoesNotProbeFocusForHostedDestinationBeforeLanding() async throws {
+        let fixture = try HostedManagementFixture()
+        defer { fixture.close() }
+        fixture.controller.motionPolicy.animationsEnabled = true
+        let settings = fixture.manager.makeWindow(fixture.definition)
+        let target = try XCTUnwrap(fixture.manager.admitSettingsWindow(settings, to: fixture.sourceOther))
+        let handle = try XCTUnwrap(fixture.world.handle(for: target))
+        let monitor = fixture.sourceMonitor
+        let source = WorkspaceSwipePresentation.Workspace(id: fixture.source, items: [])
+        let destination = WorkspaceSwipePresentation.Workspace(
+            id: fixture.sourceOther, items: [.init(handle: handle, frame: settings.frame)]
+        )
+        let flight = WorkspaceSwipePresentation.Flight(
+            preparation: .init(monitor: monitor, frame: monitor.visibleFrame, source: source, previous: nil, next: destination),
+            destination: destination, axis: .vertical, cumulative: 210, isNext: true, timestamp: 1,
+            recognitionMovement: nil, captureFree: true, focusedWindow: handle
+        )
+        let display = try XCTUnwrap(NSScreen.main).frame
+        let layout = CGRect(x: display.midX - 90, y: display.midY - 60, width: 180, height: 120)
+        let panel = NSPanel(contentRect: layout, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(50))
+        let member = LiveWorkspaceSlide.Member(
+            token: .init(pid: getpid(), windowId: panel.windowNumber),
+            window: .init(element: AXUIElementCreateApplication(getpid()), windowId: panel.windowNumber),
+            layout: layout, original: layout, parkOrigin: layout.origin, incoming: false
+        )
+        let slide = LiveWorkspaceSlide(members: [member], viewport: display, dockDisplay: display,
+                                       destinationOffset: .init(dx: 0, dy: 1), physicalMoves: .init(available: { true }))
+        XCTAssertTrue(slide.followsDisplayLink)
+        flight.liveSlide = slide
+        let swipe = fixture.controller.layoutRefreshController.workspaceSwipe
+        XCTAssertTrue(fixture.world.confirmManagedFocus(fixture.external, in: source.id, activateWorkspaceOnMonitor: false))
+        var focusProbes = 0
+        fixture.controller.axEventHandler.frontmostApplicationPIDProvider = {
+            focusProbes += 1
+            return nil
+        }
+        swipe.install(flight, after: nil)
+        defer { swipe.cancel(flight, reason: "test") }
+
+        XCTAssertTrue(swipe.release(timestamp: 1.02, allowFlick: true))
+        XCTAssertEqual(flight.motion.target, 1)
+        XCTAssertEqual(focusProbes, 0)
+        XCTAssertEqual(fixture.world.activeWorkspace(on: monitor.id)?.id, source.id)
+    }
+
     func testShutdownCancelsConcurrentSwipesBeforeRemovalCanSettleFocus() async throws {
         let fixture = try HostedManagementFixture()
         defer { fixture.close() }

@@ -28,6 +28,7 @@ struct TraceCaptureResources {
         BorderOpMetricsRecorder.shared,
         MouseTrace.shared,
         TrackpadScrollTrace.shared,
+        TrackpadScrollTrace.workspaceReadbacks,
         InputTrace.shared
     ]
 

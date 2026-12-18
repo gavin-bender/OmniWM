@@ -253,7 +253,7 @@ final class WorkspaceSwipePresentation {
         guard let flight, !flight.committing else { return false }
         guard flight.motion.release(
             timestamp: timestamp, allowFlick: allowFlick, animationTime: mediaTimeProvider(),
-            motion: controller?.motionPolicy.snapshot() ?? .enabled
+            motion: controller?.motionPolicy.snapshot() ?? .enabled, presentedProgress: flight.pacedReleaseProgress
         ) else {
             cancel(flight, reason: "invalid-release")
             return true
@@ -264,7 +264,6 @@ final class WorkspaceSwipePresentation {
             else { cancel(flight, reason: "display-link-unavailable") }
             return true
         }
-        if flight.motion.target == 1 { focusIncomingWindow(for: flight) }
         prefetchChainTargets(after: flight)
         return true
     }
@@ -319,7 +318,7 @@ final class WorkspaceSwipePresentation {
         latestGestureMonitorId = monitorId
     }
 
-    func tick(displayId: CGDirectDisplayID, timestamp: TimeInterval) {
+    func tick(displayId: CGDirectDisplayID, timestamp: TimeInterval, frameDuration: TimeInterval = 0) {
         for flight in flights.values where hasDisplayWork(flight, displayId) {
             guard participantsAreCurrent(flight), controller?.motionPolicy.animationsEnabled == true else {
                 if flight.liveSlide != nil, controller?.motionPolicy.animationsEnabled == true {
@@ -332,7 +331,7 @@ final class WorkspaceSwipePresentation {
             // Keep the source stationary until WindowServer observes the last
             // staging move. Keyboard input has no drag position to catch up to.
             if flight.runsWithoutFingers, let slide = flight.liveSlide, slide.isStaging, flight.phase == .settling {
-                present(flight, at: timestamp)
+                present(flight, at: timestamp, onDisplayTick: true)
                 if isCurrent(flight), flight.liveSlide === slide, !slide.isStaging {
                     revealIncomingWindows(for: flight)
                     focusIncomingWindow(for: flight)
@@ -349,7 +348,7 @@ final class WorkspaceSwipePresentation {
                 if target == 1 { commit(flight) } else { cancel(flight, reason: "cancelled") }
                 continue
             }
-            present(flight, at: timestamp)
+            present(flight, at: timestamp, onDisplayTick: true, frameDuration: frameDuration)
             if isCurrent(flight), flight.motion.target != nil, flight.motion.isComplete(at: timestamp) {
                 if flight.committing {
                     finishKeyboardMotion(flight)
@@ -600,6 +599,7 @@ extension WorkspaceSwipePresentation {
                 focusOrigin: flight.focusOrigin,
                 preferredWindow: flight.focusedWindow,
                 previouslyFronted: flight.earlyFocus?.target,
+                deferExternalFronting: flight.captureFree && !flight.isKeyboard,
                 placementSubmitted: placementSubmitted, placementInvalidated: placementInvalidated
             )
         } else {
@@ -624,7 +624,9 @@ extension WorkspaceSwipePresentation {
     }
 
     func focusIncomingWindow(for flight: Flight) {
-        guard let controller, isCurrent(flight), flight.serial == latestSerial,
+        // Let a released swipe finish its spring before activating a hosted app.
+        // AppKit activation can block even when no external AX window is raised.
+        guard flight.isKeyboard, let controller, isCurrent(flight), flight.serial == latestSerial,
               flight.pendingSwitches.isEmpty,
               flight.liveSlide?.followsDisplayLink == true, flight.earlyFocus == nil,
               controller.intentLedger.activeManagedRequest == nil,
@@ -722,7 +724,8 @@ extension WorkspaceSwipePresentation {
         controller.workspaceNavigationHandler.commitWorkspaceTransitionFocusHandoff(
             targetWorkspaceId: flight.destination.id, monitor: monitor, startScrollAnimation: false,
             focusOrigin: flight.focusOrigin, preferredWindow: flight.focusedWindow,
-            previouslyFronted: flight.earlyFocus?.target
+            previouslyFronted: flight.earlyFocus?.target,
+            deferExternalFronting: flight.captureFree && !flight.isKeyboard
         )
     }
 

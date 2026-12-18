@@ -52,6 +52,7 @@ extension WorkspaceNavigationHandler {
         focusOrigin: ManagedFocusOrigin = .keyboardOrProgrammatic,
         preferredWindow: WindowHandle? = nil,
         previouslyFronted: WindowToken? = nil,
+        deferExternalFronting: Bool = false,
         placementSubmitted: LayoutRefreshController.PostLayoutAction? = nil,
         placementInvalidated: LayoutRefreshController.PostLayoutAction? = nil
     ) {
@@ -85,7 +86,9 @@ extension WorkspaceNavigationHandler {
                 {
                     return
                 }
-                controller.focusWindow(focusToken, origin: focusOrigin, acceptingNativeFocus: focusToken == previouslyFronted)
+                let useWorker = deferExternalFronting && controller.workspaceManager.entry(for: focusToken)?.axRef != nil
+                controller.focusWindow(focusToken, origin: focusOrigin, raisesWindow: !useWorker,
+                                       requiresWorkerRaise: useWorker, acceptingNativeFocus: focusToken == previouslyFronted)
             } else if handoff.shouldClearManagedFocus {
                 self?.clearManagedFocusAfterEmptyWorkspaceSwitch()
             }

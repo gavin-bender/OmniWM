@@ -10,13 +10,18 @@ final class FrameEffectObservationTracker: @unchecked Sendable {
     static let shared = FrameEffectObservationTracker()
 
     private let state: OSAllocatedUnfairLock<FrameObservationState>
+    private let queryWindowBounds: @MainActor @Sendable (UInt32) async throws -> SkyLight.WindowBoundsSample?
     @MainActor private var timeoutTask: Task<Void, Never>?
 
     init(
         capacity: Int = 512,
         timeoutNs: UInt64 = 1_000_000_000,
-        maxMismatchCount: UInt8 = 3
+        maxMismatchCount: UInt8 = 3,
+        queryWindowBounds: @escaping @MainActor @Sendable (UInt32) async throws -> SkyLight.WindowBoundsSample? = {
+            try await SkyLight.shared.queryWindowBoundsDeferred(windowIds: [$0])
+        }
     ) {
+        self.queryWindowBounds = queryWindowBounds
         state = OSAllocatedUnfairLock(initialState: FrameObservationState(
             capacity: capacity,
             timeoutNs: timeoutNs,
@@ -152,12 +157,12 @@ final class FrameEffectObservationTracker: @unchecked Sendable {
 
     static func noteCGSFrameChanged(windowId: Int, eventNs: UInt64) {
         guard let token = shared.noteFrameChanged(windowId: windowId, eventNs: eventNs) else { return }
-        scheduleObservation(windowId: windowId, token: token)
+        shared.scheduleObservation(windowId: windowId, token: token)
     }
 
     @MainActor
-    private static func observeWindowServerFrame(windowId: Int, token: UInt64) {
-        switch shared.prepareObservation(windowId: windowId, token: token) {
+    func observeWindowServerFrame(windowId: Int, token: UInt64) async {
+        switch prepareObservation(windowId: windowId, token: token) {
         case .none:
             return
         case let .reschedule(nextToken):
@@ -166,24 +171,24 @@ final class FrameEffectObservationTracker: @unchecked Sendable {
         case .sample:
             break
         }
-        let observed = SkyLight.shared.getWindowBounds(UInt32(windowId)).map {
-            ScreenCoordinateSpace.toAppKit(rect: $0)
-        }
-        let nextToken = shared.completeObservation(
+        let id = UInt32(exactly: windowId)
+        let sample: SkyLight.WindowBoundsSample? = if let id { try? await queryWindowBounds(id) } else { nil }
+        let observed = id.flatMap { sample?.bounds[$0] }.map { ScreenCoordinateSpace.toAppKit(rect: $0) }
+        let nextToken = completeObservation(
             windowId: windowId,
             token: token,
             observed: observed,
-            sampledNs: DispatchTime.now().uptimeNanoseconds
+            sampledNs: sample?.sampledNs ?? DispatchTime.now().uptimeNanoseconds
         )
         if let nextToken {
             scheduleObservation(windowId: windowId, token: nextToken)
         }
     }
 
-    private static func scheduleObservation(windowId: Int, token: UInt64) {
+    private func scheduleObservation(windowId: Int, token: UInt64) {
         Task { @MainActor in
             await Task.yield()
-            observeWindowServerFrame(windowId: windowId, token: token)
+            await observeWindowServerFrame(windowId: windowId, token: token)
         }
     }
 

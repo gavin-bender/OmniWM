@@ -49,21 +49,77 @@ extension WorkspaceSwipePresentation {
         }
 
         let directTouch: Bool
-        private static let trackpadRecognitionBlend = 2.0 / 120.0
-        private var trackpadStart: (time: TimeInterval, progress: Double)?
+        private static let trackpadRecognitionFrames = 4
+        private static let trackpadHoldSlop: Double = 3
+        private static let trackpadHoldSpeed: Double = 48
+        private var trackpadStart: (progress: Double, displayedFrames: Int)?
+        private var lastTrackpadFrame: (progress: Double, time: TimeInterval)?
+        private var trackpadCatchUp: (offset: Double, frames: Int)?
+        var pacedReleaseProgress: Double? { trackpadCatchUp == nil ? nil : lastTrackpadFrame?.progress }
 
-        @MainActor func beginLiveTracking(at time: TimeInterval) {
-            guard !isKeyboard, !directTouch, liveSlide?.followsDisplayLink == true else { return }
-            trackpadStart = (time, motion.progress(at: time))
+        func beginLiveTracking(at time: TimeInterval) {
+            guard !runsWithoutFingers, !directTouch else { return }
+            trackpadStart = (motion.progress(at: time), 0)
+            lastTrackpadFrame = (0, time)
+            trackpadCatchUp = nil
         }
 
-        func presentedProgress(at time: TimeInterval) -> Double {
-            let value = motion.progress(at: time)
-            guard let start = trackpadStart else { return value }
-            // Catch up to the recognition travel without holding it back for several display intervals.
-            let remaining = max(0, min(1, 1 - (time - start.time) / Self.trackpadRecognitionBlend))
-            if remaining == 0 { trackpadStart = nil }
-            return value - start.progress * remaining * remaining
+        func presentedProgress(
+            at time: TimeInterval, onDisplayTick: Bool = false, frameDuration: TimeInterval = 0
+        ) -> Double {
+            let blending = trackpadStart != nil
+            let value = recognitionAdjustedProgress(motion.progress(at: time), onDisplayTick: onDisplayTick)
+            guard onDisplayTick, let last = lastTrackpadFrame else { return value }
+            let travel = Double(stride)
+            var presented = value
+            if !blending, motion.target == nil, travel > 0 {
+                if abs(motion.velocity(at: time)) * travel < Self.trackpadHoldSpeed {
+                    // Slow intentional travel still moves beyond the resting finger's slack.
+                    let slop = Self.trackpadHoldSlop / travel
+                    presented = last.progress.clamped(to: (value - slop)...(value + slop))
+                }
+                presented = paceTrackpadCatchUp(to: presented, from: last.progress, travel: travel,
+                                                interval: time - last.time, frameDuration: frameDuration)
+            } else {
+                trackpadCatchUp = nil
+            }
+            lastTrackpadFrame = (presented, time)
+            return presented
+        }
+
+        private func paceTrackpadCatchUp(
+            to target: Double, from previous: Double, travel: Double, interval: Double, frameDuration: Double
+        ) -> Double {
+            if frameDuration > 0, interval > 1.5 * frameDuration {
+                let delta = target - previous
+                let delayed = min(abs(delta) / 2, 24 / travel)
+                if delayed * travel > Self.trackpadHoldSlop {
+                    // Limit the catch-up after a missed frame without delaying normal finger tracking.
+                    let offset = delta < 0 ? -delayed : delayed
+                    trackpadCatchUp = (offset, 3)
+                    return target - offset
+                }
+            }
+            guard let catchUp = trackpadCatchUp else { return target }
+            let frames = catchUp.frames - 1
+            let offset = catchUp.offset * Double(frames) / Double(catchUp.frames)
+            let paced = (target - offset).clamped(to: min(previous, target)...max(previous, target))
+            trackpadCatchUp = paced == target || frames == 0 ? nil : (target - paced, frames)
+            return paced
+        }
+
+        private func recognitionAdjustedProgress(_ value: Double, onDisplayTick: Bool) -> Double {
+            guard var start = trackpadStart else { return value }
+            // The display link samples a future deadline. Elapsed time from gesture
+            // recognition can spend most of a time-based blend on the first frame.
+            if onDisplayTick { start.displayedFrames += 1 }
+            if start.displayedFrames >= Self.trackpadRecognitionFrames {
+                trackpadStart = nil
+                return value
+            }
+            trackpadStart = start
+            let fraction = Double(start.displayedFrames) / Double(Self.trackpadRecognitionFrames)
+            return value - start.progress * (1 - Double(WorkspaceSwipeMotion.smoothOpacity(fraction)))
         }
 
         var liveSlide: LiveWorkspaceSlide?

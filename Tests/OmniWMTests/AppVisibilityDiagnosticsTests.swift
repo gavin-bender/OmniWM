@@ -191,7 +191,7 @@ final class AppVisibilityDiagnosticsTests: XCTestCase {
         XCTAssertTrue(report.contains("dwindle=excluded:1,missing:0,unexpected:1,match:false"), report)
     }
 
-    func testParkAuditExcludesEachAppHiddenAuthority() throws {
+    func testParkAuditExcludesEachAppHiddenAuthority() async throws {
         for worldHidden in [true, false] {
             let controller = makeController()
             let workspaceId = try XCTUnwrap(
@@ -219,16 +219,122 @@ final class AppVisibilityDiagnosticsTests: XCTestCase {
                     )
                 }
             }
-            ParkVisibilityAudit.shared.beginCapture()
-            defer { ParkVisibilityAudit.shared.endCapture() }
+            beginParkCapture(generation: 1)
+            defer { endParkCapture() }
 
-            controller.layoutRefreshController.auditParkVisibility(displayId: 1)
+            let layout = controller.layoutRefreshController
+            layout.auditParkVisibility(displayId: 1) { _ in
+                XCTFail("App-hidden windows should not be queried")
+                return nil
+            }
+            let audit = try XCTUnwrap(layout.layoutState.parkAuditTask)
+            await audit.value
 
             let dump = ParkVisibilityAudit.shared.dump()
             XCTAssertTrue(dump.contains("visible=[]"))
             XCTAssertTrue(dump.contains("strays=none"))
             XCTAssertTrue(dump.contains("parked=0 appHidden=1"))
         }
+    }
+
+    func testParkAuditBatchesEligibleBoundsAndKeepsSingleFlight() async throws {
+        let controller = makeController()
+        let workspaceId = try XCTUnwrap(controller.workspaceManager.workspaceId(for: "1", createIfMissing: true))
+        let hidden = addWindow(pid: 881_301, windowId: 881_401, workspaceId: workspaceId, controller: controller)
+        let missing = addWindow(pid: 881_301, windowId: 881_402, workspaceId: workspaceId, controller: controller)
+        let tiled = addWindow(pid: 881_301, windowId: 881_403, workspaceId: workspaceId, controller: controller)
+        let floating = addWindow(pid: 881_301, windowId: 881_404, workspaceId: workspaceId, controller: controller)
+        let hiddenState = HiddenState(proportionalPosition: .zero, referenceMonitorId: nil, reason: .scratchpad)
+        controller.workspaceManager.setHiddenState(hiddenState, for: hidden)
+        controller.workspaceManager.setHiddenState(hiddenState, for: missing)
+        XCTAssertTrue(controller.workspaceManager.setWindowMode(.floating, for: floating))
+
+        FrameApplyTrace.shared.beginCapture()
+        beginParkCapture(generation: 1)
+        defer {
+            endParkCapture()
+            FrameApplyTrace.shared.endCapture()
+        }
+        let layout = controller.layoutRefreshController
+        var queries: [Set<UInt32>] = []
+        layout.auditParkVisibility(displayId: 1) { ids in
+            queries.append(ids)
+            await Task.yield()
+            XCTAssertEqual(ParkVisibilityAudit.shared.dump(), "none")
+            layout.layoutState.lastParkAuditTime = 0 // Make the competing tick eligible for the time gate.
+            layout.auditParkVisibility(displayId: 2) { _ in
+                XCTFail("Another audit must not start while the batch is pending")
+                return nil
+            }
+            XCTAssertEqual(layout.layoutState.lastParkAuditTime, 0)
+            controller.workspaceManager.setHiddenState(hiddenState, for: tiled)
+            return .init(bounds: [881_401: .zero, 881_403: .zero], startedNs: 10, sampledNs: 20)
+        }
+        XCTAssertTrue(queries.isEmpty)
+        let audit = try XCTUnwrap(layout.layoutState.parkAuditTask)
+        await audit.value
+
+        XCTAssertEqual(queries, [Set([881_401, 881_402, 881_403])])
+        XCTAssertNil(layout.layoutState.parkAuditTask)
+        let dump = ParkVisibilityAudit.shared.dump()
+        XCTAssertTrue(dump.contains("disp=1 laggards=none strays=881403:"), dump)
+        XCTAssertTrue(dump.contains("visible=[881403,881404] parked=1 appHidden=0"), dump)
+        let samples = FrameApplyTrace.shared.dump().split(separator: "\n").filter {
+            $0.contains("event=outcome=hidden-park-sample")
+        }
+        XCTAssertEqual(samples.count, 2)
+        XCTAssertTrue(samples.contains { $0.contains("win=881402") && $0.contains("observed=nil") })
+        XCTAssertTrue(samples.allSatisfy { $0.contains("t_ns=20") && $0.contains("read_start_ns=10") })
+    }
+
+    func testParkAuditDiscardsPendingBatchOnResetOrCaptureRestart() async throws {
+        for reset in [true, false] {
+            let controller = makeController()
+            let workspaceId = try XCTUnwrap(controller.workspaceManager.workspaceId(for: "1", createIfMissing: true))
+            _ = addWindow(pid: 881_302, windowId: 881_405, workspaceId: workspaceId, controller: controller)
+            beginParkCapture(generation: 1)
+            defer { endParkCapture() }
+
+            let layout = controller.layoutRefreshController
+            layout.auditParkVisibility(displayId: 1) { _ in
+                await Task.yield()
+                if reset {
+                    layout.resetState()
+                    XCTAssertTrue(Task.isCancelled)
+                } else {
+                    self.endParkCapture()
+                    self.beginParkCapture(generation: 2)
+                }
+                layout.layoutState.lastParkAuditTime = 0
+                layout.auditParkVisibility(displayId: 2) { _ in
+                    XCTFail("Invalidating the audit must not free its slot before the read returns")
+                    return nil
+                }
+                XCTAssertEqual(layout.layoutState.lastParkAuditTime, 0)
+                return .init(bounds: [:], startedNs: 10, sampledNs: 20)
+            }
+            let pending = try XCTUnwrap(layout.layoutState.parkAuditTask)
+            await pending.value
+            XCTAssertEqual(ParkVisibilityAudit.shared.dump(), "none")
+            XCTAssertNil(layout.layoutState.parkAuditTask)
+
+            layout.auditParkVisibility(displayId: 3) { _ in
+                .init(bounds: [:], startedNs: 30, sampledNs: 40)
+            }
+            let fresh = try XCTUnwrap(layout.layoutState.parkAuditTask)
+            await fresh.value
+            XCTAssertTrue(ParkVisibilityAudit.shared.dump().contains("disp=3"))
+        }
+    }
+
+    private func beginParkCapture(generation: UInt64) {
+        ParkVisibilityAudit.shared.beginCapture()
+        FrameEffectTraceContext.beginCapture(generation: generation)
+    }
+
+    private func endParkCapture() {
+        FrameEffectTraceContext.endCapture()
+        ParkVisibilityAudit.shared.endCapture()
     }
 
     private func makeController() -> WMController {

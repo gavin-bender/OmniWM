@@ -151,6 +151,9 @@ import QuartzCore
         layoutState.inventoryStabilityHeldFullRescan = nil
         layoutState.trailingAuditTask?.cancel()
         layoutState.trailingAuditTask = nil
+        // A running WindowServer read cannot be interrupted; keep its slot until it returns.
+        layoutState.parkAuditTask?.cancel()
+        layoutState.lastParkAuditTime = 0
         layoutState.activeRefresh = nil
         layoutState.pendingRefresh = nil
         layoutState.isRefreshSuspendedForLockScreen = false

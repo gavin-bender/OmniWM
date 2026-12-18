@@ -10,7 +10,7 @@ import XCTest
 
 @MainActor
 private final class DiagnosticsEvidenceGate {
-    private var released = false
+    private(set) var released = false
     private var continuation: CheckedContinuation<Void, Never>?
 
     func wait() async {
@@ -555,8 +555,16 @@ final class DiagnosticsTraceRecorderTests: XCTestCase {
     }
 
     @MainActor
-    func testFrameObservationCaptureRestartDiscardsPriorScheduledToken() throws {
-        let tracker = FrameEffectObservationTracker(timeoutNs: 1_000, maxMismatchCount: 2)
+    func testFrameObservationCaptureRestartDiscardsInFlightSample() async throws {
+        let started = expectation(description: "deferred frame sample started")
+        let gate = DiagnosticsEvidenceGate()
+        let tracker = FrameEffectObservationTracker(timeoutNs: 1_000, maxMismatchCount: 1) { id in
+            XCTAssertEqual(id, 42)
+            if !gate.released { started.fulfill() }
+            await gate.wait()
+            return .init(bounds: [:], startedNs: 21, sampledNs: 22)
+        }
+        defer { gate.release() }
         let firstGeneration: UInt64 = 93
         let secondGeneration: UInt64 = 94
         let target = CGRect(x: 10, y: 20, width: 300, height: 200)
@@ -578,6 +586,8 @@ final class DiagnosticsTraceRecorderTests: XCTestCase {
             startedNs: 10
         )
         let priorToken = try XCTUnwrap(tracker.noteFrameChanged(windowId: 42, eventNs: 20))
+        let observation = Task { await tracker.observeWindowServerFrame(windowId: 42, token: priorToken) }
+        await fulfillment(of: [started], timeout: 2)
         tracker.endCapture()
 
         tracker.beginCapture(generation: secondGeneration, startTimeoutTask: false)
@@ -597,8 +607,13 @@ final class DiagnosticsTraceRecorderTests: XCTestCase {
         )
         let currentToken = try XCTUnwrap(tracker.noteFrameChanged(windowId: 42, eventNs: 40))
 
+        gate.release()
+        await observation.value
+        XCTAssertEqual(tracker.pendingCount, 1)
         XCTAssertEqual(tracker.prepareObservation(windowId: 42, token: priorToken), .none)
         XCTAssertEqual(tracker.prepareObservation(windowId: 42, token: currentToken), .sample)
+        await tracker.observeWindowServerFrame(windowId: 42, token: currentToken)
+        XCTAssertEqual(tracker.pendingCount, 0, "An unavailable sample still consumes the mismatch budget")
     }
 
     @MainActor

@@ -42,107 +42,157 @@ extension LayoutRefreshController {
         )
     }
 
-    func auditParkVisibility(displayId: CGDirectDisplayID) {
-        guard ParkVisibilityAudit.shared.isActive, let controller else { return }
+    func auditParkVisibility(
+        displayId: CGDirectDisplayID,
+        queryBounds: @escaping @MainActor (Set<UInt32>) async throws -> SkyLight.WindowBoundsSample? = {
+            try await SkyLight.shared.queryWindowBoundsDeferred(windowIds: $0)
+        }
+    ) {
+        guard ParkVisibilityAudit.shared.isActive, layoutState.parkAuditTask == nil else { return }
         let now = CACurrentMediaTime()
         guard now - layoutState.lastParkAuditTime >= 0.1 else { return }
+        // Both traces run in the same problem capture. Retain its identity across the deferred read.
+        let captureId = FrameEffectTraceContext.originForSubmission().effectId
+        guard FrameEffectTraceContext.isCurrentCapture(identifier: captureId) else { return }
         layoutState.lastParkAuditTime = now
+        layoutState.parkAuditTask = Task { @MainActor [weak self] in
+            defer { self?.layoutState.parkAuditTask = nil }
+            guard !Task.isCancelled, ParkVisibilityAudit.shared.isActive,
+                  FrameEffectTraceContext.isCurrentCapture(identifier: captureId),
+                  let snapshot = self?.parkAuditSnapshot()
+            else { return }
 
-        let monitorFrames = controller.workspaceManager.monitors.map(\.frame)
-        var laggards: [String] = []
-        var strays: [String] = []
-        var visible: [Int] = []
-        var parkedCount = 0
-        var appHiddenCount = 0
-        for entry in controller.workspaceManager.allEntries() {
-            if controller.workspaceManager.isAppHidden(pid: entry.pid)
-                || controller.axManager.macOSHiddenAppPIDs.contains(entry.pid)
-            {
-                appHiddenCount += 1
+            let startedNs = DispatchTime.now().uptimeNanoseconds
+            let sample: SkyLight.WindowBoundsSample? = if snapshot.windowIds.isEmpty {
+                nil
+            } else {
+                try? await queryBounds(snapshot.windowIds)
+            }
+            guard !Task.isCancelled, self?.controller != nil, ParkVisibilityAudit.shared.isActive,
+                  FrameEffectTraceContext.isCurrentCapture(identifier: captureId)
+            else { return }
+
+            snapshot.record(
+                mediaTime: now, displayId: displayId, bounds: sample?.bounds ?? [:],
+                startedNs: sample?.startedNs ?? startedNs,
+                sampledNs: sample?.sampledNs ?? DispatchTime.now().uptimeNanoseconds
+            )
+        }
+    }
+
+    private func parkAuditSnapshot() -> ParkAuditSnapshot? {
+        guard let controller else { return nil }
+        let workspaceManager = controller.workspaceManager
+        let axManager = controller.axManager
+        let traceFrames = FrameApplyTrace.shared.isActive
+        var snapshot = ParkAuditSnapshot(monitorFrames: workspaceManager.monitors.map(\.frame))
+        for entry in workspaceManager.allEntries() {
+            if workspaceManager.isAppHidden(pid: entry.pid) || axManager.macOSHiddenAppPIDs.contains(entry.pid) {
+                snapshot.appHiddenCount += 1
                 continue
             }
             guard let windowId = UInt32(exactly: entry.windowId) else { continue }
-            guard let hidden = controller.workspaceManager.hiddenState(for: entry.token) else {
-                visible.append(entry.windowId)
-                appendVisibleWindowAudit(entry, windowId: windowId, controller: controller, strays: &strays)
-                continue
+            if let hidden = workspaceManager.hiddenState(for: entry.token) {
+                let trace: ParkAuditSnapshot.HiddenFrameTrace? = if traceFrames {
+                    ParkAuditSnapshot.HiddenFrameTrace(entry: entry, hidden: hidden, controller: controller)
+                } else {
+                    nil
+                }
+                snapshot.hidden.append((windowId, trace))
+                snapshot.windowIds.insert(windowId)
+            } else {
+                snapshot.visible.append(entry.windowId)
+                guard entry.mode == .tiling else { continue }
+                let expectations = [
+                    axManager.lastAppliedFrame(for: entry.windowId)?.origin,
+                    axManager.pendingFrameWrite(for: entry.windowId)?.origin,
+                    axManager.skyLightLivePosition(for: entry.windowId)
+                ].compactMap(\.self)
+                snapshot.tiled.append((windowId, expectations))
+                snapshot.windowIds.insert(windowId)
             }
-            guard let frame = readHiddenWindowAudit(entry, windowId: windowId, hidden: hidden, controller: controller)
-            else { continue }
+        }
+        return snapshot
+    }
+}
+
+@MainActor
+private struct ParkAuditSnapshot {
+    struct HiddenFrameTrace {
+        let token: WindowToken
+        let outcome: String
+        let target: CGRect?
+        let confirmed: CGRect?
+        let requestId: AXFrameRequestId
+        let traceRequestId: UInt64
+
+        @MainActor
+        init(entry: WindowState, hidden: HiddenState, controller: WMController) {
+            let axManager = controller.axManager
+            let handle = controller.workspaceManager.handle(for: entry.token).map(ObjectIdentifier.init)
+            let request = axManager.pendingParkFrameRequest(for: entry.windowId)
+            token = entry.token
+            outcome = "outcome=hidden-park-sample reason=\(hidden.reason) handle=\(String(describing: handle))"
+                + " pending=\(axManager.pendingParkWindowIds.contains(entry.windowId))"
+            target = axManager.parkTargetFrame(for: entry.windowId)
+            confirmed = axManager.verifiedParkFrame(for: entry.windowId)
+            requestId = request?.requestId ?? 0
+            traceRequestId = request?.traceRequestId ?? 0
+        }
+
+        func record(frame: CGRect?, startedNs: UInt64, sampledNs: UInt64) {
+            FrameApplyTrace.recordEvent(
+                pid: token.pid, windowId: token.windowId, outcome: outcome,
+                target: target, observed: frame, confirmed: confirmed,
+                requestId: requestId, traceRequestId: traceRequestId,
+                lane: .park, uptimeNs: sampledNs, readStartedNs: startedNs
+            )
+        }
+    }
+
+    let monitorFrames: [CGRect]
+    var windowIds: Set<UInt32> = []
+    var hidden: [(id: UInt32, trace: HiddenFrameTrace?)] = []
+    var tiled: [(id: UInt32, expectations: [CGPoint])] = []
+    var visible: [Int] = []
+    var appHiddenCount = 0
+
+    func record(
+        mediaTime: CFTimeInterval, displayId: CGDirectDisplayID, bounds: [UInt32: CGRect],
+        startedNs: UInt64, sampledNs: UInt64
+    ) {
+        var laggards: [String] = []
+        var parkedCount = 0
+        for (id, trace) in hidden {
+            let frame = bounds[id].map { ScreenCoordinateSpace.toAppKit(rect: $0) }
+            trace?.record(frame: frame, startedNs: startedNs, sampledNs: sampledNs)
+            guard let frame else { continue }
             let overlap = monitorFrames
                 .map { $0.intersection(frame) }
                 .filter { !$0.isNull && !$0.isEmpty }
                 .max { $0.width * $0.height < $1.width * $1.height }
             if let overlap, overlap.width > 16, overlap.height > 16 {
-                laggards.append(
-                    "\(entry.windowId):\(Int(overlap.width))x\(Int(overlap.height))"
-                        + "@\(TraceFormat.point(frame.origin))"
-                )
+                laggards.append("\(id):\(Int(overlap.width))x\(Int(overlap.height))@\(TraceFormat.point(frame.origin))")
             } else {
                 parkedCount += 1
             }
         }
-        ParkVisibilityAudit.shared.record(
-            ParkVisibilityAudit.Record(
-                mediaTime: now,
-                displayId: displayId,
-                laggards: laggards,
-                strays: strays,
-                visible: visible.sorted(),
-                parkedCount: parkedCount,
-                appHiddenCount: appHiddenCount
-            )
-        )
-    }
-}
-
-extension LayoutRefreshController {
-    private func readHiddenWindowAudit(
-        _ entry: WindowState, windowId: UInt32, hidden: HiddenState, controller: WMController
-    ) -> CGRect? {
-        let readStartNs = DispatchTime.now().uptimeNanoseconds
-        let bounds = SkyLight.shared.getWindowBounds(windowId)
-        let readEndNs = DispatchTime.now().uptimeNanoseconds
-        let frame = bounds.map { ScreenCoordinateSpace.toAppKit(rect: $0) }
-        if FrameApplyTrace.shared.isActive {
-            let handle = controller.workspaceManager.handle(for: entry.token).map(ObjectIdentifier.init)
-            let request = controller.axManager.pendingParkFrameRequest(for: entry.windowId)
-            FrameApplyTrace.recordEvent(
-                pid: entry.pid, windowId: entry.windowId,
-                outcome: "outcome=hidden-park-sample reason=\(hidden.reason) handle=\(String(describing: handle))"
-                    + " pending=\(controller.axManager.pendingParkWindowIds.contains(entry.windowId))",
-                target: controller.axManager.parkTargetFrame(for: entry.windowId), observed: frame,
-                confirmed: controller.axManager.verifiedParkFrame(for: entry.windowId),
-                requestId: request?.requestId ?? 0, traceRequestId: request?.traceRequestId ?? 0,
-                lane: .park, uptimeNs: readEndNs, readStartedNs: readStartNs
-            )
-        }
-        return frame
-    }
-
-    private func appendVisibleWindowAudit(
-        _ entry: WindowState, windowId: UInt32, controller: WMController, strays: inout [String]
-    ) {
-        if entry.mode == .tiling,
-           let bounds = SkyLight.shared.getWindowBounds(windowId)
-        {
-            let frame = ScreenCoordinateSpace.toAppKit(rect: bounds)
-            let expectations = [
-                controller.axManager.lastAppliedFrame(for: entry.windowId)?.origin,
-                controller.axManager.pendingFrameWrite(for: entry.windowId)?.origin,
-                controller.axManager.skyLightLivePosition(for: entry.windowId)
-            ].compactMap(\.self)
-            let strayEpsilon: CGFloat = 32
+        var strays: [String] = []
+        let strayEpsilon: CGFloat = 32
+        for (id, expectations) in tiled {
+            guard let bounds = bounds[id] else { continue }
+            let origin = ScreenCoordinateSpace.toAppKit(rect: bounds).origin
             let matchesExpectation = expectations.contains {
-                abs($0.x - frame.origin.x) <= strayEpsilon
-                    && abs($0.y - frame.origin.y) <= strayEpsilon
+                abs($0.x - origin.x) <= strayEpsilon && abs($0.y - origin.y) <= strayEpsilon
             }
             if !matchesExpectation {
                 let expected = expectations.first.map { TraceFormat.point($0) } ?? "none"
-                strays.append(
-                    "\(entry.windowId):\(TraceFormat.point(frame.origin))→\(expected)"
-                )
+                strays.append("\(id):\(TraceFormat.point(origin))→\(expected)")
             }
         }
+        ParkVisibilityAudit.shared.record(ParkVisibilityAudit.Record(
+            mediaTime: mediaTime, displayId: displayId, laggards: laggards, strays: strays,
+            visible: visible.sorted(), parkedCount: parkedCount, appHiddenCount: appHiddenCount
+        ))
     }
 }

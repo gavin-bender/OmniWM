@@ -64,8 +64,8 @@ extension WorkspaceSwipePresentation {
         return preview
     }
 
-    func present(_ flight: Flight, at timestamp: TimeInterval) {
-        flight.progress = flight.presentedProgress(at: timestamp)
+    func present(_ flight: Flight, at timestamp: TimeInterval, onDisplayTick: Bool = false, frameDuration: TimeInterval = 0) {
+        flight.progress = flight.presentedProgress(at: timestamp, onDisplayTick: onDisplayTick, frameDuration: frameDuration)
         flight.carried = flight.carry?(timestamp) ?? .zero
         if flight.carried == .zero { flight.carry = nil }
         if let slide = flight.liveSlide {

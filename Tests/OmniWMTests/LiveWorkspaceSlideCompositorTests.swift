@@ -67,7 +67,14 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         try await verifyClampCorrection(atDisplayEdge: true)
     }
 
-    private func verifyClampCorrection(atDisplayEdge: Bool) async throws {
+    func testMenuBarClampSixPointsAboveVisibleEdgeStillRetries() async throws {
+        try await verifyClampCorrection(atDisplayEdge: false, edgeOffset: 6)
+    }
+
+    private func verifyClampCorrection(atDisplayEdge: Bool, edgeOffset: CGFloat = 0) async throws {
+        let trace = TrackpadScrollTrace.workspaceReadbacks
+        trace.beginCapture()
+        defer { trace.endCapture() }
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)
         let frame = CGRect(x: screen.frame.midX, y: screen.visibleFrame.maxY - 160, width: 240, height: 160)
@@ -90,7 +97,7 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
             }
         })
         let edge = atDisplayEdge ? screen.frame.maxY : screen.visibleFrame.maxY
-        let clamped = ScreenCoordinateSpace.toWindowServer(rect: frame.offsetBy(dx: 0, dy: edge - frame.maxY))
+        let clamped = ScreenCoordinateSpace.toWindowServer(rect: frame.offsetBy(dx: 0, dy: edge - frame.maxY + edgeOffset))
         @MainActor final class Observation {
             var frame = CGRect.zero
         }
@@ -114,7 +121,14 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
                 return [UInt32(id): .init(frame: sample)]
             }
         )
-        for dy: CGFloat in [45, 75, 45] {
+        if edgeOffset != 0 {
+            let source = CGVector(dx: 0, dy: 45 + edge - frame.maxY)
+            XCTAssertTrue(slide.update(source: source, destination: .zero))
+            try await waitForSlideReadback { readCount == 1 }
+            XCTAssertEqual(submitted.count, 1, "A lagging near-edge frame is not evidence of a large snap")
+        }
+        let distances: [CGFloat] = edgeOffset == 0 ? [45, 75, 45] : [120, 150, 120]
+        for dy in distances {
             let dy = dy + edge - frame.maxY
             let count = submitted.count
             let source = CGVector(dx: 0, dy: dy)
@@ -130,7 +144,7 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
             try await waitForSlideReadback { readCount > readsBefore + 1 }
             XCTAssertEqual(Array(submitted.dropFirst(count)), [target, target])
         }
-        let source = CGVector(dx: 0, dy: 60 + edge - frame.maxY)
+        let source = CGVector(dx: 0, dy: (edgeOffset == 0 ? 60 : 135) + edge - frame.maxY)
         let latest = ScreenCoordinateSpace.toWindowServer(rect: frame.offsetBy(dx: 0, dy: source.dy)).origin
         let before = submitted.count
         let reads = readCount
@@ -150,8 +164,62 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         try await waitForSlideReadback { submitted.count == before + 2 }
         XCTAssertEqual(readCount, reads + 2, "Coalesce notifications into one follow-up read")
         XCTAssertEqual(Array(submitted.dropFirst(before)), [latest, latest], "Correct the late snap without waiting for another tick")
+        let expectedReadback = "win=\(id) requested=\(latest) latest=\(latest) observed=\(clamped)"
+        XCTAssertTrue(trace.dump().contains(expectedReadback), "Trace should distinguish the held target from the actual snap")
         _ = slide.restore(keepingIncomingPlacement: false) { _ in XCTFail("Unexpected restore failure") }
         XCTAssertEqual(panel.frame.size, frame.size)
+    }
+
+    func testHeldIncomingWindowDoesNotReplayTheSameMoveEveryTick() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let layout = CGRect(x: screen.frame.midX.rounded(), y: screen.frame.midY.rounded(), width: 240, height: 160)
+        let panel = NSPanel(contentRect: layout, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(50))
+        let id = UInt32(panel.windowNumber)
+        let member = LiveWorkspaceSlide.Member(
+            token: .init(pid: getpid(), windowId: Int(id)),
+            window: .init(element: AXUIElementCreateApplication(getpid()), windowId: Int(id)),
+            layout: layout, original: panel.frame, parkOrigin: layout.origin, incoming: true
+        )
+        @MainActor final class Observation {
+            var frame = CGRect.zero
+        }
+        let actual = Observation()
+        var submitted: [CGPoint] = []
+        var reads = 0
+        let slide = LiveWorkspaceSlide(
+            members: [member], viewport: screen.visibleFrame, dockDisplay: screen.frame,
+            destinationOffset: .init(dx: 0, dy: 50),
+            physicalMoves: .init(available: { true }, submit: { moves in
+                for index in moves.indices {
+                    submitted.append(moves[index].target)
+                    moves[index].accepted = true
+                }
+            }), readPhysicalWindows: { _ in
+                reads += 1
+                return [id: .init(frame: actual.frame)]
+            }
+        )
+        defer { _ = slide.restore(keepingIncomingPlacement: false) { _ in XCTFail("Unexpected restore failure") } }
+        XCTAssertFalse(slide.isHoldingOffscreen(member.token))
+        let samples: [(CGFloat, CGFloat)] = [(30, 0.5), (40, 24), (50, 24), (40, 24)]
+        for (dy, drift) in samples {
+            let offset = CGVector(dx: 0, dy: dy)
+            let planned = ScreenCoordinateSpace.toWindowServer(rect: layout.offsetBy(dx: 0, dy: dy))
+            actual.frame = planned.offsetBy(dx: 0, dy: drift)
+            let previous = submitted.count
+            XCTAssertTrue(slide.update(source: .zero, destination: offset))
+            for _ in 0..<6 {
+                let before = reads
+                XCTAssertTrue(slide.update(source: .zero, destination: offset))
+                try await waitForSlideReadback { reads > before }
+            }
+            XCTAssertEqual(Array(submitted.dropFirst(previous)),
+                           drift > FrameTolerance.frameWrite ? [planned.origin, planned.origin] : [planned.origin])
+        }
     }
 
     private func waitForSlideReadback(_ isFinished: @MainActor () -> Bool) async throws {

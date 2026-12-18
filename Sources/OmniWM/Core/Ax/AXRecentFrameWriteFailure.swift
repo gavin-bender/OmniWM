@@ -39,10 +39,21 @@ struct AXRecentFrameWriteFailure {
             || abs(observed.height - target.height) >= FrameTolerance.frameWrite
     }
 
-    private static func isBoundedAXTopLeftSizeConvergence(target: CGRect, observed: CGRect) -> Bool {
-        isAXTopLeftAnchoredSizeClamp(target: target, observed: observed)
-            && abs(observed.width - target.width) <= Self.maxAcceptedSizeSnap
-            && abs(observed.height - target.height) <= Self.maxAcceptedSizeSnap
+    private static func isBottomAnchoredHeightCap(target: CGRect, observed: CGRect) -> Bool {
+        // Some apps cap the height against the visible screen without moving the bottom edge.
+        let shrink = target.height - observed.height
+        return target.width > 1 && observed.width > 1 && observed.height > 1
+            && abs(observed.minX - target.minX) < FrameTolerance.frameWrite
+            && abs(observed.minY - target.minY) < FrameTolerance.frameWrite
+            && abs(observed.width - target.width) < FrameTolerance.frameWrite
+            && shrink >= FrameTolerance.frameWrite && shrink <= Self.maxAcceptedSizeSnap
+    }
+
+    private static func isBoundedSizeConvergence(target: CGRect, observed: CGRect) -> Bool {
+        isBottomAnchoredHeightCap(target: target, observed: observed)
+            || (isAXTopLeftAnchoredSizeClamp(target: target, observed: observed)
+                && abs(observed.width - target.width) <= Self.maxAcceptedSizeSnap
+                && abs(observed.height - target.height) <= Self.maxAcceptedSizeSnap)
     }
 
     func isStableSizeClamp(
@@ -67,23 +78,19 @@ struct AXRecentFrameWriteFailure {
                   to: observedFrame,
                   tolerance: FrameTolerance.frameWrite
               ),
-              Self.isAXTopLeftAnchoredSizeClamp(
-                  target: self.targetFrame,
-                  observed: priorObservedFrame
-              )
+              Self.isAXTopLeftAnchoredSizeClamp(target: self.targetFrame, observed: priorObservedFrame)
+                  || Self.isBottomAnchoredHeightCap(target: self.targetFrame, observed: priorObservedFrame)
         else {
             return false
         }
-        return Self.isAXTopLeftAnchoredSizeClamp(
-            target: result.targetFrame,
-            observed: observedFrame
-        )
+        return Self.isAXTopLeftAnchoredSizeClamp(target: result.targetFrame, observed: observedFrame)
+            || Self.isBottomAnchoredHeightCap(target: result.targetFrame, observed: observedFrame)
     }
 
     func isWithinSizeConvergence(target: CGRect, observedFrame: CGRect) -> Bool {
         guard let priorObservedFrame = self.observedFrame else { return false }
-        return Self.isBoundedAXTopLeftSizeConvergence(target: targetFrame, observed: priorObservedFrame)
-            && Self.isBoundedAXTopLeftSizeConvergence(target: target, observed: observedFrame)
+        return Self.isBoundedSizeConvergence(target: targetFrame, observed: priorObservedFrame)
+            && Self.isBoundedSizeConvergence(target: target, observed: observedFrame)
     }
 
     func enforcedSizeClamp(for targetFrame: CGRect) -> CGRect? {

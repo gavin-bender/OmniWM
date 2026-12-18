@@ -43,6 +43,7 @@ struct LayoutRefreshState {
     var displayLinksByDisplay: [CGDirectDisplayID: CADisplayLink] = [:]
     var lastTickTimestampByDisplay: [CGDirectDisplayID: CFTimeInterval] = [:]
     var lastParkAuditTime: CFTimeInterval = 0
+    var parkAuditTask: Task<Void, Never>?
     var trailingAuditTask: Task<Void, Never>?
     var refreshRateByDisplay: [CGDirectDisplayID: Double] = [:]
     var backingScaleByDisplay: [CGDirectDisplayID: CGFloat]?

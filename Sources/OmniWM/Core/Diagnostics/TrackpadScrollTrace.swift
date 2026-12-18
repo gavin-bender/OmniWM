@@ -85,11 +85,34 @@ enum TrackpadScrollTrace {
         let event: Event
     }
 
+    struct WorkspaceReadback: Sendable {
+        let startedNs: UInt64
+        let completedNs: UInt64
+        let windowId: UInt32
+        let requested: CGPoint?
+        let latest: CGPoint?
+        let observed: CGRect?
+        let requestedOrderIn: Bool?
+        let observedOrderIn: Bool?
+    }
+
     static let shared = SessionTraceRecorder<Record>(
         sectionTitle: "Trackpad Scroll Trace",
         capacity: 4096,
         formatter: format
     )
+
+    static let workspaceReadbacks = SessionTraceRecorder<WorkspaceReadback>(
+        sectionTitle: "Live Workspace Slide Readback",
+        capacity: 2048
+    ) { sample in
+        "readStartNs=\(sample.startedNs) readEndNs=\(sample.completedNs) win=\(sample.windowId)"
+            + " requested=\(sample.requested.map { String(describing: $0) } ?? "none")"
+            + " latest=\(sample.latest.map { String(describing: $0) } ?? "none")"
+            + " observed=\(sample.observed.map { String(describing: $0) } ?? "none")"
+            + " requestedOrderIn=\(sample.requestedOrderIn.map(String.init) ?? "none")"
+            + " observedOrderIn=\(sample.observedOrderIn.map(String.init) ?? "none")"
+    }
 
     static func record(_ event: @autoclosure () -> Event) {
         shared.record(Record(observedAt: DispatchTime.now().uptimeNanoseconds, event: event()))

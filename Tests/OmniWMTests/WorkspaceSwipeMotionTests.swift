@@ -76,6 +76,116 @@ final class WorkspaceSwipeMotionTests: XCTestCase {
         XCTAssertEqual(motion.velocity(at: 100), 150 / WorkspaceSwipeMotion.travelUnits / (1.0625 - 1))
     }
 
+    func testLiveTrackpadRecognitionCatchesUpAcrossDisplayTicksEvenWhenFirstTickIsLate() {
+        let flight = makeLiveTrackpadFlight()
+        flight.beginLiveTracking(at: 100)
+        var previous = flight.presentedProgress(at: 100)
+        XCTAssertEqual(previous, 0)
+        for tick in 1...4 {
+            let time = 100.05 + Double(tick - 1) / 120
+            XCTAssertTrue(flight.motion.update(cumulativeUnits: 17.17 + 2 * Double(tick), timestamp: 1 + Double(tick) / 120))
+            XCTAssertEqual(flight.presentedProgress(at: time) - previous, 2 / WorkspaceSwipeMotion.travelUnits, accuracy: 0.0001,
+                           "Between ticks only new finger travel should affect presentation")
+            let progress = flight.presentedProgress(at: time, onDisplayTick: true)
+            XCTAssertGreaterThan(progress, previous)
+            XCTAssertLessThan((progress - previous) * flight.stride, 35)
+            previous = progress
+        }
+        XCTAssertEqual(previous, flight.motion.progress(at: 101), accuracy: 0.0001)
+    }
+
+    func testLiveTrackpadHoldFiltersSmallDriftWithoutHoldingIntentionalMovementOrRelease() {
+        let flight = makeLiveTrackpadFlight()
+        flight.beginLiveTracking(at: 1)
+        for tick in 1...4 { _ = flight.presentedProgress(at: 1 + Double(tick) / 120, onDisplayTick: true) }
+
+        func render(_ units: Double, at time: TimeInterval) -> Double {
+            XCTAssertTrue(flight.motion.update(cumulativeUnits: units, timestamp: time))
+            return flight.presentedProgress(at: time, onDisplayTick: true)
+        }
+        let held = render(75, at: 1.08)
+        XCTAssertEqual(held, 0.25, accuracy: 0.0001)
+        _ = render(75, at: 1.3)
+        _ = render(75, at: 1.4)
+        XCTAssertEqual(render(75.3, at: 1.46), held)
+        XCTAssertEqual(render(74.8, at: 1.53), held)
+        XCTAssertEqual(render(75.4, at: 1.60), held)
+
+        // Keep the preceding reverse drift sample in the 150 ms velocity window.
+        XCTAssertTrue(flight.motion.update(cumulativeUnits: 76.1, timestamp: 1.67))
+        let speed = abs(flight.motion.velocity(at: 1.67)) * Double(flight.stride)
+        XCTAssertGreaterThan(speed, 0)
+        XCTAssertLessThan(speed, 48)
+        let slow = flight.presentedProgress(at: 1.67, onDisplayTick: true)
+        XCTAssertGreaterThan(slow, held)
+        XCTAssertEqual((flight.motion.progress(at: 1.67) - slow) * Double(flight.stride), 3, accuracy: 0.0001)
+
+        XCTAssertTrue(flight.motion.update(cumulativeUnits: 79, timestamp: 1.68))
+        XCTAssertGreaterThan(abs(flight.motion.velocity(at: 1.68)) * Double(flight.stride), 48)
+        let fast = flight.presentedProgress(at: 1.68, onDisplayTick: true)
+        XCTAssertEqual(fast, flight.motion.progress(at: 1.68))
+        XCTAssertEqual(render(79.3, at: 2), fast)
+        XCTAssertTrue(flight.motion.release(timestamp: 2.02, allowFlick: true, animationTime: 2.02))
+        XCTAssertEqual(flight.presentedProgress(at: 2.02, onDisplayTick: true), flight.motion.progress(at: 2.02))
+    }
+
+    func testLiveTrackpadSpreadsMissedFrameTravelAndThenTracksNormally() {
+        let flight = makeLiveTrackpadFlight()
+        let frame = 1.0 / 120
+        let stride = Double(flight.stride)
+        flight.beginLiveTracking(at: 1)
+
+        func render(_ points: Double, tick: Double) -> Double {
+            let time = 1 + tick * frame
+            let units = points / stride * WorkspaceSwipeMotion.travelUnits
+            XCTAssertTrue(flight.motion.update(cumulativeUnits: units, timestamp: time))
+            return flight.presentedProgress(at: time, onDisplayTick: true, frameDuration: frame) * stride
+        }
+        for tick in 1...4 { _ = render(100, tick: Double(tick)) }
+        XCTAssertEqual(render(122, tick: 5), 122, accuracy: 0.001)
+        XCTAssertEqual(render(166, tick: 7.5), 144, accuracy: 0.001)
+
+        var previous = 144.0
+        for step in 1...3 {
+            let presented = render(166 + 22 * Double(step), tick: 7.5 + Double(step))
+            XCTAssertEqual(presented - previous, 22 + 22.0 / 3, accuracy: 0.001)
+            previous = presented
+        }
+        XCTAssertNil(flight.pacedReleaseProgress)
+        XCTAssertEqual(render(254, tick: 11.5), 254, accuracy: 0.001)
+    }
+
+    func testReleaseDuringTrackpadCatchUpStartsAtPresentedPositionButProjectsRawInput() {
+        let flight = makeLiveTrackpadFlight()
+        let frame = 1.0 / 120
+        flight.beginLiveTracking(at: 1)
+        for tick in 1...4 {
+            _ = flight.presentedProgress(at: 1 + Double(tick) * frame, onDisplayTick: true, frameDuration: frame)
+        }
+        XCTAssertTrue(flight.motion.update(cumulativeUnits: 151, timestamp: 1.06))
+        let paced = flight.presentedProgress(at: 1.06, onDisplayTick: true, frameDuration: frame)
+        XCTAssertLessThan(paced, 0.5)
+        XCTAssertEqual(flight.pacedReleaseProgress, paced)
+        // Expire input velocity so the raw and presented positions would pick different destinations.
+        XCTAssertTrue(flight.motion.release(timestamp: 1.22, allowFlick: true, animationTime: 10,
+                                            presentedProgress: flight.pacedReleaseProgress))
+        XCTAssertEqual(flight.motion.target, 1)
+        XCTAssertEqual(flight.presentedProgress(at: 10, onDisplayTick: true, frameDuration: frame), paced)
+    }
+
+    private func makeLiveTrackpadFlight() -> WorkspaceSwipePresentation.Flight {
+        let frame = CGRect(x: 0, y: 0, width: 1800, height: 1128)
+        let monitor = Monitor(id: .init(displayId: 1), displayId: 1, frame: frame, visibleFrame: frame,
+                              hasNotch: true, name: "Swipe test")
+        let source = WorkspaceSwipePresentation.Workspace(id: UUID(), items: [])
+        let destination = WorkspaceSwipePresentation.Workspace(id: UUID(), items: [])
+        return WorkspaceSwipePresentation.Flight(
+            preparation: .init(monitor: monitor, frame: frame, source: source, previous: nil, next: destination),
+            destination: destination, axis: .vertical, cumulative: 17.17, isNext: true,
+            timestamp: 1, recognitionMovement: .init(delta: 2, timestamp: 0.992), captureFree: true
+        )
+    }
+
     func testSlowRecognitionUsesRecentMovementInsteadOfWholeContactDisplacement() {
         let motion = WorkspaceSwipeMotion(
             cumulativeUnits: 20, timestamp: 2,
