@@ -16,7 +16,7 @@ fail() {
 }
 
 usage() {
-  echo "Usage: $0 install | use dev | use release" >&2
+  echo "Usage: $0 install | install-remote | use dev | use release" >&2
   exit 64
 }
 
@@ -109,13 +109,29 @@ install_dev() {
   OMNIWM_BUNDLE_ID="$DEV_BUNDLE_ID" \
   OMNIWM_SIGNING_IDENTITY="$DEV_IDENTITY" \
     "$ROOT_DIR/Scripts/package-app.sh" debug dev
+  install_packaged_dev "$ROOT_DIR/dist/$DEV_APP_NAME.app"
+}
 
+install_remote_dev() (
+  validate_destination
+  local work identity
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  identity="$(bash "$ROOT_DIR/Scripts/sign-dev-app.sh" identity "$DEV_IDENTITY")"
+  bash "$ROOT_DIR/Scripts/omniwm-remote-dev.sh" "$work" "$DEV_APP_NAME" "$identity"
+  bash "$ROOT_DIR/Scripts/sign-dev-app.sh" "$work/$DEV_APP_NAME.app" "$DEV_BUNDLE_ID" "$identity" staged
+  install_packaged_dev "$work/$DEV_APP_NAME.app"
+)
+
+install_packaged_dev() {
+  local app="$1"
+  [ -d "$app" ] || fail "staged development app is missing: $app"
   quit_other_copies >/dev/null
   wait_for_no_other_omniwm
   seed_settings
   mkdir -p "$INSTALL_DIR"
   rm -rf "$DEV_APP"
-  mv "$ROOT_DIR/dist/$DEV_APP_NAME.app" "$DEV_APP"
+  mv "$app" "$DEV_APP"
   echo "omniwm-dev: installed $DEV_APP"
   open_copy "$DEV_APP"
 }
@@ -135,6 +151,7 @@ use_copy() {
 
 case "${1:-}" in
   install) install_dev ;;
+  install-remote) install_remote_dev ;;
   use) use_copy "${2:-}" ;;
   *) usage ;;
 esac

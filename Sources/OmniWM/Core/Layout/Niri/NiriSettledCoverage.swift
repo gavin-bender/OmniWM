@@ -35,9 +35,23 @@ enum NiriMonitorPlaneGeometry {
         hiddenPlacementMonitor: HiddenPlacementMonitorContext?,
         hiddenPlacementMonitors: [HiddenPlacementMonitorContext]
     ) -> AxisHideEdge? {
+        let overflowFrame: CGRect
+        let collisionRect: CGRect
+        if orientation == .horizontal, let screen = hiddenPlacementMonitor?.frame {
+            // The working frame can extend past the display to cancel edge gaps. Only
+            // the part of the column in the display's vertical band crosses a side edge.
+            let minY = max(renderedRect.minY, screen.minY)
+            let maxY = min(renderedRect.maxY, screen.maxY)
+            guard maxY > minY else { return nil }
+            collisionRect = CGRect(x: renderedRect.minX, y: minY, width: renderedRect.width, height: maxY - minY)
+            overflowFrame = screen
+        } else {
+            collisionRect = renderedRect
+            overflowFrame = viewportFrame
+        }
         let (minimumOverflow, maximumOverflow) = overflowRects(
-            of: renderedRect,
-            beyond: viewportFrame,
+            of: collisionRect,
+            beyond: overflowFrame,
             orientation: orientation
         )
 

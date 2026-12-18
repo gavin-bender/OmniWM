@@ -42,7 +42,7 @@ enum ShellLocalizer {
     }
 
     static func string(
-        _ key: String, _ arguments: [Argument], strings: ShellStrings = .empty, bundle: Bundle = .module
+        _ key: String, _ arguments: [Argument], strings: ShellStrings = .empty, bundle: Bundle = .omniWMResources
     ) -> String {
         if let template = strings[key] { return format(template, arguments) }
         let missing = "\u{1}"

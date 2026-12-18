@@ -16,7 +16,7 @@ final class ShellAppCatalog {
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
     @ObservationIgnored private var revision: UInt64 = 0
 
-    init(configDirectory: URL, bundle: Bundle = .module) {
+    init(configDirectory: URL, bundle: Bundle = .omniWMResources) {
         directory = configDirectory.appendingPathComponent("apps", isDirectory: true)
         let example = ShellAppDefinition.example(in: bundle)
         bundled = example?.folder

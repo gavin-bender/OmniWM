@@ -132,7 +132,7 @@ final class ShellAmbientPlayer {
 
     private func makePlayer(for sound: ShellAmbientSound, spatial: Bool) -> AVAudioPlayer? {
         let name = "ambient-" + sound.rawValue + (spatial ? "-spatial" : "")
-        guard let url = Bundle.module.url(forResource: name, withExtension: "caf"),
+        guard let url = Bundle.omniWMResources.url(forResource: name, withExtension: "caf"),
               let player = try? AVAudioPlayer(contentsOf: url) else { return nil }
         player.numberOfLoops = -1
         player.volume = 0

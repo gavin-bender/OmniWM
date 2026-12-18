@@ -8,7 +8,7 @@ public enum AppLanguagePreference {
     private static let key = "AppleLanguages"
 
     static let availableLanguages: [String] = {
-        let languages = Bundle.module.localizations.filter { $0 != "Base" && $0 != "en" }
+        let languages = Bundle.omniWMResources.localizations.filter { $0 != "Base" && $0 != "en" }
         return ["en"] + languages.sorted {
             nativeName(for: $0).localizedStandardCompare(nativeName(for: $1)) == .orderedAscending
         }

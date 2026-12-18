@@ -276,7 +276,7 @@ final class MediaController {
     }
 
     static func bundledAdapter() -> Adapter? {
-        guard let script = Bundle.module.url(forResource: "now-playing", withExtension: "pl") else { return nil }
+        guard let script = Bundle.omniWMResources.url(forResource: "now-playing", withExtension: "pl") else { return nil }
         let library = [Bundle.main.privateFrameworksURL, Bundle.main.executableURL?.deletingLastPathComponent()]
             .compactMap { $0?.appendingPathComponent("libOmniWMNowPlaying.dylib") }
             .first { FileManager.default.fileExists(atPath: $0.path) }

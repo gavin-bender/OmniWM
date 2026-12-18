@@ -94,7 +94,7 @@ enum OmniWMBrandMark {
     }
 
     private static func resourceImage(named name: String, isTemplate: Bool) -> NSImage {
-        guard let url = Bundle.module.url(forResource: name, withExtension: "pdf"),
+        guard let url = Bundle.omniWMResources.url(forResource: name, withExtension: "pdf"),
               let image = NSImage(contentsOf: url),
               image.isValid,
               image.size.width > 0,

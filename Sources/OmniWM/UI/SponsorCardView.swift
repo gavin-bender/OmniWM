@@ -206,7 +206,7 @@ struct GlowingAvatarView: View {
     private var avatarImage: NSImage? {
         guard let imageName,
               let imageExtension,
-              let url = Bundle.module.url(forResource: imageName, withExtension: imageExtension),
+              let url = Bundle.omniWMResources.url(forResource: imageName, withExtension: imageExtension),
               let image = NSImage(contentsOf: url)
         else {
             return nil

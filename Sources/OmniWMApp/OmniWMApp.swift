@@ -11,6 +11,16 @@ struct OmniWMApp: App {
     @State private var bootstrap: AppBootstrapState
 
     init() {
+        if CommandLine.arguments.dropFirst().elementsEqual(["--check-bundled-resources"]) {
+            let resources = Bundle.omniWMResources
+            guard resources.bundleURL.deletingLastPathComponent().path == Bundle.main.resourceURL?.path,
+                  resources.url(forResource: "ShellDefault", withExtension: nil) != nil
+            else {
+                FileHandle.standardError.write(Data("OmniWM: packaged resources are missing\n".utf8))
+                exit(EXIT_FAILURE)
+            }
+            exit(EXIT_SUCCESS)
+        }
         if CommandLine.arguments.dropFirst().elementsEqual(["--setup-power-helper"]) {
             do {
                 try PowerModeHelperSetup.run()

@@ -116,9 +116,32 @@ enum StructuralMutationOutcome: Equatable {
 
     var dockScrollSession: DockScrollSession?
     var scrollAnimationByDisplay: [CGDirectDisplayID: WorkspaceDescriptor.ID] = [:]
+    private var didWarnAboutHorizontalEdgeConflict = false
 
     init(controller: WMController?) {
         self.controller = controller
+    }
+
+    func warnAboutHorizontalEdgeConflict() {
+        guard !didWarnAboutHorizontalEdgeConflict, let controller, controller.hasStartedServices else { return }
+        didWarnAboutHorizontalEdgeConflict = true
+        Task { @MainActor [weak controller] in
+            guard let controller, controller.hasStartedServices else { return }
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = String(localized: "Rearrange Your Displays")
+            alert.informativeText = String(localized:
+                "A scrolling window was hidden before it fully left the screen because it would overlap another display. Use Monitor Setup to arrange your macOS displays so they touch only at the corners."
+            )
+            alert.addButton(withTitle: String(localized: "Run Monitor Setup…"))
+            alert.addButton(withTitle: String(localized: "Not Now")).keyEquivalent = "\u{1B}"
+            NSApp.activate()
+            if alert.runModal() == .alertFirstButtonReturn {
+                SettingsWindowController.shared.show(
+                    settings: controller.settings, controller: controller, presentMonitorSetup: true
+                )
+            }
+        }
     }
 
     func requestLayoutCommandRelayout(

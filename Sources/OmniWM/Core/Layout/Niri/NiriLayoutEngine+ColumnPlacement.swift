@@ -220,6 +220,20 @@ extension NiriLayoutEngine {
                 }
             }
         case let .hidden(hiddenEdge):
+            if orientation == .horizontal, !result.hasHorizontalEdgeConflict,
+               let monitor = pass.context.hiddenPlacementMonitor,
+               !visibilityRect.intersection(monitor.frame).isEmpty,
+               NiriMonitorPlaneGeometry.overflowEdgeIntersectingNeighboringMonitor(
+                   visibilityRect,
+                   viewportFrame: layoutArea.workingFrame,
+                   orientation: orientation,
+                   hiddenPlacementMonitor: monitor,
+                   hiddenPlacementMonitors: pass.context.hiddenPlacementMonitors
+               ) != nil,
+               projectedColumn.windows.contains(where: { $0.sizingMode == .normal })
+            {
+                result.hasHorizontalEdgeConflict = true
+            }
             let windowSpan = projectedColumn.windows.span
             for index in windowSpan.indices {
                 result.hiddenHandles[windowSpan[index].token] = hiddenEdge.encodedHideSide

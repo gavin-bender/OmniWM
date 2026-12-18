@@ -9,7 +9,7 @@ enum ShellDefaults {
     private static let manifestName = ".manifest.json"
 
     static var bundled: URL? {
-        Bundle.module.url(forResource: "ShellDefault", withExtension: nil)
+        Bundle.omniWMResources.url(forResource: "ShellDefault", withExtension: nil)
     }
 
     static func bundledFile(_ path: String) -> URL? {

@@ -79,7 +79,7 @@ final class NiriFractionalPicturePlacementTests: XCTestCase {
     }
 
     func testFractionalPictureMovesAndRestsWithoutFrameWrites() throws {
-        let panel = PicturePanel()
+        let panel = PicturePanel(previewMode: .continuous)
         defer { panel.destroy() }
         let image = try image()
         let initial = fractionalFrame
@@ -174,7 +174,7 @@ final class NiriFractionalPicturePlacementTests: XCTestCase {
     }
 
     func testChangedLogicalSizeReconfiguresEvenWhenRoundedBackingSizeIsUnchanged() throws {
-        let panel = PicturePanel()
+        let panel = PicturePanel(previewMode: .continuous)
         defer { panel.destroy() }
         let image = try image()
         panel.update(geometry: try geometry(fractionalFrame), content: .image(image), activate: {})
@@ -185,6 +185,23 @@ final class NiriFractionalPicturePlacementTests: XCTestCase {
         XCTAssertTrue(panel.moves.isEmpty)
         XCTAssertEqual(panel.frame.size, backing)
         XCTAssertEqual(panel.contentView?.layer?.sublayers?.first?.frame.size, resized.size)
+    }
+
+    func testCaptureFreeIconStaysCenteredInTheVisibleStrip() throws {
+        let panel = PicturePanel(previewMode: .limited)
+        defer { panel.destroy() }
+        let image = try image()
+        let neighbor = display.offsetBy(dx: -display.width, dy: 0)
+        for width: CGFloat in [100, 11] {
+            let window = CGRect(x: width - 200, y: 100, width: 200, height: 150)
+            let geometry = try XCTUnwrap(NiriEdgePictureGeometry(
+                frame: window, displayFrame: display, otherDisplayFrames: [neighbor]
+            ))
+            panel.update(geometry: geometry, content: .image(image), activate: {})
+            let icon = try XCTUnwrap(panel.contentView?.layer?.sublayers?.first?.frame)
+            XCTAssertEqual(icon.size, CGSize(width: min(width, 48), height: min(width, 48)))
+            XCTAssertEqual(icon.center, CGPoint(x: width / 2, y: window.height / 2))
+        }
     }
 
     private func movingPlacement(for surface: CGRect) -> CGRect {

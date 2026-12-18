@@ -184,6 +184,9 @@ extension LayoutRefreshController {
         controller.niriEdgePictures.reconcile(plan)
         applyLayoutMutations(plan, controller: controller)
         publishAcceptedLayoutSurfaces(plan, controller: controller)
+        if plan.isActiveWorkspace, plan.diff.hasHorizontalEdgeConflict {
+            controller.niriLayoutHandler.warnAboutHorizontalEdgeConflict()
+        }
         if let disposition = plan.dwindleAnimationTargetDisposition {
             acceptDwindleAnimationTarget(
                 disposition,

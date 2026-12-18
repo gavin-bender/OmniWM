@@ -8,7 +8,7 @@ final class ShellStrings: Equatable, Sendable {
     static let empty = ShellStrings([:])
     static let folder = "strings"
     static let fallbackLocalization = "en"
-    static let appLocalization = Bundle.module.preferredLocalizations.first ?? fallbackLocalization
+    static let appLocalization = Bundle.omniWMResources.preferredLocalizations.first ?? fallbackLocalization
 
     let table: [String: String]
 
@@ -23,7 +23,7 @@ final class ShellStrings: Equatable, Sendable {
     func title(_ key: String, locale: Locale = .current) -> String {
         table[key] ?? String(localized: LocalizedStringResource(
             String.LocalizationValue(key), table: ShellLocalizer.table, locale: locale,
-            bundle: .atURL(Bundle.module.bundleURL)
+            bundle: .atURL(Bundle.omniWMResources.bundleURL)
         ))
     }
 

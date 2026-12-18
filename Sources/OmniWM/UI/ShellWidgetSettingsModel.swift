@@ -46,7 +46,7 @@ enum ShellWidgetSettingsModel {
     static func title(_ value: String, locale: Locale = .current) -> String {
         guard let title = titles[value] else { return ShellBarLayout.title(of: value) }
         return String(localized: LocalizedStringResource(
-            title, locale: locale, bundle: .atURL(Bundle.module.bundleURL)
+            title, locale: locale, bundle: .atURL(Bundle.omniWMResources.bundleURL)
         ))
     }
 

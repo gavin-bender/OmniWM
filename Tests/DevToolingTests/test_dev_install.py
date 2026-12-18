@@ -47,9 +47,9 @@ class DevInstallTests(unittest.TestCase):
         path.write_text("#!/bin/bash\nset -eu\n" + body)
         path.chmod(0o755)
 
-    def install(self):
+    def install(self, action="install"):
         return subprocess.run(
-            ["/bin/bash", str(self.script), "install"],
+            ["/bin/bash", str(self.script), action],
             env=self.environment,
             text=True,
             capture_output=True,
@@ -69,6 +69,43 @@ class DevInstallTests(unittest.TestCase):
         self.assertFalse((self.root / "quit-requested").exists())
         self.assertEqual(previous_build.read_text(), "installed")
         self.assertFalse((self.root / "opened").exists())
+
+    def set_remote_build(self, *, build="", sign=""):
+        self.write_command(self.root / "Scripts/omniwm-remote-dev.sh", build or (
+            'test "$2" = "OmniWM Dev"\n'
+            'test "$3" = 0123456789ABCDEF0123456789ABCDEF01234567\n'
+            'mkdir -p "$1/$2.app"\n'
+            'touch "$1/$2.app/new-build"\n'
+        ))
+        self.write_command(self.root / "Scripts/sign-dev-app.sh", (
+            'if [[ "$1" == identity ]]; then echo 0123456789ABCDEF0123456789ABCDEF01234567; exit 0; fi\n'
+            'test "$4" = staged\n'
+            'test -f "$1/new-build"\n'
+        ) + sign)
+
+    def test_remote_build_signs_and_installs_without_building_locally(self):
+        self.set_remote_build(sign='touch "$1/signed"\n')
+        self.write_command(self.root / "Scripts/package-app.sh", "exit 99\n")
+        self.write_command(self.root / "tools/osascript", 'printf "0\\n"\n')
+
+        result = self.install("install-remote")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.dev_app / "new-build").is_file())
+        self.assertTrue((self.dev_app / "signed").is_file())
+        self.assertTrue((self.root / "opened").is_file())
+
+    def test_remote_build_or_signing_failure_never_quits_the_app(self):
+        self.dev_app.mkdir(parents=True)
+        previous = self.dev_app / "previous-build"
+        previous.write_text("installed")
+        self.write_command(self.root / "tools/osascript", 'touch "$OMNIWM_TEST_ROOT/quit-requested"\n')
+        for build, sign in (("exit 1\n", ""), ("", "exit 1\n")):
+            with self.subTest(build=build, sign=sign):
+                self.set_remote_build(build=build, sign=sign)
+                self.assertNotEqual(self.install("install-remote").returncode, 0)
+                self.assertFalse((self.root / "quit-requested").exists())
+                self.assertEqual(previous.read_text(), "installed")
 
     def test_shutdown_timeout_preserves_installation_and_settings(self):
         self.dev_app.mkdir(parents=True)

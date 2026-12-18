@@ -15,7 +15,7 @@ struct ShellAppDefinition: Equatable, Sendable {
     var children: [String: ShellAppChildDefinition] = [:]
 
     static var example: Self? {
-        example(in: .module)
+        example(in: .omniWMResources)
     }
 
     static func example(in bundle: Bundle) -> Self? {

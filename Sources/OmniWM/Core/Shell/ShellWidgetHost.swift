@@ -494,7 +494,7 @@ final class ShellWidgetHost {
     }
 
     static var definitionsURL: URL? {
-        Bundle.module.url(forResource: "omniwm.d", withExtension: "luau")
+        Bundle.omniWMResources.url(forResource: "omniwm.d", withExtension: "luau")
     }
 
     static func shellDirectory(in configDirectory: URL) -> URL {

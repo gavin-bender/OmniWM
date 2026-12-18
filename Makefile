@@ -1,4 +1,4 @@
-.PHONY: setup setup-tools doctor format format-check lint lint-fix build localization-check localization-sync run dev-install use-dev use-release test-dev-tools energy-profile arc-audit test-skylight-live release-check verify check check-tool-versions check-swiftformat-version check-swiftlint-version check-pins hooks
+.PHONY: setup setup-tools doctor format format-check lint lint-fix build localization-check localization-sync run run-remote dev-install use-dev use-release test-dev-tools energy-profile arc-audit test-skylight-live release-check verify check check-tool-versions check-swiftformat-version check-swiftlint-version check-pins hooks
 
 include Scripts/dev-tools.env
 
@@ -63,6 +63,9 @@ localization-sync: build
 	python3 Scripts/localization.py sync
 
 run: dev-install
+
+run-remote:
+	./Scripts/omniwm-dev.sh install-remote
 
 dev-install:
 	./Scripts/omniwm-dev.sh install

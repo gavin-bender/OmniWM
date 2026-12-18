@@ -20,7 +20,8 @@ class PackageUpdateChannelTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         scripts = self.root / "Scripts"
         scripts.mkdir()
-        shutil.copy2(SOURCE / "Scripts/package-app.sh", scripts / "package-app.sh")
+        for name in ("package-app.sh", "sign-dev-app.sh"):
+            shutil.copy2(SOURCE / "Scripts" / name, scripts / name)
         self.command(scripts / "package-power-helper.sh", "exit 0\n")
         self.command(scripts / "package-beacon.sh", "echo 'unexpected Beacon build' >&2; exit 1\n")
         self.command(scripts / "ghostty-preflight.sh", 'printf "%s\\n" "$OMNIWM_TEST_ROOT/lib"\n')
@@ -88,6 +89,22 @@ class PackageUpdateChannelTests(unittest.TestCase):
         result = subprocess.run(["/usr/bin/make", "run"], cwd=self.root, env=env, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((install / "OmniWM Dev.app/Contents/Helpers/Beacon.app").is_dir())
+
+    def test_remote_dev_stages_helpers_without_rebuilding_or_final_signing(self):
+        for name in ("make", "swift", "codesign"):
+            self.command(self.root / "tools" / name, "exit 99\n")
+        self.command(self.root / "Scripts/package-beacon.sh", 'test "$2" = "-"\n')
+        self.command(self.root / "Scripts/package-power-helper.sh", 'test "$4" = --stage-for\n'
+                     'printf "%s" "$5" > "$OMNIWM_TEST_ROOT/power-fingerprint"\n')
+        fingerprint = "0123456789ABCDEF0123456789ABCDEF01234567"
+        env = dict(self.environment, OMNIWM_APP_NAME="OmniWM Dev", OMNIWM_BUNDLE_ID="com.barut.OmniWM.dev")
+        result = subprocess.run(
+            ["bash", self.root / "Scripts/package-app.sh", "debug", "remote-dev", self.root / "build", fingerprint],
+            cwd=self.root, env=env, text=True, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "power-fingerprint").read_text(), fingerprint)
+        self.assertTrue((self.root / "dist/OmniWM Dev.app/Contents/MacOS/OmniWM").is_file())
 
     def test_canary_identity_is_embedded_before_signing_without_changing_stable_version(self):
         result = self.package(CANARY_TAG)

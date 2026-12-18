@@ -36,7 +36,7 @@ extension KittyQuickAccessTerminal.Environment {
                 await ExternalTerminalProcess.capture(executable, arguments)
             },
             helperURL: {
-                Bundle.module.url(forResource: "kitty-quake-control", withExtension: "py")
+                Bundle.omniWMResources.url(forResource: "kitty-quake-control", withExtension: "py")
             },
             startInstance: { executable, arguments, onExit in
                 let process = ExternalTerminalProcess.make(executable, arguments)

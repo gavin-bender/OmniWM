@@ -18,22 +18,25 @@ case "$APP_NAME" in
     ;;
 esac
 APP_DIR="$ROOT_DIR/dist/$APP_NAME.app"
-GHOSTTY_LIBRARY_DIR="$("$ROOT_DIR/Scripts/ghostty-preflight.sh" print-library-dir)"
-SWIFT_BUILD_ARGS=(-c "$CONFIG" --arch arm64)
-
 # Signing identity and notarization profile
 SIGNING_IDENTITY="${OMNIWM_SIGNING_IDENTITY:-Developer ID Application: Oliver Nikolic (VF8LDJRGFM)}"
 NOTARIZE_PROFILE="${OMNIWM_NOTARIZE_PROFILE:-OmniWM-Notarize}"
 ENTITLEMENTS="$ROOT_DIR/OmniWM.entitlements"
 
-echo "Running release checks..."
-make -C "$ROOT_DIR" release-check
+if [[ "$SIGN_AND_NOTARIZE" == remote-dev ]]; then
+  BUILD_DIR="${3:?missing remote build products directory}"
+else
+  GHOSTTY_LIBRARY_DIR="$("$ROOT_DIR/Scripts/ghostty-preflight.sh" print-library-dir)"
+  SWIFT_BUILD_ARGS=(-c "$CONFIG" --arch arm64)
+  echo "Running release checks..."
+  make -C "$ROOT_DIR" release-check
 
-"$ROOT_DIR/Scripts/ghostty-preflight.sh" verify
+  "$ROOT_DIR/Scripts/ghostty-preflight.sh" verify
 
-echo "Building OmniWM arm64 binary ($CONFIG)..."
-LIBRARY_PATH="$GHOSTTY_LIBRARY_DIR${LIBRARY_PATH:+:$LIBRARY_PATH}" swift build "${SWIFT_BUILD_ARGS[@]}"
-BUILD_DIR="$(LIBRARY_PATH="$GHOSTTY_LIBRARY_DIR${LIBRARY_PATH:+:$LIBRARY_PATH}" swift build "${SWIFT_BUILD_ARGS[@]}" --show-bin-path)"
+  echo "Building OmniWM arm64 binary ($CONFIG)..."
+  LIBRARY_PATH="$GHOSTTY_LIBRARY_DIR${LIBRARY_PATH:+:$LIBRARY_PATH}" swift build "${SWIFT_BUILD_ARGS[@]}"
+  BUILD_DIR="$(LIBRARY_PATH="$GHOSTTY_LIBRARY_DIR${LIBRARY_PATH:+:$LIBRARY_PATH}" swift build "${SWIFT_BUILD_ARGS[@]}" --show-bin-path)"
+fi
 EXECUTABLE="$BUILD_DIR/OmniWM"
 CLI_EXECUTABLE="$BUILD_DIR/omniwmctl"
 
@@ -50,7 +53,7 @@ cp "$EXECUTABLE" "$APP_DIR/Contents/MacOS/OmniWM"
 cp "$CLI_EXECUTABLE" "$APP_DIR/Contents/MacOS/omniwmctl"
 cp "$ROOT_DIR/Info.plist" "$APP_DIR/Contents/Info.plist"
 if command -v plutil >/dev/null 2>&1; then
-  plutil -replace OMNIWMGitHash -string "$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo SNAPSHOT)" "$APP_DIR/Contents/Info.plist"
+  plutil -replace OMNIWMGitHash -string "${OMNIWM_BUILD_REVISION:-$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo SNAPSHOT)}" "$APP_DIR/Contents/Info.plist"
   if [[ -n "$CANARY_TAG" ]]; then
     plutil -replace OMNIWMCanaryTag -string "$CANARY_TAG" "$APP_DIR/Contents/Info.plist"
   fi
@@ -105,26 +108,14 @@ if [ "$SIGN_AND_NOTARIZE" = "true" ]; then
 
   rm -f "$ZIP_PATH"
   echo "Done! $APP_DIR is signed and notarized."
-elif [ "$SIGN_AND_NOTARIZE" = "dev" ]; then
-  if security find-identity -v -p codesigning | grep -qF "$SIGNING_IDENTITY"; then
-    IDENTITY="$SIGNING_IDENTITY"
-  else
-    IDENTITY="-"
-    echo "No '$SIGNING_IDENTITY' certificate found; using ad-hoc signing. macOS may request permissions again after rebuilding. See CONTRIBUTING.md for certificate setup." >&2
+elif [[ "$SIGN_AND_NOTARIZE" == dev ]]; then
+  IDENTITY="$(bash "$ROOT_DIR/Scripts/sign-dev-app.sh" identity "$SIGNING_IDENTITY")"
+  bash "$ROOT_DIR/Scripts/sign-dev-app.sh" "$APP_DIR" "$BUNDLE_ID" "$IDENTITY" local
+elif [[ "$SIGN_AND_NOTARIZE" == remote-dev ]]; then
+  bash "$ROOT_DIR/Scripts/package-beacon.sh" "$APP_DIR" -
+  if [[ "${4:--}" != - ]]; then
+    bash "$ROOT_DIR/Scripts/package-power-helper.sh" "$APP_DIR" "$BUNDLE_ID" - --stage-for "$4"
   fi
-  if [[ "$BUNDLE_ID" == "com.barut.OmniWM.dev" ]]; then
-    bash "$ROOT_DIR/Scripts/package-beacon.sh" "$APP_DIR" "$IDENTITY"
-  fi
-  echo "Signing $APP_DIR for development (identity: $IDENTITY)..."
-  codesign --force --sign "$IDENTITY" "$APP_DIR/Contents/Frameworks/libOmniWMNowPlaying.dylib"
-  codesign --force --sign "$IDENTITY" "$APP_DIR/Contents/MacOS/omniwmctl"
-  codesign --force --identifier "$BUNDLE_ID" --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$APP_DIR/Contents/MacOS/OmniWM"
-  if [ "$IDENTITY" != "-" ]; then
-    bash "$ROOT_DIR/Scripts/package-power-helper.sh" "$APP_DIR" "$BUNDLE_ID" "$IDENTITY"
-  fi
-  codesign --force --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$APP_DIR"
-  codesign --verify --verbose "$APP_DIR"
-  echo "Done. Launch with 'open $APP_DIR' so LaunchServices assigns the app identity."
 else
   echo "Done. Open $APP_DIR to grant Accessibility permissions."
   echo "Note: App is not signed. Run with 'release true' to sign and notarize."

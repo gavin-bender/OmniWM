@@ -56,6 +56,7 @@ extension NiriLayoutHandler {
             )
         )
         diff.edgeHiddenFrames = edgeHiddenFrames(engine: pass.engine, snapshot: snapshot)
+        diff.hasHorizontalEdgeConflict = pass.engine.layoutPool.hasHorizontalEdgeConflict
         diff.picturePreparation = picturePreparation(
             engine: pass.engine, snapshot: snapshot, state: state, isSettled: isSettled
         )

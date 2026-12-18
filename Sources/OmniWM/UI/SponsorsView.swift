@@ -185,7 +185,7 @@ struct SponsorsView: View {
 private struct CompanySponsorsRow: View {
     @Bindable var motionPolicy: MotionPolicy
 
-    private static let blacksmithLogo = Bundle.module.url(forResource: "blacksmith", withExtension: "png")
+    private static let blacksmithLogo = Bundle.omniWMResources.url(forResource: "blacksmith", withExtension: "png")
         .flatMap(NSImage.init(contentsOf:))
 
     var body: some View {

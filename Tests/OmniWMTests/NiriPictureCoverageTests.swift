@@ -11,7 +11,7 @@ final class NiriPictureCoverageTests: NiriInteractionTestCase {
     private let scale: CGFloat = 2
 
     @MainActor private final class PermissionState {
-        var granted = true
+        var granted = false
     }
 
     func testDeniedPicturesExcludeOnlyTheParkedMultiDisplayTopNeighbor() {
@@ -93,7 +93,7 @@ final class NiriPictureCoverageTests: NiriInteractionTestCase {
     }
 
     @MainActor
-    func testPermissionChangesUpdateEngineEvenWithNoActiveVerticalWorkspace() throws {
+    func testScreenRecordingPermissionOnlyControlsContinuousModeEvenOnHorizontalDisplays() throws {
         let controller = WindowAdmissionTestSupport.controller(prefix: "OmniWMNiriPictureCoverageTests")
         let monitor = nativeMonitor(id: 100, frame: sourceFrame)
         controller.settings.monitors.updateOrientationSettings(
@@ -103,29 +103,31 @@ final class NiriPictureCoverageTests: NiriInteractionTestCase {
         controller.workspaceManager.applyMonitorConfigurationChange([monitor])
         controller.enableNiriLayout()
         let engine = try XCTUnwrap(controller.niriEngine)
-        XCTAssertEqual(engine.edgePicturesAvailable, ScreenCapturePermissionMonitor.shared.isGranted)
+        XCTAssertEqual(engine.edgePicturesAvailable, PreviewCaptureMode.current.supportsEdgeTiles)
         XCTAssertEqual(controller.workspaceManager.monitors.map {
             controller.settings.monitors.effectiveOrientation(for: $0)
         }, [.horizontal])
-        let permissionState = PermissionState()
-        let permission = ScreenCapturePermissionMonitor(
-            preflight: { permissionState.granted }, notificationCenter: NotificationCenter()
-        )
-        XCTAssertTrue(permission.isGranted)
-        let pictures = NiriEdgePictures(capture: { _, completion in
-            XCTFail("Capability propagation must not capture a window")
-            completion(nil)
-            return nil
-        }, activate: { _, _ in })
-        controller.observePictureCaptureState(pictures, permission: permission)
-        controller.workspaceManager.withEngineMutationScope { engine.edgePicturesAvailable = true }
+        for mode: PreviewCaptureMode in [.continuous, .limited, .never] {
+            let permissionState = PermissionState()
+            let permission = ScreenCapturePermissionMonitor(
+                preflight: { permissionState.granted }, notificationCenter: NotificationCenter()
+            )
+            let pictures = NiriEdgePictures(capture: { _, completion in
+                XCTFail("Capability propagation must not capture a window")
+                completion(nil)
+                return nil
+            }, activate: { _, _ in })
+            controller.observePictureCaptureState(pictures, permission: permission, previewMode: mode)
+            XCTAssertEqual(engine.edgePicturesAvailable, mode != .continuous)
 
-        permissionState.granted = false
-        XCTAssertFalse(permission.refresh())
-        XCTAssertFalse(engine.edgePicturesAvailable)
-        permissionState.granted = true
-        XCTAssertTrue(permission.refresh())
-        XCTAssertTrue(engine.edgePicturesAvailable)
+            permissionState.granted = true
+            XCTAssertTrue(permission.refresh())
+            XCTAssertTrue(engine.edgePicturesAvailable)
+
+            permissionState.granted = false
+            XCTAssertFalse(permission.refresh())
+            XCTAssertEqual(engine.edgePicturesAvailable, mode != .continuous)
+        }
     }
 
     private func input(

@@ -6,18 +6,25 @@ import AppKit
 extension WMController {
     func observePictureCaptureState(
         _ pictures: NiriEdgePictures,
-        permission: ScreenCapturePermissionMonitor = .shared
+        permission: ScreenCapturePermissionMonitor = .shared,
+        previewMode: PreviewCaptureMode = .current
     ) {
+        workspaceManager.withEngineMutationScope {
+            niriEngine?.edgePicturesAvailable = previewMode.usesRealWindows || permission.isGranted
+        }
         let previews = PreviewCaptureCoordinator.shared
         let permissionObserver = permission.addChangeObserver { [weak self, weak pictures] granted in
+            guard previewMode.allowsCapture else { return }
             pictures?.reset()
             guard let self else { return }
             workspaceManager.withEngineMutationScope {
                 niriEngine?.edgePicturesAvailable = granted
             }
             let workspaces = Set(workspaceManager.monitors.compactMap { monitor -> WorkspaceDescriptor.ID? in
-                guard settings.monitors.effectiveOrientation(for: monitor) == .vertical else { return nil }
-                return workspaceManager.activeWorkspaceOrFirst(on: monitor.id)?.id
+                guard settings.monitors.effectiveOrientation(for: monitor) == .vertical,
+                      let workspaceId = workspaceManager.activeWorkspaceOrFirst(on: monitor.id)?.id,
+                      workspaceManager.activeLayoutKind(for: workspaceId) == .niri else { return nil }
+                return workspaceId
             })
             guard !workspaces.isEmpty else { return }
             layoutRefreshController.requestRelayout(reason: .layoutConfigChanged, affectedWorkspaceIds: workspaces)

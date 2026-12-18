@@ -5,7 +5,7 @@ import AppKit
 
 extension ShellAppWindowManager {
     @discardableResult
-    func open(_ appID: String, bundle: Bundle = .module, newInstance: Bool = false) -> Bool {
+    func open(_ appID: String, bundle: Bundle = .omniWMResources, newInstance: Bool = false) -> Bool {
         let definition = appID == Self.exampleID
             ? ShellAppDefinition.example(in: bundle) : controller.shellAppCatalog.definitions[appID]
         guard let definition,
@@ -14,7 +14,7 @@ extension ShellAppWindowManager {
     }
 
     @discardableResult
-    func newWindow(_ appID: String, bundle: Bundle = .module) -> Bool {
+    func newWindow(_ appID: String, bundle: Bundle = .omniWMResources) -> Bool {
         open(appID, bundle: bundle, newInstance: true)
     }
 

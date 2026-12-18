@@ -145,6 +145,7 @@ extension NiriLayoutHandler {
             )
         )
         diff.edgeHiddenFrames = edgeHiddenFrames(engine: engine, snapshot: snapshot)
+        diff.hasHorizontalEdgeConflict = engine.layoutPool.hasHorizontalEdgeConflict
         if shouldPreparePictures(snapshot: snapshot, animationTime: sampledAnimationTime) {
             diff.picturePreparation = picturePreparation(
                 engine: engine, snapshot: snapshot, state: snapshot.viewportState,

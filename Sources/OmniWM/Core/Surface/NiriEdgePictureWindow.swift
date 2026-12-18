@@ -9,6 +9,7 @@ import QuartzCore
 class NiriEdgePictureWindow: NSPanel, NiriEdgePictureSurface {
     private let pictureLayer = CALayer()
     private let button = NSButton()
+    private let usesIconPlaceholder: Bool
     private var displayedContent: NiriPictureContent?
     private var visibilityChanged: (@MainActor () -> Void)?
     private var activate: (@MainActor () -> Void)?
@@ -18,7 +19,8 @@ class NiriEdgePictureWindow: NSPanel, NiriEdgePictureSurface {
     private var laidOutPictureSize: CGSize?
     private var hasOrderedIn = false
 
-    init() {
+    init(previewMode: PreviewCaptureMode = .current) {
+        usesIconPlaceholder = previewMode.usesRealWindows
         omniwm_window_manager_begin_coordinator_capture()
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isOpaque = false
@@ -34,7 +36,7 @@ class NiriEdgePictureWindow: NSPanel, NiriEdgePictureSurface {
         root.wantsLayer = true
         root.layer?.masksToBounds = true
         root.layer?.addSublayer(pictureLayer)
-        if PreviewCaptureMode.current.usesRealWindows {
+        if usesIconPlaceholder {
             root.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.94).cgColor
             root.layer?.cornerRadius = 8
             pictureLayer.contentsGravity = .resizeAspect
@@ -130,7 +132,7 @@ class NiriEdgePictureWindow: NSPanel, NiriEdgePictureSurface {
             if contentChanged { applyContent(content) }
             CATransaction.commit()
         }
-        if PreviewCaptureMode.current.usesRealWindows {
+        if usesIconPlaceholder {
             let rect = geometry.visibleFrame.offsetBy(dx: -target.minX, dy: -target.minY)
             let side = min(48, rect.width, rect.height)
             CATransaction.begin()

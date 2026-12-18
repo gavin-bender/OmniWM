@@ -65,6 +65,18 @@ On first launch, grant **Accessibility** and **Input Monitoring** to **OmniWM De
 
 Edit code in your preferred editor, then run `make run` again to rebuild. You can also launch the installed Dev app from Finder.
 
+#### Build on another Mac
+
+```bash
+make run-remote
+```
+
+This syncs the current build inputs (including uncommitted changes) to the `homelab` SSH alias, builds and packages there, then signs, installs, and opens **OmniWM Dev** on your Mac. The signing certificate stays local, and the running app is not quit if the build, download, or signing fails. The remote mirror and its incremental build cache live under `~/.cache/omniwm-remote/`, separate from any checkout on the build host.
+
+The build host needs non-interactive SSH access, Apple silicon, Python 3.11 or newer, the pinned Swift toolchain, and Xcode. Override the SSH alias with `OMNIWM_REMOTE_HOST` and the remote Xcode developer directory with `OMNIWM_REMOTE_DEVELOPER_DIR` if needed. By default the runner uses `~/Code/Projects/OmniWM/Frameworks/GhosttyKit.xcframework` on the build host; set `OMNIWM_REMOTE_GHOSTTYKIT` to point to a different copy of the pinned framework there. The runner checks the framework checksum and validates and compiles the string catalogs; it does not run the full `make release-check`.
+
+The remote build also packages Beacon by default. An `OMNIWM_BEACON_SOURCE` override must name a path **on the build host**, or be `off` to omit it.
+
 #### Beacon launcher
 
 `make run` and `make dev-install` automatically fetch and run the build script from the latest [Beacon branch](https://github.com/gavin-bender/vorssaint-utils/tree/codex/beacon-launcher). Dev signs the helper and its Now Playing adapter inside `Contents/Helpers`. Release builds and plain `swift build` do not fetch Beacon.
@@ -97,6 +109,7 @@ Commit your change, push your branch to your fork, and open a pull request targe
 | `make hooks` | Enable the pre-commit hook: SwiftFormat and SwiftLint on staged Swift files, and a warning when a pinned download in `Scripts/dev-tools.env` is not public yet. |
 | `make build` | Build the app without installing or launching it. |
 | `make run` | Build, sign, install, and switch to Dev; alias for `make dev-install`. |
+| `make run-remote` | Build on `homelab`; sign, install, and switch to Dev locally. |
 | `make use-dev` | Switch to the installed Dev app without rebuilding. |
 | `make use-release` | Switch back to the normal app at `/Applications/OmniWM.app`. |
 

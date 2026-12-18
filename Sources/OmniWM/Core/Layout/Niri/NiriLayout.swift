@@ -9,6 +9,7 @@ struct LayoutResult {
     var frames: [WindowToken: CGRect]
     var hiddenHandles: [WindowToken: HideSide]
     var edgeHiddenFrames: [WindowToken: CGRect] = [:]
+    var hasHorizontalEdgeConflict = false
 }
 
 struct NiriContainerPlacement {
@@ -107,6 +108,7 @@ extension NiriLayoutEngine {
         recordsPresentationGeometry: Bool = false
     ) {
         result.edgeHiddenFrames.removeAll(keepingCapacity: true)
+        result.hasHorizontalEdgeConflict = false
         if let excludedTokens { setProjectionExclusions(excludedTokens, in: workspaceId) }
         let excludedTokens = projectionExclusions(in: workspaceId)
         let projectedColumns = projectedColumns(in: workspaceId)

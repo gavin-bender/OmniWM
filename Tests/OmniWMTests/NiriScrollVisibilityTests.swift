@@ -145,7 +145,9 @@ final class NiriScrollVisibilityTests: XCTestCase {
 
     private func makeNeighborFixture(
         orientation: Monitor.Orientation,
-        neighborOrigin: CGFloat?
+        neighborOrigin: CGFloat?,
+        frame: CGRect = CGRect(x: 0, y: 0, width: 1_000, height: 800),
+        columnSpan: CGFloat? = nil
     ) -> NeighborFixture {
         let engine = NiriLayoutEngine()
         let workspaceId = WorkspaceDescriptor.ID()
@@ -159,13 +161,12 @@ final class NiriScrollVisibilityTests: XCTestCase {
         for container in engine.columns(in: workspaceId) {
             switch orientation {
             case .horizontal:
-                container.cachedWidth = 1_000
+                container.cachedWidth = columnSpan ?? frame.width
             case .vertical:
-                container.cachedHeight = 800
+                container.cachedHeight = columnSpan ?? frame.height
             }
         }
 
-        let frame = CGRect(x: 0, y: 0, width: 1_000, height: 800)
         let sourceMonitor = HiddenPlacementMonitorContext(
             id: .init(displayId: 101),
             frame: frame,
@@ -174,9 +175,9 @@ final class NiriScrollVisibilityTests: XCTestCase {
         let neighborMonitor = neighborOrigin.map {
             let neighborFrame = switch orientation {
             case .horizontal:
-                CGRect(x: $0, y: 0, width: 1_000, height: 800)
+                CGRect(x: $0, y: frame.minY, width: 1_000, height: frame.height)
             case .vertical:
-                CGRect(x: 0, y: $0, width: 1_000, height: 800)
+                CGRect(x: frame.minX, y: $0, width: frame.width, height: 800)
             }
             return HiddenPlacementMonitorContext(
                 id: .init(displayId: 102),
@@ -376,10 +377,107 @@ final class NiriScrollVisibilityTests: XCTestCase {
             )
             let frame = try XCTUnwrap(openLayout.frames[openFixture.tokens[0]])
             XCTAssertNil(openLayout.hiddenHandles[openFixture.tokens[0]])
+            XCTAssertFalse(openLayout.hasHorizontalEdgeConflict)
             if scenario.neighborX > 0 {
                 XCTAssertGreaterThan(frame.maxX, openFixture.area.viewFrame.maxX)
             } else {
                 XCTAssertLessThan(frame.minX, openFixture.area.viewFrame.minX)
+            }
+        }
+    }
+
+    func testSharedHorizontalEdgesFlagPartiallyVisibleParksWithoutProducingPictures() throws {
+        let screen = CGRect(x: 1_800, y: -258, width: 3_440, height: 1_440)
+        let span: CGFloat = 1_712
+        for side: HideSide in [.left, .right] {
+            let fixture = makeNeighborFixture(
+                orientation: .horizontal, neighborOrigin: side == .left ? screen.minX - 1_000 : screen.maxX,
+                frame: screen, columnSpan: span
+            )
+            let neighbor = try XCTUnwrap(fixture.neighborMonitor)
+            let token = fixture.tokens[0]
+            let geometry = NiriLayoutGeometry(
+                workingArea: fixture.area, gaps: LayoutGaps(horizontal: 0, vertical: 0), orientation: .horizontal
+            )
+            for overlap in [span / 2, 1, 0, span] {
+                let offset = side == .left ? span - overlap : overlap - screen.width
+                var result = LayoutResult(frames: [:], hiddenHandles: [:])
+                fixture.engine.calculateLayoutInto(
+                    result: &result, state: ViewportState(), workspaceId: fixture.workspaceId, geometry: geometry,
+                    hiddenPlacementMonitor: fixture.sourceMonitor,
+                    hiddenPlacementMonitors: [fixture.sourceMonitor, neighbor], viewOffsetOverride: offset,
+                    settledVisibilityOffset: 0, edgePictures: NiriEdgePictureState(isAvailable: true)
+                )
+                XCTAssertEqual(result.hiddenHandles[token], overlap == span ? nil : side)
+                XCTAssertTrue(result.edgeHiddenFrames.isEmpty)
+                XCTAssertEqual(result.hasHorizontalEdgeConflict, overlap > 0 && overlap < span)
+            }
+        }
+    }
+
+    func testUltrawideScrollKeepsCornerToCornerWindowVisibleWithGapsDisabled() throws {
+        try assertUltrawideScroll(sharedEdge: false)
+    }
+
+    func testUltrawideScrollStillParksAtSharedEdgeWithGapsDisabled() throws {
+        try assertUltrawideScroll(sharedEdge: true)
+    }
+
+    private func assertUltrawideScroll(sharedEdge: Bool) throws {
+        let screen = CGRect(x: 1_800, y: 1_182, width: 3_440, height: 1_440)
+        let laptop = CGRect(x: 0, y: 0, width: 1_800, height: 1_182)
+        let usableFrame = CGRect(x: 1_800, y: 1_182, width: 3_440, height: 1_396)
+        let gap: CGFloat = 16
+        let controller = WindowAdmissionTestSupport.controller(prefix: "NiriScrollVisibilityTests")
+        controller.settings.niri.edgeGaps = false
+        let workingFrame = controller.niriWorkingFrame(usableFrame, roomGapLimits: [:], gap: gap)
+        let area = WorkingAreaContext(workingFrame: workingFrame, viewFrame: screen, scale: 1)
+        let fixture = makeNeighborFixture(orientation: .horizontal, neighborOrigin: nil, frame: screen)
+        let engine = fixture.engine
+        let columns = engine.columns(in: fixture.workspaceId)
+        columns[0].width = .fixed(2_230)
+        columns[1].width = .fixed(1_712)
+        var state = ViewportState(activeColumnIndex: 1)
+        state.jumpOffset(to: -1_744)
+        let geometry = NiriLayoutGeometry(
+            workingArea: area, gaps: LayoutGaps(horizontal: gap, vertical: gap), orientation: .horizontal
+        )
+        let sizing = NiriSizingGeometry(workingFrame: workingFrame, gaps: gap, orientation: .horizontal)
+        let source = Monitor(
+            id: fixture.sourceMonitor.id, displayId: 101, frame: screen, visibleFrame: usableFrame,
+            hasNotch: false, name: "Ultrawide"
+        )
+        let neighborFrame = laptop.offsetBy(dx: 0, dy: sharedEdge ? 100 : 0)
+        let neighbor = Monitor(
+            id: .init(displayId: 102), displayId: 102, frame: neighborFrame, visibleFrame: neighborFrame,
+            hasNotch: false, name: "Laptop"
+        )
+        engine.syncWorkspaceAssignments([(workspaceId: fixture.workspaceId, monitor: source)])
+        _ = engine.ensureMonitor(for: neighbor.id, monitor: neighbor)
+        let token = try XCTUnwrap(columns[0].windowNodes.first?.token)
+
+        let summary = engine.columnSummary(in: fixture.workspaceId, state: state, geometry: sizing)
+        XCTAssertEqual(summary.viewport, [sharedEdge ? .before : .intersecting, .intersecting])
+
+        let samples: [(offset: CGFloat?, x: CGFloat)] = [
+            (-2_262, 1_800), (-2_261, 1_799), (-1_915, 1_453), (nil, 1_282)
+        ]
+        for (offset, x) in samples {
+            var result = LayoutResult(frames: [:], hiddenHandles: [:])
+            engine.calculateLayoutInto(
+                result: &result, state: state, workspaceId: fixture.workspaceId, geometry: geometry,
+                hiddenPlacementMonitor: HiddenPlacementMonitorContext(source),
+                hiddenPlacementMonitors: [source, neighbor].map(HiddenPlacementMonitorContext.init),
+                viewOffsetOverride: offset, settledVisibilityOffset: offset == nil ? nil : state.viewOffset,
+                isSettled: offset == nil, edgePictures: NiriEdgePictureState(isAvailable: true)
+            )
+            let parks = sharedEdge && x < screen.minX
+            XCTAssertEqual(result.hiddenHandles[token], parks ? .left : nil, "x=\(x)")
+            XCTAssertEqual(result.hasHorizontalEdgeConflict, parks, "x=\(x)")
+            XCTAssertTrue(result.edgeHiddenFrames.isEmpty)
+            if !parks {
+                let frame = try XCTUnwrap(result.frames[token])
+                XCTAssertEqual(frame, CGRect(x: x, y: 1_182, width: 2_230, height: 1_396))
             }
         }
     }

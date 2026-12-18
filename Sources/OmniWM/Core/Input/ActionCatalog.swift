@@ -45,7 +45,7 @@ struct ActionSpec: Equatable {
 }
 
 enum ActionCatalog {
-    private static let searchLocale = Locale(identifier: Bundle.module.preferredLocalizations.first ?? Locale.current
+    private static let searchLocale = Locale(identifier: Bundle.omniWMResources.preferredLocalizations.first ?? Locale.current
         .identifier)
     static let workspaceSlotRange = 1 ... 9
 
@@ -149,7 +149,7 @@ enum ActionCatalog {
         String(
             localized: resource.defaultValue,
             table: "CanonicalCommandSource",
-            bundle: .module,
+            bundle: .omniWMResources,
             locale: Locale(identifier: "en")
         )
     }
@@ -421,6 +421,6 @@ extension ActionCatalog {
 
 extension LocalizedStringResource.BundleDescription {
     static var omniWM: Self {
-        .atURL(Bundle.module.bundleURL)
+        .atURL(Bundle.omniWMResources.bundleURL)
     }
 }
