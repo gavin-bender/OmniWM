@@ -195,6 +195,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         observeSettings(settings, controller: controller)
         statusBarController?.setup()
         startIPC(settings: settings, controller: controller)
+        BundledBeacon.shared.updateTheme(controller.workspaceBarManager.appTheme())
         BundledBeacon.shared.start()
         updateCoordinator.startAutomaticChecks()
 

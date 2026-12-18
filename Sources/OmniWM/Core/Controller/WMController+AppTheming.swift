@@ -115,10 +115,12 @@ extension WMController {
     }
 
     func appThemePaletteDidChange(_ theme: ShellTheme) {
+        BundledBeacon.shared.updateTheme(theme)
         appThemeService?.paletteDidChange(theme)
     }
 
     func appThemeShellIsOff(theme: @escaping @MainActor () -> ShellTheme, refresh: Bool = false) {
+        BundledBeacon.shared.updateTheme(theme())
         appThemeService?.useThemeWhileShellIsOff(theme, refresh: refresh)
     }
 

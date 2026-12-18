@@ -14,6 +14,7 @@ final class BundledBeacon {
     private var session: (process: Process, input: FileHandle)?
     private var pendingStart: Task<Void, Never>?
     private var settingsRequested = false
+    private var paletteCommand: Data?
     var isBundled: Bool { executable != nil }
 
     private init() {
@@ -57,9 +58,42 @@ final class BundledBeacon {
         do {
             try process.run()
             session = (process, input)
+            if let paletteCommand { sendPalette(paletteCommand) }
         } catch {
             NSLog("Could not launch bundled Beacon: %@", error.localizedDescription)
         }
+    }
+
+    func updateTheme(_ theme: @autoclosure () -> ShellTheme) {
+        guard isBundled else { return }
+        let command = Self.paletteCommand(for: theme())
+        guard paletteCommand != command else { return }
+        paletteCommand = command
+        sendPalette(command)
+    }
+
+    static func paletteCommand(for theme: ShellTheme) -> Data {
+        // Keep uppercase S out of palette frames: older helpers treat any S as
+        // a settings request. P followed immediately by a newline resets the theme.
+        guard theme != .native else { return Data("P\n".utf8) }
+        let roles: [ShellRole] = [.surface, .foreground, .accent, .border]
+        let colors = [false, true].flatMap { dark in
+            let appearance = dark ? ShellPalette.darkAppearance : ShellPalette.lightAppearance
+            var colors: [String] = []
+            appearance.performAsCurrentDrawingAppearance {
+                colors = roles.map { role in
+                    let color = AppThemeColor(ShellRGBA(theme.resolvedColor(role, dark: dark).cgColor))
+                    return color.hexStripped + String(format: "%02x", Int((color.alpha * 255).rounded()))
+                }
+            }
+            return colors
+        }
+        return Data("P\(colors.joined(separator: " "))\n".utf8)
+    }
+
+    private func sendPalette(_ command: Data) {
+        guard let session, session.process.isRunning else { return }
+        try? session.input.write(contentsOf: command)
     }
 
     func openSettings() {
@@ -75,7 +109,7 @@ final class BundledBeacon {
         settingsRequested = false
         do {
             guard let session, session.process.isRunning else { throw CocoaError(.executableNotLoadable) }
-            // One byte per command. Beacon reads queued requests after launch.
+            // The legacy single-byte command also works between palette frames.
             try session.input.write(contentsOf: Data("S".utf8))
         } catch {
             let alert = NSAlert()
