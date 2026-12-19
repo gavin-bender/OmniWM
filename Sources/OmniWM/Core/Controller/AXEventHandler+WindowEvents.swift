@@ -50,9 +50,13 @@ extension AXEventHandler {
         case let .visibilityChanged(windowId, orderedIn):
             if orderedIn { noteHostedWindowRestack(windowId: windowId) }
             let entry = controller.workspaceManager.entry(forWindowId: Int(windowId))
-            if orderedIn, let token = entry?.token {
-                for flight in controller.layoutRefreshController.workspaceSwipe.flights.values where !flight.committing {
-                    flight.liveSlide?.windowOrderedIn(token)
+            if let token = entry?.token {
+                let swipe = controller.layoutRefreshController.workspaceSwipe
+                if swipe.pendingBatchCancelHides.contains(token) { swipe.scheduleSlideAudit() }
+                if orderedIn {
+                    for flight in swipe.flights.values where !flight.committing {
+                        flight.liveSlide?.windowOrderedIn(token)
+                    }
                 }
             }
             guard !orderedIn || entry?.observedState.isNativeWithdrawn == true || hasVisibilityQuery(windowId: windowId)

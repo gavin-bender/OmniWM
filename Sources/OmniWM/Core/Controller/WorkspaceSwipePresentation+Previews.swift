@@ -95,7 +95,7 @@ extension WorkspaceSwipePresentation {
         let flight = presentedFlight ?? self.flight
         let renderer: String
         if let slide = flight?.liveSlide {
-            renderer = slide.followsDisplayLink ? "dock" : "hosted"
+            renderer = slide.usesBatchTransforms ? "dock-batch" : (slide.followsDisplayLink ? "dock" : "hosted")
         } else {
             renderer = controller?.settings.usesLiveWorkspaceSwipes == true ? "none" : "preview"
         }

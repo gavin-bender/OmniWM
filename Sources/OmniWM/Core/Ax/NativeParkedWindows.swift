@@ -107,6 +107,11 @@ final class NativeParkedWindows {
         UInt32(exactly: token.windowId).flatMap { records[$0]?.pid } == token.pid
     }
 
+    func isSlideHidden(_ token: WindowToken) -> Bool {
+        guard let id = UInt32(exactly: token.windowId), owns(token) else { return false }
+        return orderedIn(id) == false
+    }
+
     func stillExists(_ token: WindowToken) -> Bool {
         guard let id = UInt32(exactly: token.windowId), let saved = records[id],
               saved.pid == token.pid else { return false }
@@ -150,13 +155,29 @@ final class NativeParkedWindows {
         }
     }
 
+    func confirmSlideHide(_ token: WindowToken) -> Bool {
+        guard active, let id = UInt32(exactly: token.windowId), previews[id] == nil else { return false }
+        hide(token, reassert: true)
+        // A queued reveal can still be pending even if readback says hidden.
+        // Wait for the subsequent hide to be accepted and published.
+        guard !unconfirmedOrders.contains(id), orderedIn(id) == false,
+              let current = owner(id), current.pid == token.pid else { return false }
+        // An app can order itself out after a confirmed reveal released our record.
+        return records[id].map { $0 == current } ?? true
+    }
+
     func hide(_ token: WindowToken) {
+        hide(token, reassert: false)
+    }
+
+    private func hide(_ token: WindowToken, reassert: Bool) {
         guard active, let id = UInt32(exactly: token.windowId) else { return }
         if let preview = previews[id], preview.owner.pid == token.pid {
             guard endPreview(id, session: preview.session), preview.borrowedVisible else { return }
         }
         if let saved = records[id] {
-            guard unconfirmedOrders.contains(id), saved.pid == token.pid, owner(id) == saved else { return }
+            guard (unconfirmedOrders.contains(id) || (reassert && orderedIn(id) == true)),
+                  saved.pid == token.pid, owner(id) == saved else { return }
         } else {
             guard orderedIn(id) == true, let identity = owner(id), identity.pid == token.pid else { return }
             // Persist ownership before dispatch so a relaunch can undo an interrupted hide.

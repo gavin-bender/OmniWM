@@ -18,8 +18,33 @@ The standalone experiment used two disposable, continuously redrawn panels at th
 
 These are geometry observations, not a sample of every rendered frame. The batch fixture owns its windows; it does not validate foreign-window permissions, input targeting, order changes, or the placement handoff for normal apps. It is evidence for prototyping, not for switching the default renderer.
 
-## Next experiment
+## Prototype helper on the target Mac
 
-Use the existing `omniwm_dock_batch_available` capability check and test the prototype protocol `2.1.46` on eligible real windows on one native Space. The tested desktop has `2.1.45`, which does not advertise batch transforms. Do not try the new opcode on that service or enable captured previews as a fallback.
+After loading the prototype `2.1.46` helper, the same two-panel animation matched all 120 samples through the real Dock, with both panels restored. The static probe then held a real ChatGPT window at `y=-452`: 24 of 24 samples matched at unit scale with the physical frame unchanged, and the original geometry was verified after removal of the transform. This establishes foreign-window translation through Dock, not a full workspace handoff.
 
-Translate the real windows together at unit scale so their physical frames do not cross the menu-bar edge on each tick. Keep placement and visibility ownership until landing or cancellation is verified: establish an untransformed baseline, keep incoming windows hidden until their initial geometry is ready, and verify that all transforms are cleared and physical placement is restored before returning input and focus to applications. Handle ambiguous replies by verifying geometry instead of replaying a frame. Test a partial drag and hold, reversal and cancel, rapid consecutive switches, and a failed or lost reply before enabling the path by default.
+## Dev-only workspace experiment
+
+Enable or disable the preference before a gesture:
+
+```sh
+defaults write com.barut.OmniWM.dev ExperimentalBatchWorkspaceSwipes -bool YES
+defaults delete com.barut.OmniWM.dev ExperimentalBatchWorkspaceSwipes
+```
+
+This is a Dev-only opt-in for vertical trackpad gestures on a single display with eligible windows and a compatible helper. The trace labels the experimental renderer `dock-batch`. Ineligible gestures still use the existing capture-free physical-move path for external windows, or the hosted path where applicable. Neither path uses captured previews.
+
+In the first live trace (`omniwm-trace-1797639351410-1797639373514.log`), 6 of 36 recorded starts used `dock-batch`. On the last batch swipe, order-in requests for two incoming windows were about 23 ms apart. The experimental path now allows a brief wait to reveal incoming neighbors together once their drawing positions are confirmed. Handoff also recognizes an explicitly ordered-out source as hidden even while its physical frame still overlaps the display.
+
+The same trace showed iPhone Mirroring (`125512`) as skipped in 25 of the 30 physical-path starts. A subsequent read-only check found it ordered out, with base origin `(1799,151)` and drawing origin `(0,3)`. That state fails the drawing-at-base check. The Dev experiment now leaves already-hidden incoming windows with an existing transform parked for ordinary landing, provided OmniWM can still confirm ownership of their native park. It does not move, transform, or reveal those windows during the swipe. An outgoing window with an existing transform still rules out batching.
+
+With the Dev experiment enabled, `workspace-batch-fallback` records the check, window ID when applicable, and incoming or outgoing role. It also distinguishes queued gestures from window failures. `workspace-batch-deferred` identifies an incoming window intentionally left parked. A vertical slide cannot select batching by silently dropping a participant whose bounds, park position, or previous transform reset could not be confirmed.
+
+## Latest live result and remaining validation
+
+In `omniwm-trace-1797642720797-1797642740404.log`, the Dev build used `dock-batch` for 24 of 26 swipes, with ChatGPT participating in 19. The other two used the queued physical path and the hosted path. All 26 completed with no physical clamp corrections, placement failures, or unconfirmed handoffs. The tester reported this was the most stable build yet. The trace measures geometry and ordering, not every rendered frame. In this build the physical clamp handler no longer corrects batch-owned windows: even a two-point height change in ChatGPT could trigger a legacy physical move underneath its translation.
+
+The follow-up cleanup defers both transform reset and physical restoration when a cancelled swipe has not confirmed order-out. A released swipe whose transform cannot be retired does not immediately hand off to ordinary placement. Batch handoff also waits for missing or not-yet-visible incoming windows that still belong to the destination.
+
+The retest with this cleanup (`omniwm-trace-1797645400590-1797645419244.log`) recorded 20 batched trackpad swipes, all completed without clamp corrections, placement failures, or unconfirmed handoffs. One additional trackpad gesture switched without animation because all candidate windows were deferred. The four keyboard switches used the physical-move path and accounted for all three clamp corrections in the trace. The tester reported smooth trackpad switching and separately confirmed cancellation felt fine; the trace itself does not contain a cancellation. Use the `began` and `committed` events to identify the renderer: the motion layer's `released` event still carries a legacy `preview` label even for capture-free swipes.
+
+Keep the gate on `omniwm_dock_batch_available`. Helpers such as `2.1.45` do not advertise batch transforms; do not send the new opcode to them. An ambiguous reply requires WindowServer readback, not a replay of the animation frame. Delayed and lost replies are covered by automated tests; exercise them on the real Dock helper before considering a default change.

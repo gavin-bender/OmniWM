@@ -58,6 +58,38 @@ final class NativeParkedWindowsTests: XCTestCase {
         XCTAssertEqual(orders, [false, true])
     }
 
+    func testSlideHideCannotTrustAPreRevealReadOrTouchAReplacementOwner() throws {
+        let suite = "NativeParkedWindowsTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let token = WindowToken(pid: 7, windowId: 8)
+        let id = UInt32(token.windowId)
+        let identity = NativeParkedWindows.Owner(pid: token.pid, launchDate: Date())
+        var currentOwner = identity
+        var orders: [Bool] = []
+        let manager = NativeParkedWindows(defaults: defaults, owner: { _ in currentOwner }, orderedIn: { _ in false },
+                                          order: { _, visible in
+                                              orders.append(visible)
+                                              return orders.count > 1
+                                          }, enqueueOrder: { _, _ in true }, available: { true })
+        manager.start()
+        XCTAssertTrue(manager.confirmSlideHide(token))
+        XCTAssertFalse(manager.owns(token), "Don't claim a window the app ordered out itself")
+        XCTAssertTrue(manager.enqueueSlideOrder(id, owner: identity, visible: false))
+        manager.confirmSlideOrder(id, owner: identity, visible: false)
+        XCTAssertTrue(manager.enqueueSlideOrder(id, owner: identity, visible: true))
+        XCTAssertFalse(manager.confirmSlideHide(token), "Readback still says hidden before the queued reveal publishes")
+        XCTAssertEqual(orders, [false])
+
+        currentOwner = .init(pid: token.pid, launchDate: identity.launchDate.addingTimeInterval(1))
+        XCTAssertFalse(manager.confirmSlideHide(token))
+        XCTAssertEqual(orders, [false], "Never order a replacement owner out")
+
+        currentOwner = identity
+        XCTAssertTrue(manager.confirmSlideHide(token))
+        XCTAssertEqual(orders, [false, false])
+    }
+
     func testUnconfirmedRevealRetainsOwnershipForRetry() throws {
         let suite = "NativeParkedWindowsTests-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

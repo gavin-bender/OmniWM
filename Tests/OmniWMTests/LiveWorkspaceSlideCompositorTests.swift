@@ -384,7 +384,8 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         XCTAssertEqual(submissions, 3)
         _ = slide.restore(keepingIncomingPlacement: false) { _ in XCTFail("Window did not return to its starting position") }
         XCTAssertEqual(submissions, 4)
-        XCTAssertEqual(SkyLight.shared.currentWindowBounds(UInt32(id)), ScreenCoordinateSpace.toWindowServer(rect: member.original))
+        let original = ScreenCoordinateSpace.toWindowServer(rect: member.original)
+        try await waitForSlideReadback { SkyLight.shared.currentWindowBounds(UInt32(id)) == original }
     }
 
     func testCoveredWindowWaitsForFrontAndUnexpectedOrderInIsReparkedOnlyWhileHidden() async throws {
@@ -559,6 +560,229 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         await slide.beginLanding()?.value
         XCTAssertEqual(submitted.last, ScreenCoordinateSpace.toWindowServer(rect: frame).origin)
         _ = slide.restore(keepingIncomingPlacement: true) { _ in }
+    }
+
+    func testBatchSlideStagesAndRevealsThenHidesSourceBeforeResettingOnCommit() async throws {
+        try await exerciseBatchSlide(commit: true)
+    }
+
+    func testBatchSlideCancelsToTheOriginalFramesEvenIfResetReplyWasLost() async throws {
+        try await exerciseBatchSlide(commit: false)
+    }
+
+    func testBatchFallbackNamesTheWindowWhoseDrawingIsAlreadyOffset() async throws {
+        let trace = TrackpadScrollTrace.shared
+        trace.beginCapture()
+        defer { trace.endCapture() }
+        try await exerciseBatchSlide(commit: false, alreadyTranslatedIndex: 0)
+    }
+
+    func testBatchDefersAlreadyTranslatedParkedIncomingWindowWithoutTouchingIt() async throws {
+        let trace = TrackpadScrollTrace.shared
+        trace.beginCapture()
+        defer { trace.endCapture() }
+        try await exerciseBatchSlide(commit: true, alreadyTranslatedIndex: 2)
+    }
+
+    func testBatchSlideDoesNotPhysicallyCorrectAnIncomingWindowsHeightCap() async throws {
+        try await exerciseBatchSlide(commit: false, simulateHeightCap: true)
+    }
+
+    func testBatchCancelWaitsForOrderOutAfterQueuedReveal() async throws {
+        try await exerciseBatchSlide(commit: false, delayCancelHide: true)
+    }
+
+    private func exerciseBatchSlide(commit: Bool, alreadyTranslatedIndex: Int? = nil, simulateHeightCap: Bool = false,
+                                    delayCancelHide: Bool = false) async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let display = screen.frame
+        let y = simulateHeightCap ? screen.visibleFrame.maxY - 318 : display.midY - 160
+        let frame = CGRect(x: display.midX - 90, y: y, width: 180, height: 320)
+        let panels = (0..<3).map { index in
+            NSPanel(contentRect: frame.offsetBy(dx: CGFloat(index) * 70, dy: 0),
+                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        }
+        panels.forEach { $0.orderFrontRegardless() }
+        defer { panels.forEach { $0.orderOut(nil) } }
+        let ids = panels.map { UInt32($0.windowNumber) }
+        let members = panels.enumerated().map { index, panel in
+            LiveWorkspaceSlide.Member(
+                token: .init(pid: getpid(), windowId: panel.windowNumber),
+                window: .init(element: AXUIElementCreateApplication(getpid()), windowId: panel.windowNumber),
+                layout: frame.offsetBy(dx: index == 2 ? 180 : 0, dy: 0),
+                original: panel.frame, parkOrigin: panel.frame.origin, incoming: index != 0
+            )
+        }
+        let original = Dictionary(uniqueKeysWithValues: zip(ids, panels.map { ScreenCoordinateSpace.toWindowServer(rect: $0.frame) }))
+        var bases = original
+        var origins = original.mapValues(\.origin)
+        let deferred = alreadyTranslatedIndex.map { ids[$0] }
+        if let deferred { origins[deferred]?.x += 40 }
+        let originalOrigins = origins
+        var stagedMoves: [UInt32] = []
+        var heightCap: CGRect?
+        var readsAfterHeightCap = 0
+        var groups: [Set<UInt32>] = []
+        var pending: [OmniWMDockTransform] = []
+        var deferBatch = true
+        func apply(_ transforms: [OmniWMDockTransform]) {
+            for transform in transforms {
+                XCTAssertEqual(transform.scale, 1)
+                origins[transform.window] = CGPoint(x: CGFloat(transform.x), y: CGFloat(transform.y))
+            }
+        }
+        var visible = Set(ids)
+        let owner = NativeParkedWindows.Owner(pid: getpid(), launchDate: Date())
+        let owners = Dictionary(uniqueKeysWithValues: ids.map { ($0, owner) })
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var queuedReveal = false
+        let delayedID = ids[1]
+        let order: @MainActor (UInt32, Bool) -> Bool = { id, show in
+            if id == delayedID, !show, queuedReveal {
+                // Dock processes the earlier reveal first. It acknowledges the hide,
+                // but the window is still ordered in until WindowServer publishes it.
+                queuedReveal = false
+                visible.insert(id)
+            } else if show {
+                visible.insert(id)
+            } else {
+                visible.remove(id)
+            }
+            return true
+        }
+        let parks = NativeParkedWindows(defaults: defaults, owner: { owners[$0] }, orderedIn: { visible.contains($0) },
+                                        order: order, enqueueOrder: { id, show in
+            if delayCancelHide, id == delayedID, show {
+                queuedReveal = true
+                return true
+            }
+            return order(id, show)
+        }, available: { true })
+        parks.start()
+        defer { parks.stop() }
+        for member in members where member.incoming { parks.hide(member.token) }
+        let incomingIDs = Set(ids.dropFirst().filter { $0 != deferred })
+        let movingIDs = Set(ids.filter { $0 != deferred })
+        let inventory = Dictionary(uniqueKeysWithValues: original.map { id, frame in
+            (id, WindowServerInfo(id: id, pid: getpid(), level: 0, frame: frame, isOrderedIn: visible.contains(id)))
+        })
+        let slide = LiveWorkspaceSlide(
+            members: members, viewport: display, dockDisplay: display, destinationOffset: .init(dx: 0, dy: -display.height),
+            nativeParks: parks, nativeOrderOwners: owners, initialWindows: inventory,
+            physicalMoves: .init(available: { true }, submit: { moves in
+                for index in moves.indices {
+                    let id = moves[index].window
+                    XCTAssertFalse(visible.contains(id), "Only hidden windows may be physically staged or restored")
+                    stagedMoves.append(id)
+                    bases[id]?.origin = moves[index].target
+                    origins[id] = moves[index].target
+                    moves[index].accepted = true
+                }
+            }), batchTransforms: .init(available: { true }, enqueue: { transforms in
+                groups.append(Set(transforms.map(\.window)))
+                if deferBatch { pending = transforms } else { apply(transforms) }
+                return true
+            }, submit: { transforms in
+                apply(transforms)
+                return false // A lost reply must not prevent confirming a successful reset.
+            }, geometry: { id in
+                guard let base = bases[id], let origin = origins[id] else { return nil }
+                return (base, CGAffineTransform(translationX: -origin.x, y: -origin.y))
+            }), readPhysicalWindows: { requested in
+                if heightCap != nil { readsAfterHeightCap += 1 }
+                return Dictionary(uniqueKeysWithValues: requested.compactMap { id in
+                    let observed = (id == ids[1] ? heightCap : nil) ?? bases[id]
+                    return observed.map { (id, LiveWorkspaceSlide.PhysicalSample(frame: $0, pid: getpid(), isOrderedIn: visible.contains(id))) }
+                })
+            }
+        )
+        if alreadyTranslatedIndex == 0 {
+            XCTAssertFalse(slide.usesBatchTransforms)
+            XCTAssertEqual(slide.members.map(\.token), members.dropFirst().map(\.token))
+            let fallback = "workspace-batch-fallback reason=drawing-not-at-base win=\(ids[0]) side=outgoing"
+            XCTAssertTrue(TrackpadScrollTrace.shared.dump().contains(fallback))
+            XCTAssertTrue(groups.isEmpty)
+            return
+        }
+        XCTAssertTrue(slide.usesBatchTransforms)
+        if let deferred {
+            let entry = "workspace-batch-deferred reason=parked-window-with-existing-transform win=\(deferred) side=incoming"
+            XCTAssertTrue(TrackpadScrollTrace.shared.dump().contains(entry))
+            XCTAssertNil(slide.membersByWindowId[Int(deferred)])
+        }
+        let source = CGVector(dx: 0, dy: 20)
+        let destination = CGVector(dx: 0, dy: -30)
+        XCTAssertTrue(slide.update(source: source, destination: destination))
+        XCTAssertEqual(groups, [movingIDs])
+        XCTAssertEqual(Set(stagedMoves), incomingIDs)
+        XCTAssertTrue(visible.isDisjoint(with: incomingIDs), "Do not reveal until WindowServer reports the translation")
+        if incomingIDs.count == 2 {
+            apply(pending.filter { $0.window != ids[2] })
+            XCTAssertTrue(slide.update(source: source, destination: destination))
+            XCTAssertTrue(visible.isDisjoint(with: incomingIDs), "Don't reveal a ready window alone while its neighbor is still publishing")
+        }
+        apply(pending)
+        deferBatch = false
+        XCTAssertTrue(slide.update(source: source, destination: destination))
+        if delayCancelHide {
+            XCTAssertTrue(queuedReveal)
+            XCTAssertFalse(visible.contains(delayedID))
+            let drawing = origins[delayedID]
+            let stagedBase = bases[delayedID]
+            let moveCount = stagedMoves.filter { $0 == delayedID }.count
+            let delayed = members[1].token
+            let unresolved = slide.restore(keepingIncomingPlacement: false) { _ in XCTFail("Unexpected restore") }
+            XCTAssertEqual(unresolved.map(\.token), [delayed])
+            XCTAssertEqual(slide.pendingBatchCancelHides, [delayed])
+            XCTAssertTrue(visible.contains(delayedID), "The queued reveal published before order-out")
+            XCTAssertEqual(origins[delayedID], drawing, "Don't clear the translation until order-out is confirmed")
+            XCTAssertEqual(bases[delayedID], stagedBase)
+            XCTAssertEqual(stagedMoves.filter { $0 == delayedID }.count, moveCount, "Don't physically park a visible window")
+            XCTAssertEqual(origins[ids[0]], original[ids[0]]?.origin, "The source can already be restored")
+            XCTAssertEqual(bases[ids[2]], original[ids[2]], "A confirmed hidden neighbor can already be restored")
+            visible.remove(delayedID)
+            XCTAssertTrue(parks.confirmSlideHide(delayed), "Later readback can now admit cleanup")
+            return
+        }
+        XCTAssertTrue(incomingIDs.isSubset(of: visible))
+        try await waitForSlideReadback { members.dropFirst().allSatisfy { !slide.isHoldingOffscreen($0.token) } }
+        if simulateHeightCap {
+            let id = ids[1]
+            let base = try XCTUnwrap(bases[id])
+            let titleBarEdge = ScreenCoordinateSpace.toWindowServer(rect: screen.visibleFrame).minY
+            XCTAssertEqual(titleBarEdge - base.minY, 2, accuracy: 0.01)
+            heightCap = CGRect(x: base.minX, y: base.minY + 2, width: base.width, height: base.height - 2)
+            slide.windowFrameChanged(id)
+            // Let any notification-driven task finish while the fake slide is still live.
+            try await Task.sleep(for: .milliseconds(15))
+            XCTAssertEqual(readsAfterHeightCap, 0, "Do not read batch-owned windows for physical clamp recovery")
+            XCTAssertEqual(stagedMoves, Array(ids.dropFirst()), "Only staging may physically move the incoming windows")
+        }
+        if commit {
+            deferBatch = true
+            XCTAssertEqual(slide.prepareBatchCommit(), LiveWorkspaceSlide.BatchCommitStatus.waiting)
+            XCTAssertFalse(visible.contains(ids[0]))
+            XCTAssertEqual(groups.last, movingIDs)
+            apply(pending)
+            XCTAssertEqual(slide.prepareBatchCommit(), LiveWorkspaceSlide.BatchCommitStatus.ready)
+            XCTAssertTrue(slide.restore(keepingIncomingPlacement: true) { _ in XCTFail("Unexpected restore") }.isEmpty)
+            XCTAssertEqual(Set(stagedMoves), incomingIDs)
+            XCTAssertEqual(stagedMoves.count, incomingIDs.count)
+        } else {
+            XCTAssertTrue(slide.restore(keepingIncomingPlacement: false) { _ in XCTFail("Unexpected restore") }.isEmpty)
+            XCTAssertEqual(visible, [ids[0]])
+            XCTAssertEqual(bases, original)
+        }
+        for id in movingIDs { XCTAssertEqual(origins[id], bases[id]?.origin) }
+        if let deferred {
+            XCTAssertEqual(origins[deferred], originalOrigins[deferred])
+            XCTAssertEqual(bases[deferred], original[deferred])
+            XCTAssertFalse(visible.contains(deferred), "Normal workspace placement owns the deferred reveal")
+            XCTAssertTrue(groups.allSatisfy { !$0.contains(deferred) })
+        }
     }
 
     func testPartialGestureWithUnavailableCompositorKeepsWindowAndCreatesNoOverlay() throws {

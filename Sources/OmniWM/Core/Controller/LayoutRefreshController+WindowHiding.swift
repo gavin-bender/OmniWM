@@ -230,7 +230,7 @@ extension LayoutRefreshController {
         requiresNativePark: Bool = false,
         trustsKnownFrames: Bool = false
     ) {
-        let targets = workspaceSwipe.flights.isEmpty ? targets : targets.filter { !deferLayoutDuringSwipe(for: $0.entry.token) }
+        let targets = targets.filter { !deferLayoutDuringSwipe(for: $0.entry.token) }
         guard !targets.isEmpty, let controller else { return }
         if !isAnimationTick {
             primeFrames(for: targets) { trustsKnownFrames && controller.axManager.knownFrame(for: $0.windowId) != nil }

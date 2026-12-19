@@ -11,6 +11,7 @@ final class WorkspaceSwipePresentation {
     private(set) var flights: [Monitor.ID: Flight] = [:]
     private weak var gestureFlight: Flight?
     var pendingSlideResets: [WindowToken: AXWindowRef] = [:]
+    var pendingBatchCancelHides: Set<WindowToken> = []
     var pendingPhysicalRestores: [WindowToken: (member: LiveWorkspaceSlide.Member, workspace: WorkspaceDescriptor.ID)] = [:]
     var retiredSlideWindows: [WindowToken: AXWindowRef] = [:]
     var slideAuditTask: Task<Void, Never>?
@@ -26,7 +27,7 @@ final class WorkspaceSwipePresentation {
     let previewFactory: (@MainActor (WMController) -> WorkspaceSwipePreview)?
     let mediaTimeProvider: () -> TimeInterval
     var handoffWindowInfo: @MainActor (Set<UInt32>) async throws -> [UInt32: WindowServerInfo]? = {
-        try await SkyLight.shared.queryWindowInfoDeferred(windowIds: $0)
+        try await SkyLight.shared.queryWindowInfoDeferred(windowIds: $0, includeOrderedIn: true)
     }
 
     var handoffSleep: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
@@ -273,8 +274,14 @@ final class WorkspaceSwipePresentation {
         guard isCurrent(flight), let slide = flight.liveSlide, !flight.committing else { return }
         if flight.motion.target == 1 {
             // Restore the interrupted slide before layout performs the committed switch.
-            finishLiveSlide(slide)
+            let wasBatch = slide.usesBatchTransforms
+            let released = finishLiveSlide(slide)
             flight.liveSlide = nil
+            if wasBatch && !released {
+                cancel(flight, reason: "batch-transform-release-failed")
+                runPendingSwitches(after: flight)
+                return
+            }
             commit(flight)
         } else {
             let keepContact = self.flight === flight && flight.motion.target == nil
@@ -538,7 +545,16 @@ extension WorkspaceSwipePresentation {
         guard isCurrent(flight) else { return }
         // An interrupted spring has no final image to preserve. During a normal
         // landing keep each window at its last visible position until it is placed.
-        if let slide = flight.liveSlide, slide.followsDisplayLink, abs(1 - flight.progress) > 0.025 {
+        if let slide = flight.liveSlide, slide.usesBatchTransforms {
+            switch slide.prepareBatchCommit() {
+            case .waiting: return
+            case .failed:
+                cancel(flight, reason: "batch-transform-release-failed")
+                runPendingSwitches(after: flight)
+                return
+            case .ready: break
+            }
+        } else if let slide = flight.liveSlide, slide.followsDisplayLink, abs(1 - flight.progress) > 0.025 {
             let released = finishLiveSlide(slide)
             flight.liveSlide = nil
             guard released else {

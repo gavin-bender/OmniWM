@@ -73,6 +73,8 @@ enum TrackpadScrollTrace {
         case workspaceFallback(cumulative: Double, velocity: Double, allowFlick: Bool, fired: Bool)
         case workspaceHandoff(windowId: UInt32, incoming: Bool, coverage: Double, expected: CGRect, observed: CGRect)
         case workspaceMove(windowId: UInt32, action: String, origin: CGPoint)
+        case workspaceBatchFallback(reason: String, windowId: UInt32? = nil, incoming: Bool? = nil)
+        case workspaceBatchDeferred(windowId: UInt32)
         case overviewMotion(action: String, progress: Double, velocity: Double, target: Double? = nil)
         case overviewScroll(
             phase: UInt, momentum: UInt, precise: Bool, state: String, suppressed: Bool,
@@ -133,6 +135,11 @@ enum TrackpadScrollTrace {
                 + " coverage=\(decimal(coverage)) expected=\(expected) observed=\(observed)"
         case let .workspaceMove(windowId, action, origin):
             "workspace-move win=\(windowId) action=\(action) origin=\(origin)"
+        case let .workspaceBatchFallback(reason, windowId, incoming):
+            "workspace-batch-fallback reason=\(reason) win=\(windowId.map(String.init) ?? "none")"
+                + " side=\(incoming.map { $0 ? "incoming" : "outgoing" } ?? "none")"
+        case let .workspaceBatchDeferred(windowId):
+            "workspace-batch-deferred reason=parked-window-with-existing-transform win=\(windowId) side=incoming"
         case let .workspaceFallback(cumulative, velocity, allowFlick, fired):
             "workspace-fallback cumulative=\(cumulative) velocityUnits=\(velocity) allowFlick=\(allowFlick) fired=\(fired)"
         case let .overviewMotion(action, progress, velocity, target):

@@ -23,3 +23,19 @@ Before moving anything, the runner writes a recovery journal outside the repo. I
 ```sh
 python3 Scripts/static-window-move/probe.py --restore JOURNAL_PATH
 ```
+
+## Opt-in batch-transform experiment
+
+`batch_probe.py` tests drawing translations, not physical moves, using an existing `2.1.46` helper that advertises batch transforms. It does not install a helper or change OmniWM's active renderer. Check compatibility without touching windows:
+
+```sh
+python3 Scripts/static-window-move/batch_probe.py --check
+```
+
+Build `Geometry.swift` on the build host (`xcrun swiftc Scripts/static-window-move/Geometry.swift -o geometry`) and copy the binary to the test Mac. Run that observer with `--transforms` and send it a blank input line to list current window IDs and their transforms. Choose disposable windows on the main display and leave them alone for the duration of the probe:
+
+```sh
+python3 Scripts/static-window-move/batch_probe.py --observer ./geometry --windows FIRST_ID SECOND_ID --target-y -452
+```
+
+A pass verifies that every window kept its original physical frame and stayed at the requested visual position at unit scale during the hold, then returned to the original transform. The probe does not test animated transitions or compositor frame boundaries. If interrupted, preserve the printed journal and use `batch_probe.py --observer ./geometry --restore JOURNAL_PATH` while those same windows are still open.

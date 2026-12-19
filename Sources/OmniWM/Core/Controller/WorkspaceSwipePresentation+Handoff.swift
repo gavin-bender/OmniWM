@@ -10,6 +10,7 @@ extension WorkspaceSwipePresentation {
     final class Handoff {
         let incoming: [UInt32: CGRect]
         let outgoing: [UInt32: CGRect]
+        private let checksWindowOrder: Bool
         var readback: Task<Void, Never>?
         var deadline: Task<Void, Never>?
         var reportedWaiting = false
@@ -18,7 +19,8 @@ extension WorkspaceSwipePresentation {
             Set(incoming.keys).union(outgoing.keys)
         }
 
-        init(flight: Flight) {
+        init(flight: Flight, checksWindowOrder: Bool = false) {
+            self.checksWindowOrder = checksWindowOrder
             let incoming = Self.frames(of: flight.destination.items)
             self.incoming = incoming
             let visibleArea = flight.preparation.frame
@@ -27,12 +29,11 @@ extension WorkspaceSwipePresentation {
             }
         }
 
-        func shortfalls(in windows: [UInt32: WindowServerInfo]) -> [TrackpadScrollTrace.Event] {
-            Self.shortfalls(incoming, in: windows, incoming: true) + Self.shortfalls(
-                outgoing,
-                in: windows,
-                incoming: false
-            )
+        func shortfalls(
+            in windows: [UInt32: WindowServerInfo], expectsIncoming: (UInt32) -> Bool = { _ in true }
+        ) -> [TrackpadScrollTrace.Event] {
+            shortfalls(incoming, in: windows, incoming: true, expectsWindow: expectsIncoming)
+                + shortfalls(outgoing, in: windows, incoming: false, expectsWindow: { _ in true })
         }
 
         func cancel() {
@@ -44,15 +45,26 @@ extension WorkspaceSwipePresentation {
             Dictionary(items.map { (UInt32($0.token.windowId), $0.frame) }, uniquingKeysWith: { first, _ in first })
         }
 
-        private static func shortfalls(
+        private func shortfalls(
             _ expectations: [UInt32: CGRect],
             in windows: [UInt32: WindowServerInfo],
-            incoming: Bool
+            incoming: Bool,
+            expectsWindow: (UInt32) -> Bool
         ) -> [TrackpadScrollTrace.Event] {
             expectations.compactMap { id, expected in
-                guard let window = windows[id] else { return nil }
-                let observed = ScreenCoordinateSpace.toAppKit(rect: window.frame)
-                let coverage = coverage(of: expected, by: observed)
+                guard !checksWindowOrder || expectsWindow(id) else { return nil }
+                let observed: CGRect
+                let coverage: Double
+                if let window = windows[id] {
+                    observed = ScreenCoordinateSpace.toAppKit(rect: window.frame)
+                    // An ordered-out window can retain a frame inside the viewport.
+                    let hidden = incoming ? window.isOrderedIn != true : window.isOrderedIn == false
+                    coverage = checksWindowOrder && hidden ? 0 : Self.coverage(of: expected, by: observed)
+                } else {
+                    guard checksWindowOrder, incoming else { return nil }
+                    observed = .null
+                    coverage = 0
+                }
                 guard (coverage >= 0.5) != incoming else { return nil }
                 return .workspaceHandoff(
                     windowId: id, incoming: incoming, coverage: coverage, expected: expected, observed: observed
@@ -69,7 +81,7 @@ extension WorkspaceSwipePresentation {
 
     func confirmHandoff(_ flight: Flight) {
         guard flight.handoff == nil else { return }
-        let handoff = Handoff(flight: flight)
+        let handoff = Handoff(flight: flight, checksWindowOrder: flight.liveSlide?.usesBatchTransforms == true)
         guard !handoff.windowIds.isEmpty else {
             finishHandoff(flight, confirmed: true)
             return
@@ -106,7 +118,12 @@ extension WorkspaceSwipePresentation {
                     finishHandoff(flight, confirmed: false)
                     return
                 }
-                let shortfalls = handoff.shortfalls(in: windows)
+                let shortfalls = handoff.shortfalls(in: windows) { id in
+                    guard let token = flight.destination.items.first(where: { $0.token.windowId == Int(id) })?.token else {
+                        return false
+                    }
+                    return controller?.workspaceManager.entry(for: token)?.workspaceId == flight.destination.id
+                }
                 guard !shortfalls.isEmpty else {
                     finishHandoff(flight, confirmed: true)
                     return

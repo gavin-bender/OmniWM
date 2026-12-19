@@ -1920,6 +1920,37 @@ final class WorkspaceSwipePresentationTests: XCTestCase {
         ]).isEmpty)
     }
 
+    func testBatchHandoffUsesWindowOrderAsWellAsPhysicalCoverage() {
+        let monitor = makeMonitor(1, x: 0, y: 0)
+        let source = WorkspaceSwipePresentation.Workspace(id: UUID(), items: [
+            .init(handle: WindowHandle(id: WindowToken(pid: 764_961, windowId: 11)), frame: Self.sourceFrame)
+        ])
+        let destination = WorkspaceSwipePresentation.Workspace(id: UUID(), items: [
+            .init(handle: WindowHandle(id: WindowToken(pid: 764_962, windowId: 12)), frame: Self.sourceFrame)
+        ])
+        let flight = WorkspaceSwipePresentation.Flight(
+            preparation: .init(monitor: monitor, frame: monitor.visibleFrame, source: source, previous: nil, next: destination),
+            destination: destination, axis: .vertical, cumulative: 20, isNext: true, timestamp: 1,
+            recognitionMovement: nil, captureFree: true
+        )
+        let handoff = WorkspaceSwipePresentation.Handoff(flight: flight, checksWindowOrder: true)
+        var outgoing = Self.windowInfo(id: 11, appKitFrame: Self.sourceFrame)
+        var incoming = Self.windowInfo(id: 12, appKitFrame: Self.sourceFrame)
+        outgoing.isOrderedIn = false
+        incoming.isOrderedIn = true
+        XCTAssertTrue(handoff.shortfalls(in: [11: outgoing, 12: incoming]).isEmpty)
+
+        XCTAssertEqual(handoff.shortfalls(in: [11: outgoing]).count, 1, "A managed incoming window can publish late")
+        XCTAssertTrue(handoff.shortfalls(in: [11: outgoing], expectsIncoming: { $0 != 12 }).isEmpty,
+                      "A window that left the destination no longer owns a handoff expectation")
+        incoming.isOrderedIn = nil
+        XCTAssertEqual(handoff.shortfalls(in: [11: outgoing, 12: incoming]).count, 1)
+        incoming.isOrderedIn = false
+        XCTAssertEqual(handoff.shortfalls(in: [11: outgoing, 12: incoming]).count, 1)
+        outgoing.isOrderedIn = nil
+        XCTAssertEqual(handoff.shortfalls(in: [11: outgoing, 12: incoming]).count, 2)
+    }
+
     func testHandoffWithoutWindowServerAccessRemovesTheOverlayAtSettlement() async throws {
         let fixture = try previewFixture()
         defer { fixture.swipe.cancel(reason: "test") }

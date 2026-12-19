@@ -23,6 +23,8 @@ typedef struct {
 // Verify geometry before handing control back, including after a lost reply.
 bool omniwm_dock_batch_available(void);
 bool omniwm_dock_batch_submit(const OmniWMDockTransform *_Nonnull transforms, size_t count);
+// Writes one frame in submission order without waiting for Dock on the display thread.
+bool omniwm_dock_batch_enqueue(const OmniWMDockTransform *_Nonnull transforms, size_t count);
 
 typedef struct {
     uint32_t window;

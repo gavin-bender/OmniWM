@@ -106,14 +106,38 @@ final class LiveWorkspaceSlide {
         }
     }
 
+    @MainActor
+    struct BatchTransforms {
+        let available: () -> Bool
+        let enqueue: ([OmniWMDockTransform]) -> Bool
+        let submit: ([OmniWMDockTransform]) -> Bool
+        let geometry: (UInt32) -> (CGRect, CGAffineTransform)?
+
+        static let dock = BatchTransforms(
+            available: { omniwm_dock_batch_available() },
+            enqueue: { omniwm_dock_batch_enqueue($0, $0.count) },
+            submit: { omniwm_dock_batch_submit($0, $0.count) },
+            geometry: { id in
+                var base = CGRect.zero
+                var matrix = CGAffineTransform.identity
+                guard omniwm_dock_slide_geometry(id, &base, &matrix) else { return nil }
+                return (base, matrix)
+            }
+        )
+    }
+
+    enum BatchCommitStatus: Equatable { case ready, waiting, failed }
+
     let members: [Member]
     let membersByWindowId: [Int: Member]
     private let viewport: CGRect
     private var dockSlide: DockWorkspaceSlide?
     private var restoring = false
     private(set) var pendingPhysicalRestores: [Member] = []
+    private(set) var pendingBatchCancelHides: Set<WindowToken> = []
     var followsDisplayLink: Bool { dockSlide != nil }
     var isStaging: Bool { dockSlide?.isStaging == true }
+    var usesBatchTransforms: Bool { dockSlide?.usesBatchTransforms == true }
 
     func ownsLayout(of token: WindowToken) -> Bool {
         !restoring && (membersByWindowId[token.windowId]?.token == token || hostedMembers.contains { $0.token == token })
@@ -125,7 +149,7 @@ final class LiveWorkspaceSlide {
         nativeParks: NativeParkedWindows? = nil,
         nativeOrderOwners: [UInt32: NativeParkedWindows.Owner] = [:], initialWindows: [UInt32: WindowServerInfo] = [:],
         hostedManager: ShellAppWindowManager? = nil, hostedMembers: [HostedMember] = [],
-        physicalMoves: PhysicalMoves = .init(),
+        physicalMoves: PhysicalMoves = .init(), batchTransforms: BatchTransforms? = nil,
         writeDockPosition: @escaping PositionWriter = { member, frame, verify in
             // AppKit can animate AX position writes for enhanced-UI apps. The
             // physical move from the parking strip must finish before the reveal.
@@ -148,6 +172,7 @@ final class LiveWorkspaceSlide {
                                           progressBounds: progressBounds,
                                           nativeParks: nativeParks, nativeOrderOwners: nativeOrderOwners,
                                           initialWindows: initialWindows, physicalMoves: physicalMoves,
+                                          batchTransforms: hostedMembers.isEmpty ? batchTransforms : nil,
                                           readWindows: readPhysicalWindows, writePosition: writeDockPosition)
         }
         let dock = dockSlide
@@ -227,6 +252,10 @@ final class LiveWorkspaceSlide {
         return members.filter { dockSlide.owns(UInt32($0.window.windowId)) }
     }
 
+    func prepareBatchCommit() -> BatchCommitStatus {
+        dockSlide?.prepareBatchCommit() ?? .ready
+    }
+
     func beginLanding() -> Task<Void, Never>? {
         dockSlide?.beginLanding(members)
     }
@@ -255,7 +284,7 @@ final class LiveWorkspaceSlide {
         finishHostedWindows(committed: keepingIncomingPlacement)
         var unparked: [Member] = []
         let unresolved = dockSlide?.restore(keepingIncomingPlacement: keepingIncomingPlacement, unparked: &unparked,
-                                            verifyLater: &pendingPhysicalRestores) ?? []
+                                            verifyLater: &pendingPhysicalRestores, hideLater: &pendingBatchCancelHides) ?? []
         for member in unparked { retryPark(member) }
         dockSlide = nil
         return members.filter { unresolved.contains(UInt32($0.window.windowId)) }
@@ -279,9 +308,19 @@ extension WorkspaceSwipePresentation {
         let outgoing = participants(flight.preparation.source)
         let incoming = participants(flight.destination)
         let ids = (outgoing + incoming).map { UInt32($0.token.windowId) }
+        auditRetiredSlides()
         let inventory = SkyLight.shared.queryWindowInfo(windowIds: Set(ids), includeOrderedIn: true) ?? [:]
         let nativeParks = controller.axManager.nativeParks
         let placementMonitors = controller.workspaceManager.monitors.map(HiddenPlacementMonitorContext.init)
+        let batchOptedIn = Bundle.main.bundleIdentifier == "com.barut.OmniWM.dev"
+            && UserDefaults.standard.bool(forKey: "ExperimentalBatchWorkspaceSwipes")
+        let useBatch = batchOptedIn && flight.axis == .vertical && !flight.directTouch && !flight.runsWithoutFingers
+        var missingBatchMember = false
+        func skipBatchMember(_ reason: String, _ id: UInt32, incoming: Bool) {
+            guard useBatch else { return }
+            missingBatchMember = true
+            TrackpadScrollTrace.record(.workspaceBatchFallback(reason: reason, windowId: id, incoming: incoming))
+        }
         for (workspace, items, isIncoming) in [(flight.preparation.source, outgoing, false), (flight.destination, incoming, true)] {
             for item in items {
                 guard let entry = controller.workspaceManager.entry(for: item.handle) else { return false }
@@ -297,7 +336,10 @@ extension WorkspaceSwipePresentation {
                 let original: CGRect
                 let id = UInt32(window.windowId)
                 let batch = inventory[id].map(\.frame).flatMap { $0.isEmpty ? nil : $0 }
-                guard let base = batch ?? SkyLight.shared.currentWindowBounds(id), !base.isEmpty else { continue }
+                guard let base = batch ?? SkyLight.shared.currentWindowBounds(id), !base.isEmpty else {
+                    skipBatchMember("bounds-unavailable", id, incoming: isIncoming)
+                    continue
+                }
                 if let pending = pendingPhysicalRestores[item.token], pending.workspace == workspace.id,
                    pending.member.incoming == isIncoming, pending.member.window == window {
                     original = pending.member.original
@@ -306,13 +348,19 @@ extension WorkspaceSwipePresentation {
                 }
                 guard let parkOrigin = refreshController.liveFrameHideOrigin(
                     for: original, monitor: monitor, side: hideSide, reason: .workspaceInactive, hiddenPlacementMonitors: placementMonitors
-                ) else { continue }
+                ) else {
+                    skipBatchMember("no-parking-position", id, incoming: isIncoming)
+                    continue
+                }
                 members.append(.init(token: item.token, window: window, layout: item.frame, original: original,
                                      parkOrigin: parkOrigin, incoming: isIncoming))
             }
         }
-        auditRetiredSlides()
-        members.removeAll { pendingSlideResets[$0.token] != nil }
+        members.removeAll { member in
+            guard pendingSlideResets[member.token] != nil else { return false }
+            skipBatchMember("previous-transform-reset-pending", UInt32(member.window.windowId), incoming: member.incoming)
+            return true
+        }
         var nativeOrderOwners: [UInt32: NativeParkedWindows.Owner] = [:]
         for member in members {
             let id = UInt32(member.window.windowId)
@@ -332,13 +380,22 @@ extension WorkspaceSwipePresentation {
                 members[index].coveredBy = focus
             }
         }
+        if batchOptedIn && !useBatch {
+            let reason = if flight.directTouch { "direct-touch" } else if flight.isKeyboard { "keyboard" }
+                else if flight.runsWithoutFingers { "queued-swipe" } else { "nonvertical-gesture" }
+            TrackpadScrollTrace.record(.workspaceBatchFallback(reason: reason))
+        }
+        if useBatch && !hosted.isEmpty {
+            TrackpadScrollTrace.record(.workspaceBatchFallback(reason: "hosted-window"))
+        }
         let slide = LiveWorkspaceSlide(
             members: members, viewport: flight.preparation.frame, dockDisplay: monitor.frame,
             destinationOffset: flight.offset(destination: true),
             progressBounds: flight.isKeyboard ? 0...1 : WorkspaceSwipeMotion.progressBounds,
             nativeParks: nativeParks, nativeOrderOwners: nativeOrderOwners,
             initialWindows: inventory,
-            hostedManager: controller.shellAppWindowManager, hostedMembers: hosted
+            hostedManager: controller.shellAppWindowManager, hostedMembers: hosted,
+            batchTransforms: useBatch && !missingBatchMember ? .dock : nil
         )
         if TrackpadScrollTrace.shared.isActive {
             for workspace in [flight.preparation.source, flight.destination] {
@@ -395,12 +452,24 @@ extension WorkspaceSwipePresentation {
     }
 
     func retrySlideResets() {
-        for (token, window) in pendingSlideResets {
-            if controller?.workspaceManager.entry(for: token)?.axRef != window ||
-                omniwm_dock_slide_restore_translation(UInt32(window.windowId)) {
+        for (token, window) in pendingSlideResets where !pendingBatchCancelHides.contains(token) {
+            guard let controller, let entry = controller.workspaceManager.entry(for: token), entry.axRef == window else {
                 pendingSlideResets[token] = nil
+                continue
+            }
+            if omniwm_dock_slide_restore_translation(UInt32(window.windowId)) {
+                pendingSlideResets[token] = nil
+                releaseRetiredSlidePark(for: entry, controller: controller)
             }
         }
+    }
+
+    private func releaseRetiredSlidePark(for entry: WindowState, controller: WMController) {
+        let manager = controller.workspaceManager
+        guard manager.hiddenState(for: entry.token) == nil, !manager.isWindowSuppressedByMacOS(entry.token),
+              let monitor = manager.monitor(for: entry.workspaceId),
+              manager.activeWorkspaceOrFirst(on: monitor.id)?.id == entry.workspaceId else { return }
+        controller.axManager.nativeParks.reveal(entry.token)
     }
 
     @discardableResult
@@ -408,7 +477,7 @@ extension WorkspaceSwipePresentation {
         let translated = slide.translatedMembers
         // A cancelled drag returns incoming windows to the parking strip.
         // Order them out before moving them across the desktop.
-        if !keepingIncomingPlacement, let controller {
+        if !keepingIncomingPlacement, !slide.usesBatchTransforms, let controller {
             for member in slide.members where member.incoming && controller.workspaceManager.hiddenState(for: member.token) != nil {
                 controller.axManager.nativeParks.hide(member.token)
             }
@@ -428,9 +497,13 @@ extension WorkspaceSwipePresentation {
                 pendingPhysicalRestores[member.token] = (member, workspace)
             }
         }
-        guard !translated.isEmpty || !slide.pendingPhysicalRestores.isEmpty else { return unresolved.isEmpty }
+        guard !translated.isEmpty || !unresolved.isEmpty || !slide.pendingPhysicalRestores.isEmpty else { return true }
+        pendingBatchCancelHides.formUnion(slide.pendingBatchCancelHides)
         for member in translated { retiredSlideWindows[member.token] = member.window }
-        for member in unresolved { pendingSlideResets[member.token] = member.window }
+        for member in unresolved {
+            retiredSlideWindows[member.token] = member.window
+            pendingSlideResets[member.token] = member.window
+        }
         scheduleSlideAudit()
         return unresolved.isEmpty
     }
@@ -479,26 +552,58 @@ extension WorkspaceSwipePresentation {
     }
 
     func auditRetiredSlides() {
+        guard let controller else { return }
         for (token, window) in retiredSlideWindows {
-            guard controller?.workspaceManager.entry(for: token)?.axRef == window else {
+            guard let entry = controller.workspaceManager.entry(for: token), entry.axRef == window else {
                 retiredSlideWindows[token] = nil
                 pendingSlideResets[token] = nil
+                pendingBatchCancelHides.remove(token)
                 continue
             }
-            var base = CGRect.zero
-            var matrix = CGAffineTransform.identity
-            guard omniwm_dock_slide_geometry(UInt32(window.windowId), &base, &matrix) else { continue }
+            let delayedHide = pendingBatchCancelHides.contains(token)
+            if delayedHide, !controller.axManager.nativeParks.confirmSlideHide(token) { continue }
+
+            let id = UInt32(window.windowId)
+            let batch = LiveWorkspaceSlide.BatchTransforms.dock
+            guard let (base, matrix) = batch.geometry(id) else { continue }
             guard matrix.a == 1, matrix.b == 0, matrix.c == 0, matrix.d == 1 else {
-                // A different effect has acquired this window.
+                // A different effect has acquired the transform, not the native park.
+                if pendingSlideResets.removeValue(forKey: token) != nil {
+                    releaseRetiredSlidePark(for: entry, controller: controller)
+                }
                 retiredSlideWindows[token] = nil
-                pendingSlideResets[token] = nil
+                pendingBatchCancelHides.remove(token)
                 continue
             }
-            if !omniwm_dock_slide_at_position(matrix, base.origin) {
+            if delayedHide {
+                if !omniwm_dock_slide_at_position(matrix, base.origin) {
+                    _ = batch.submit([.init(window: id, x: Float(base.minX), y: Float(base.minY), scale: 1)])
+                    guard let (actual, drawing) = batch.geometry(id),
+                          omniwm_dock_slide_at_position(drawing, actual.origin) else { continue }
+                }
+                pendingBatchCancelHides.remove(token)
+                pendingSlideResets[token] = nil
+                // The workspace may have changed while the hide was publishing.
+                // Let current layout repair the physical frame, not the old swipe.
+                repairBatchCancelPlacement(for: entry, controller: controller)
+            } else if !omniwm_dock_slide_at_position(matrix, base.origin) {
                 pendingSlideResets[token] = window
             }
         }
         retrySlideResets()
+    }
+
+    private func repairBatchCancelPlacement(for entry: WindowState, controller: WMController) {
+        guard let refreshController, let monitor = controller.workspaceManager.monitor(for: entry.workspaceId),
+              !controller.workspaceManager.isWindowSuppressedByMacOS(entry.token) else { return }
+        if controller.workspaceManager.activeWorkspaceOrFirst(on: monitor.id)?.id == entry.workspaceId {
+            controller.axManager.forceApplyNextFrame(for: entry.windowId)
+            refreshController.requestLayoutCommandRelayout(affectedWorkspaceIds: [entry.workspaceId])
+        } else {
+            controller.axManager.markParkPending(for: entry.windowId, pid: entry.pid)
+            refreshController.hideWindow(entry, monitor: monitor, side: refreshController.preferredHideSide(for: monitor),
+                                         reason: .workspaceInactive)
+        }
     }
 
     func handleLiveFrameChange(_ id: UInt32) -> Bool {
@@ -556,7 +661,14 @@ private final class DockWorkspaceSlide {
     private var awaitingFirstPhysicalFrame = false
     private var needsStaging = true
     private var pendingStages: [UInt32: (targetX: CGFloat, deadline: ContinuousClock.Instant)] = [:]
-    var isStaging: Bool { !pendingStages.isEmpty || awaitingFirstPhysicalFrame }
+    private var batch: LiveWorkspaceSlide.BatchTransforms?
+    private var batchStages: [UInt32: CGPoint] = [:]
+    private var batchStageDeadline: ContinuousClock.Instant?
+    private var batchRevealDeadline: ContinuousClock.Instant?
+    private var batchCommitDeadline: ContinuousClock.Instant?
+    private var batchCommitTargets: [UInt32: CGPoint]?
+    var isStaging: Bool { !pendingStages.isEmpty || awaitingFirstPhysicalFrame || !batchStages.isEmpty }
+    var usesBatchTransforms: Bool { batch != nil }
 
     private let transport: LiveWorkspaceSlide.PhysicalMoves
     private let readWindows: LiveWorkspaceSlide.PhysicalReader
@@ -565,8 +677,8 @@ private final class DockWorkspaceSlide {
     init?(members: [LiveWorkspaceSlide.Member], display: CGRect, viewport: CGRect, destinationOffset: CGVector?,
           progressBounds: ClosedRange<Double>, nativeParks: NativeParkedWindows?,
           nativeOrderOwners: [UInt32: NativeParkedWindows.Owner], initialWindows: [UInt32: WindowServerInfo],
-          physicalMoves: LiveWorkspaceSlide.PhysicalMoves, readWindows: @escaping LiveWorkspaceSlide.PhysicalReader,
-          writePosition: @escaping LiveWorkspaceSlide.PositionWriter) {
+          physicalMoves: LiveWorkspaceSlide.PhysicalMoves, batchTransforms: LiveWorkspaceSlide.BatchTransforms?,
+          readWindows: @escaping LiveWorkspaceSlide.PhysicalReader, writePosition: @escaping LiveWorkspaceSlide.PositionWriter) {
         transport = physicalMoves
         self.nativeParks = nativeParks
         self.nativeOrderOwners = nativeOrderOwners
@@ -576,20 +688,54 @@ private final class DockWorkspaceSlide {
         self.viewport = ScreenCoordinateSpace.toWindowServer(rect: viewport)
         let visible = NSScreen.screens.first { $0.frame == display }?.visibleFrame ?? viewport
         titleBarEdge = ScreenCoordinateSpace.toWindowServer(rect: visible).minY
-        guard !members.isEmpty, transport.available() else { return nil }
+        func reportBatchFallback(_ reason: String, member: LiveWorkspaceSlide.Member? = nil) {
+            guard batchTransforms != nil else { return }
+            TrackpadScrollTrace.record(.workspaceBatchFallback(
+                reason: reason, windowId: member.map { UInt32($0.window.windowId) }, incoming: member?.incoming
+            ))
+        }
+        guard !members.isEmpty else {
+            reportBatchFallback("no-external-windows")
+            return nil
+        }
+        guard transport.available() else {
+            reportBatchFallback("dock-unavailable")
+            return nil
+        }
         let otherDisplays = NSScreen.screens.map(\.frame).filter { $0 != display }.map { ScreenCoordinateSpace.toWindowServer(rect: $0) }
         let scale = CGVector(dx: self.display.width / display.width, dy: self.display.height / display.height)
+        var deferredIncoming: [UInt32] = []
         for member in members {
             let id = UInt32(member.window.windowId)
             let known = initialWindows[id].flatMap { $0.pid == member.token.pid ? $0 : nil }
             var base = known?.frame ?? .zero
             var matrix = CGAffineTransform.identity
-            // Reuse the preparation inventory when the drawing origin still agrees with it.
-            if base.isEmpty || !omniwm_dock_slide_transform(id, &matrix) || !omniwm_dock_slide_at_position(matrix, base.origin) {
-                guard omniwm_dock_slide_geometry(id, &base, &matrix) else { continue }
+            // The batch path needs a verified base that will stay fixed across drawing updates.
+            if let batchTransforms, otherDisplays.isEmpty, let (observed, drawing) = batchTransforms.geometry(id) {
+                base = observed
+                matrix = drawing
+            } else if base.isEmpty || !omniwm_dock_slide_transform(id, &matrix) || !omniwm_dock_slide_at_position(matrix, base.origin) {
+                // Reuse the preparation inventory when the drawing origin agrees with it.
+                guard omniwm_dock_slide_geometry(id, &base, &matrix) else {
+                    reportBatchFallback("geometry-unavailable", member: member)
+                    continue
+                }
             }
-            guard base.width >= 1, base.height >= 1,
-                  omniwm_dock_slide_at_position(matrix, base.origin) else { continue }
+            guard base.width >= 1, base.height >= 1 else {
+                reportBatchFallback("empty-physical-frame", member: member)
+                continue
+            }
+            guard omniwm_dock_slide_at_position(matrix, base.origin) else {
+                if batchTransforms != nil, member.incoming, known?.isOrderedIn == false,
+                   nativeOrderOwners[id]?.pid == member.token.pid, nativeParks?.owns(member.token) == true {
+                    // Do not take over an app's existing transform. A confirmed
+                    // native park can remain in place until ordinary placement.
+                    deferredIncoming.append(id)
+                } else {
+                    reportBatchFallback("drawing-not-at-base", member: member)
+                }
+                continue
+            }
             if let destinationOffset {
                 physicalPaths[id] = .init(
                     layout: ScreenCoordinateSpace.toWindowServer(rect: member.layout), windowSize: base.size,
@@ -601,7 +747,10 @@ private final class DockWorkspaceSlide {
             // WINDOW_MOVE sends an absolute origin and works for arbitrary window sizes.
             let canTranslate = base.width.rounded() == base.width && base.height.rounded() == base.height &&
                 (base.width / (base.width / base.height)).rounded(.towardZero) == base.height
-            guard physicalPaths[id] != nil || (canTranslate && (destinationOffset?.dx ?? 0) == 0) else { continue }
+            guard physicalPaths[id] != nil || (canTranslate && (destinationOffset?.dx ?? 0) == 0) else {
+                reportBatchFallback("no-safe-path", member: member)
+                continue
+            }
             self.members.append(member)
             bases[id] = base
             if member.incoming, physicalPaths[id] != nil, nativeParks?.owns(member.token) == true,
@@ -610,7 +759,38 @@ private final class DockWorkspaceSlide {
                 revealOrigins[id] = []
             }
         }
-        guard !self.members.isEmpty else { return nil }
+        guard !self.members.isEmpty else {
+            if deferredIncoming.count == members.count { reportBatchFallback("all-windows-deferred") }
+            return nil
+        }
+        guard let batchTransforms else { return }
+        guard otherDisplays.isEmpty else { reportBatchFallback("multiple-displays"); return }
+        guard members.count <= 8 else { reportBatchFallback("too-many-windows"); return }
+        guard self.members.count + deferredIncoming.count == members.count else { return }
+        var rejected = false
+        for member in self.members {
+            let id = UInt32(member.window.windowId)
+            let reason: String?
+            if physicalPaths[id] == nil {
+                reason = "no-safe-path"
+            } else if let info = initialWindows[id], info.pid == member.token.pid {
+                if info.level != 0 || info.hasTransientSurfaceEvidence { reason = "nonstandard-window" }
+                else if nativeOrderOwners[id]?.pid != member.token.pid { reason = "order-owner-unverified" }
+                else if member.incoming && !heldOffscreen.contains(member.token) { reason = "incoming-not-parked" }
+                else if !member.incoming && info.isOrderedIn != true { reason = "outgoing-not-ordered-in" }
+                else { reason = nil }
+            } else {
+                reason = "window-identity-unverified"
+            }
+            if let reason {
+                reportBatchFallback(reason, member: member)
+                rejected = true
+            }
+        }
+        guard !rejected else { return }
+        guard batchTransforms.available() else { reportBatchFallback("batch-capability-unavailable"); return }
+        batch = batchTransforms
+        for id in deferredIncoming { TrackpadScrollTrace.record(.workspaceBatchDeferred(windowId: id)) }
     }
 
     func handles(_ member: LiveWorkspaceSlide.Member) -> Bool {
@@ -669,8 +849,10 @@ private final class DockWorkspaceSlide {
                 if let order = request.order {
                     observeSlideOrder(order, of: request.id, sample: window)
                 }
+                // A staged batch window can resize at its physical origin while
+                // drawn elsewhere. That is not a snap in an animated physical move.
                 let frame = window.frame
-                guard positionChecks.contains(request.id), !frame.isEmpty else { continue }
+                guard !usesBatchTransforms, positionChecks.contains(request.id), !frame.isEmpty else { continue }
                 // Don't let an older read confirm a move submitted after that read began.
                 let confirmsReveal = request.origins.contains {
                     abs($0.x - frame.minX) <= FrameTolerance.frameWrite &&
@@ -758,7 +940,7 @@ private final class DockWorkspaceSlide {
         // Move notifications can coalesce, so one notification per submitted
         // move is not guaranteed. Check the actual position to tell our own
         // move from an app snapping its title bar back to the menu bar.
-        guard let base = bases[id], base.minY < titleBarEdge - FrameTolerance.frameWrite,
+        guard !usesBatchTransforms, let base = bases[id], base.minY < titleBarEdge - FrameTolerance.frameWrite,
               physicalMoveAttempts.contains(id), hasVisibleArea(base), revealOrigins[id] == nil,
               !retryMoves.contains(id), correctedOrigins[id] != base.origin else { return }
         requestPhysicalReadback([id], followUpIfBusy: true)
@@ -801,6 +983,7 @@ private final class DockWorkspaceSlide {
     }
 
     func update(source: CGVector, destination: CGVector) -> Bool {
+        if let batch { return updateBatch(batch, source: source, destination: destination) }
         awaitingFirstPhysicalFrame = false
         let firstFrame = needsStaging
         if firstFrame {
@@ -988,6 +1171,165 @@ private final class DockWorkspaceSlide {
         return true
     }
 
+    private func updateBatch(_ batch: LiveWorkspaceSlide.BatchTransforms, source: CGVector, destination: CGVector) -> Bool {
+        if needsStaging {
+            needsStaging = false
+            var staging: [OmniWMPhysicalSlideMove] = []
+            for member in members where member.incoming {
+                let id = UInt32(member.window.windowId)
+                guard let base = bases[id], let target = physicalPaths[id]?.target(at: .zero),
+                      nativeParks?.isSlideHidden(member.token) == true else { return false }
+                if base.origin != target {
+                    batchStages[id] = target
+                    physicalMoveAttempts.insert(id)
+                    staging.append(.init(window: id, target: target, accepted: false))
+                }
+            }
+            if !staging.isEmpty {
+                // A hidden incoming window may be moved to its real landing origin
+                // once. Its drawing transform is not installed until that move has landed.
+                batchStageDeadline = .now + WorkspaceSwipePresentation.handoffTimeout
+                transport.enqueue(&staging)
+                physicallyMoved.formUnion(staging.filter(\.accepted).map(\.window))
+                guard staging.allSatisfy(\.accepted) else { return false }
+            }
+        }
+        for (id, target) in batchStages {
+            if let (base, matrix) = batch.geometry(id), originsMatch(base.origin, target),
+               omniwm_dock_slide_at_position(matrix, base.origin) {
+                bases[id] = base
+                batchStages[id] = nil
+            }
+        }
+        if !batchStages.isEmpty, let deadline = batchStageDeadline, ContinuousClock.now >= deadline { return false }
+
+        var transforms: [OmniWMDockTransform] = []
+        var changed: [UInt32: CGPoint] = [:]
+        let previous = positions
+        for member in members {
+            let id = UInt32(member.window.windowId)
+            guard batchStages[id] == nil, let base = bases[id], let path = physicalPaths[id] else { continue }
+            let target = path.target(at: member.incoming ? destination : source)
+            if target == (previous[id] ?? base.origin) { continue }
+            transforms.append(batchTransform(id, to: target))
+            changed[id] = target
+        }
+        if !transforms.isEmpty {
+            ownedWindows.formUnion(changed.keys)
+            guard batch.enqueue(transforms) else { return false }
+            positions.merge(changed) { _, latest in latest }
+            if TrackpadScrollTrace.shared.isActive {
+                for (id, target) in changed {
+                    TrackpadScrollTrace.record(.workspaceMove(windowId: id, action: "batch-transform", origin: target))
+                }
+            }
+        }
+        revealBatchMembers(batch, at: destination, previous: previous)
+        requestPhysicalReadback([])
+        return true
+    }
+
+    private func revealBatchMembers(_ batch: LiveWorkspaceSlide.BatchTransforms, at destination: CGVector,
+                                    previous: [UInt32: CGPoint]) {
+        var eligible = 0
+        var ready: [WindowToken] = []
+        for member in members where member.incoming && heldOffscreen.contains(member.token) {
+            let id = UInt32(member.window.windowId)
+            guard pendingOrders[id] == nil, let base = bases[id], let path = physicalPaths[id],
+                  member.coveredBy.map({ !heldOffscreen.contains($0) }) ?? true else { continue }
+            let target = path.target(at: destination)
+            guard hasVisibleArea(CGRect(origin: target, size: base.size)) else { continue }
+            eligible += 1
+            guard batchStages[id] == nil, let (actual, matrix) = batch.geometry(id), actual == base else { continue }
+            let visibleAt = [target, previous[id]].compactMap { $0 }.contains { origin in
+                hasVisibleArea(CGRect(origin: origin, size: actual.size)) && omniwm_dock_slide_at_position(matrix, origin)
+            }
+            if visibleAt { ready.append(member.token) }
+        }
+        guard !ready.isEmpty else {
+            batchRevealDeadline = nil
+            return
+        }
+        // Adjacent windows crossing the edge together should not appear one at a
+        // time just because a staged base or transform publishes a frame later.
+        // Bound the wait so an unresponsive window cannot hold the others back.
+        let now = ContinuousClock.now
+        let deadline = batchRevealDeadline ?? now + .milliseconds(32)
+        guard ready.count == eligible || now >= deadline else {
+            batchRevealDeadline = deadline
+            return
+        }
+        batchRevealDeadline = nil
+        for token in ready { _ = enqueueSlideOrder(token, visible: true) }
+    }
+
+    func prepareBatchCommit() -> LiveWorkspaceSlide.BatchCommitStatus {
+        guard let batch else { return .ready }
+        guard batchStages.isEmpty else { return .failed }
+        if batchCommitDeadline == nil {
+            batchCommitDeadline = .now + WorkspaceSwipePresentation.handoffTimeout
+            for member in members where !member.incoming {
+                nativeParks?.hide(member.token)
+                if nativeParks?.owns(member.token) == true { heldOffscreen.insert(member.token) }
+            }
+        }
+        let timedOut = batchCommitDeadline.map { ContinuousClock.now >= $0 } ?? false
+        // Clearing an outgoing transform while the base is still visible would
+        // flash it back to the source workspace. Wait for Dock's order-out first.
+        guard members.allSatisfy({ $0.incoming || nativeParks?.isSlideHidden($0.token) == true }) else {
+            return timedOut ? .failed : .waiting
+        }
+        if batchCommitTargets == nil {
+            let targets = batchResetTargets(batch)
+            guard targets.count == ownedWindows.count else { return .failed }
+            let transforms = targets.map { batchTransform($0.key, to: $0.value) }
+            guard transforms.isEmpty || batch.enqueue(transforms) else { return .failed }
+            batchCommitTargets = targets
+        }
+        guard let targets = batchCommitTargets, targets.allSatisfy({ isBatchReset($0.key, batch: batch, at: $0.value) }) else {
+            return timedOut ? .failed : .waiting
+        }
+        ownedWindows.removeAll()
+        positions.removeAll()
+        return .ready
+    }
+
+    private func batchTransform(_ id: UInt32, to target: CGPoint) -> OmniWMDockTransform {
+        .init(window: id, x: Float(target.x), y: Float(target.y), scale: 1)
+    }
+
+    private func originsMatch(_ lhs: CGPoint, _ rhs: CGPoint) -> Bool {
+        abs(lhs.x - rhs.x) <= FrameTolerance.frameWrite && abs(lhs.y - rhs.y) <= FrameTolerance.frameWrite
+    }
+
+    private func batchResetTargets(
+        _ batch: LiveWorkspaceSlide.BatchTransforms, excluding deferred: Set<UInt32> = []
+    ) -> [UInt32: CGPoint] {
+        var targets: [UInt32: CGPoint] = [:]
+        for id in ownedWindows where !deferred.contains(id) {
+            guard let (base, matrix) = batch.geometry(id),
+                  matrix.a == 1, matrix.b == 0, matrix.c == 0, matrix.d == 1 else { continue }
+            targets[id] = base.origin
+        }
+        return targets
+    }
+
+    private func isBatchReset(_ id: UInt32, batch: LiveWorkspaceSlide.BatchTransforms, at target: CGPoint) -> Bool {
+        guard let (base, matrix) = batch.geometry(id), originsMatch(base.origin, target) else { return false }
+        return omniwm_dock_slide_at_position(matrix, base.origin)
+    }
+
+    private func restoreBatchTransforms(_ batch: LiveWorkspaceSlide.BatchTransforms, excluding deferred: Set<UInt32>) -> Set<UInt32> {
+        let targets = batchResetTargets(batch, excluding: deferred)
+        let transforms = targets.map { batchTransform($0.key, to: $0.value) }
+        if !transforms.isEmpty { _ = batch.submit(transforms) }
+        // Dispatch can succeed even if the reply was lost, so trust geometry.
+        return ownedWindows.filter { id in
+            guard let target = targets[id] else { return true }
+            return !isBatchReset(id, batch: batch, at: target)
+        }
+    }
+
     /// AX moves the physical window underneath its compositor translation. A horizontal
     /// move from the parking strip at landing would briefly apply that distance twice.
     /// Move the physical window once, while its entire surface is beyond the desktop.
@@ -1021,6 +1363,7 @@ private final class DockWorkspaceSlide {
 
     func beginLanding(_ members: [LiveWorkspaceSlide.Member]) -> Task<Void, Never>? {
         stopPhysicalReadback()
+        if usesBatchTransforms { return nil }
         // The spring hands off within three points of its endpoint. Layout can
         // legitimately deduplicate the final frame against its pre-slide cache.
         // Finish the physical translation before handing ownership back.
@@ -1044,24 +1387,32 @@ private final class DockWorkspaceSlide {
     }
 
     func restore(keepingIncomingPlacement: Bool, unparked: inout [LiveWorkspaceSlide.Member],
-                 verifyLater: inout [LiveWorkspaceSlide.Member]) -> Set<UInt32> {
+                 verifyLater: inout [LiveWorkspaceSlide.Member], hideLater: inout Set<WindowToken>) -> Set<UInt32> {
         stopPhysicalReadback()
         landing?.stop()
         landing = nil
+        var deferred: Set<UInt32> = []
+        if !keepingIncomingPlacement, usesBatchTransforms {
+            for member in members where member.incoming && nativeParks?.confirmSlideHide(member.token) != true {
+                hideLater.insert(member.token)
+                deferred.insert(UInt32(member.window.windowId))
+            }
+        }
         if !keepingIncomingPlacement {
             // Partial swipes commonly restore dozens of windows at once. Verify the
             // physical batch together before falling back to a synchronous client write.
             var resets = members.compactMap { member -> OmniWMPhysicalSlideMove? in
                 let id = UInt32(member.window.windowId)
-                guard physicalMoveAttempts.contains(id) else { return nil }
+                guard physicalMoveAttempts.contains(id), !deferred.contains(id) else { return nil }
                 let origin = ScreenCoordinateSpace.toWindowServer(rect: member.original).origin
                 return .init(window: id, target: origin, accepted: false)
             }
             if !resets.isEmpty { transport.submit(&resets) }
             let observed = resets.isEmpty ? [:] : SkyLight.shared.getWindowBounds(resets.map(\.window))
             let submitted = Dictionary(uniqueKeysWithValues: resets.filter(\.accepted).map { ($0.window, $0.target) })
-            for member in members where physicallyMoved.contains(UInt32(member.window.windowId)) {
+            for member in members {
                 let id = UInt32(member.window.windowId)
+                guard physicallyMoved.contains(id), !deferred.contains(id) else { continue }
                 if let target = submitted[id] {
                     if let frame = observed[id], !frame.isEmpty,
                        abs(frame.minX - target.x) <= FrameTolerance.frameWrite,
@@ -1074,14 +1425,18 @@ private final class DockWorkspaceSlide {
                 if !writePosition(member, member.original, true) { unparked.append(member) }
             }
         }
-        let unresolved = ownedWindows.filter { !omniwm_dock_slide_restore_translation($0) }
+        let unresolved = if let batch { restoreBatchTransforms(batch, excluding: deferred) } else {
+            ownedWindows.filter { !omniwm_dock_slide_restore_translation($0) }
+        }
         ownedWindows.removeAll()
         if !keepingIncomingPlacement {
             for member in members where !member.incoming && heldOffscreen.contains(member.token) {
-                nativeParks?.reveal(member.token)
+                if !usesBatchTransforms || !unresolved.contains(UInt32(member.window.windowId)) {
+                    nativeParks?.reveal(member.token)
+                }
             }
         }
-        return unresolved
+        return unresolved.union(deferred)
     }
 }
 

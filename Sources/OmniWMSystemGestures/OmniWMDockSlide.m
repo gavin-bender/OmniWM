@@ -89,17 +89,16 @@ bool omniwm_dock_batch_available(void) {
 }
 
 // One native-endian frame, including a two-byte length and one-byte opcode.
-// Never retry a frame after an ambiguous reply, as it may already be visible.
-bool omniwm_dock_batch_submit(const OmniWMDockTransform *transforms, size_t count) {
+static int queueBatchTransforms(const OmniWMDockTransform *transforms, size_t count) {
     enum { limit = 255 };
     _Static_assert(sizeof(OmniWMDockTransform) == 16, "Unexpected transform layout");
-    if (!count || count > limit) return false;
+    if (!count || count > limit) return -1;
     for (size_t i = 0; i < count; ++i) {
         OmniWMDockTransform t = transforms[i];
         if (!t.window || !(fabsf(t.x) <= 1000000 && fabsf(t.y) <= 1000000 &&
-                           t.scale >= 1.f / 256 && t.scale <= 1)) return false;
+                           t.scale >= 1.f / 256 && t.scale <= 1)) return -1;
         for (size_t j = 0; j < i; ++j)
-            if (transforms[j].window == t.window) return false;
+            if (transforms[j].window == t.window) return -1;
     }
     uint8_t request[7 + limit * sizeof(*transforms)];
     uint16_t length = (uint16_t)(5 + count * sizeof(*transforms));
@@ -109,11 +108,22 @@ bool omniwm_dock_batch_submit(const OmniWMDockTransform *transforms, size_t coun
     memcpy(request + 3, &number, sizeof(number));
     memcpy(request + 7, transforms, count * sizeof(*transforms));
     int fd = openDock();
-    if (fd < 0) return false;
+    if (fd < 0) return -1;
     size_t size = sizeof(length) + length;
-    uint8_t ack;
     // A partial frame cannot dispatch. Close immediately on a short write.
-    bool ok = write(fd, request, size) == (ssize_t)size && reply(fd, &ack, 1) && ack == 0;
+    if (write(fd, request, size) != (ssize_t)size) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+bool omniwm_dock_batch_submit(const OmniWMDockTransform *transforms, size_t count) {
+    int fd = queueBatchTransforms(transforms, count);
+    if (fd < 0) return false;
+    uint8_t ack;
+    // Never retry a frame after an ambiguous reply, as it may already be visible.
+    bool ok = reply(fd, &ack, 1) && ack == 0;
     close(fd);
     return ok;
 }
@@ -308,6 +318,25 @@ void omniwm_dock_slide_enqueue_windows(OmniWMPhysicalSlideMove *moves, size_t co
         moves[i].accepted = true;
     }
     scheduleSlideReplies(fds, queued);
+}
+
+bool omniwm_dock_batch_enqueue(const OmniWMDockTransform *transforms, size_t count) {
+    struct pollfd *fds = malloc(sizeof(*fds));
+    if (!fds) return false;
+    prepareSlideReplies();
+    if (dispatch_semaphore_wait(slideReplySlots, DISPATCH_TIME_NOW) != 0) {
+        free(fds);
+        return false;
+    }
+    int fd = queueBatchTransforms(transforms, count);
+    if (fd < 0) {
+        dispatch_semaphore_signal(slideReplySlots);
+        free(fds);
+        return false;
+    }
+    *fds = (struct pollfd){.fd = fd, .events = POLLIN};
+    scheduleSlideReplies(fds, 1);
+    return true;
 }
 
 bool omniwm_dock_slide_enqueue_window_order(uint32_t window, bool visible) {

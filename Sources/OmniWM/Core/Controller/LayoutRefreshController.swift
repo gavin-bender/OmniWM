@@ -103,6 +103,7 @@ import QuartzCore
     }
 
     func deferLayoutDuringSwipe(for token: WindowToken) -> Bool {
+        if workspaceSwipe.pendingBatchCancelHides.contains(token) { return true }
         guard let owner = layoutOwner(for: token) else { return false }
         deferredSwipeDisplays.insert(owner.preparation.monitor.id)
         return true
