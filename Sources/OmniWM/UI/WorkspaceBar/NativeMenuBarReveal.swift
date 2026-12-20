@@ -162,41 +162,84 @@ extension WorkspaceBarManager {
     func updateOverlayMonitoring() {
         guard !barsByMonitor.isEmpty || !lastIslands.isEmpty else {
             overlayMonitor.stop()
-            overlayWindows = [:]
+            applySystemOverlays([:])
             return
         }
         // Nonactivating system overlays can appear without a workspace activation or window notification.
-        overlayMonitor.start(interval: .milliseconds(200), options: [.optionOnScreenOnly, .excludeDesktopElements]) { [weak self] windows in
-            self?.refreshOverlayDisplays(windows)
+        overlayMonitor.start(options: [.optionOnScreenOnly, .excludeDesktopElements]) { [weak self] windows in
+            guard let self, let controller else { return }
+            let tracked = Set(barsByMonitor.keys).union(lastIslands.map(\.monitor.id))
+            let monitors = controller.workspaceManager.monitors.filter { tracked.contains($0.id) }
+            applySystemOverlays(WorkspaceBarSystemOverlay.detect(in: windows, on: monitors) {
+                NSRunningApplication(processIdentifier: $0)?.bundleIdentifier
+            })
         }
     }
 
-    private func refreshOverlayDisplays(_ windows: [[String: Any]]) {
-        let overlays = windows.compactMap { window -> (number: Int, frame: CGRect)? in
-            guard window[kCGWindowLayer as String] as? Int == NSWindow.Level.statusBar.rawValue,
-                  let number = window[kCGWindowNumber as String] as? Int,
-                  let pid = window[kCGWindowOwnerPID as String] as? pid_t,
-                  pid != getpid(),
-                  let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
-                  ["com.apple.campo", "com.apple.Siri", "com.apple.Spotlight"].contains(id),
-                  let bounds = window[kCGWindowBounds as String] as? NSDictionary,
-                  let frame = CGRect(dictionaryRepresentation: bounds)
-            else { return nil }
-            return (number, frame)
-        }
-        let monitors = Set(barsByMonitor.keys).union(lastIslands.map { $0.monitor.id })
-        var matchingWindows: [Monitor.ID: Int] = [:]
-        for id in monitors {
-            let bounds = CGDisplayBounds(id.displayId)
-            matchingWindows[id] = overlays.first { $0.frame.intersects(bounds) }?.number
-        }
-        guard matchingWindows != overlayWindows else { return }
-        overlayWindows = matchingWindows
+    private func applySystemOverlays(_ overlays: [Monitor.ID: WorkspaceBarSystemOverlay]) {
+        guard overlays != systemOverlays else { return }
+        systemOverlays = overlays
         for (id, bar) in barsByMonitor {
-            bar.primary.overlayWindowNumber = matchingWindows[id]
-            bar.secondary?.overlayWindowNumber = matchingWindows[id]
+            bar.primary.systemOverlay = overlays[id]
+            bar.secondary?.systemOverlay = overlays[id]
         }
-        shellHost?.overlayDisplays = Set(matchingWindows.keys)
+        shellHost?.systemOverlays = overlays
         shellHost?.reconcileIslandWindows()
+    }
+}
+
+struct WorkspaceBarSystemOverlay: Equatable {
+    let level: Int
+    let replacesIsland: Bool
+
+    @MainActor
+    static func detect(
+        in windows: [[String: Any]], on monitors: [Monitor], bundleIdentifier: (pid_t) -> String?
+    ) -> [Monitor.ID: Self] {
+        let overlays = windows.compactMap { window -> (level: Int, bundle: String, frame: CGRect)? in
+            guard let level = window[kCGWindowLayer as String] as? Int, level > NSWindow.Level.normal.rawValue,
+                  let alpha = window[kCGWindowAlpha as String] as? Double, alpha > 0,
+                  let pid = window[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(),
+                  let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds), !frame.isEmpty,
+                  let bundle = bundleIdentifier(pid)?.lowercased()
+            else { return nil }
+            return (level, bundle, ScreenCoordinateSpace.toAppKit(rect: frame))
+        }
+        var result: [Monitor.ID: Self] = [:]
+        for monitor in monitors {
+            for overlay in overlays where monitor.frame.intersects(overlay.frame) {
+                let replacesIsland: Bool
+                switch overlay.bundle {
+                case "com.apple.campo", "com.apple.camporemoteservice", "com.apple.siri", "com.apple.spotlight":
+                    guard overlay.level >= NSWindow.Level.statusBar.rawValue else { continue }
+                    replacesIsland = false
+                case "com.apple.menubaragent", "com.apple.controlcenter", "com.apple.osduihelper":
+                    guard isNotchHUD(overlay.frame, on: monitor) else { continue }
+                    replacesIsland = true
+                default:
+                    continue
+                }
+                let previous = result[monitor.id]
+                result[monitor.id] = Self(
+                    level: min(overlay.level, previous?.level ?? overlay.level),
+                    replacesIsland: replacesIsland || previous?.replacesIsland == true
+                )
+            }
+        }
+        return result
+    }
+
+    @MainActor
+    private static func isNotchHUD(_ frame: CGRect, on monitor: Monitor) -> Bool {
+        // MenuBarAgent also owns regular menu-bar surfaces. Watch for windows by the notch,
+        // not the display-wide menu strip or the status items at the outer edge.
+        guard monitor.hasNativeDynamicIsland, let notch = monitor.notchRange,
+              frame.width < monitor.frame.width else { return false }
+        let height = WorkspaceBarGeometry.menuBarHeight(for: monitor) * 2
+        let accessoryRoom: CGFloat = 100
+        let band = CGRect(x: notch.lowerBound - accessoryRoom, y: monitor.frame.maxY - height,
+                          width: notch.upperBound - notch.lowerBound + accessoryRoom * 2, height: height)
+        return frame.intersects(band)
     }
 }

@@ -242,7 +242,7 @@ extension WMController {
     }
 
     private func workspaceBarRoom(for monitor: Monitor) -> WorkspaceBarRoom? {
-        guard settings.island.enabled, let room = settings.workspaceBar.profileOverride?.room,
+        guard isOmniWMIslandEnabled, let room = settings.workspaceBar.profileOverride?.room,
               room.includes(monitor), isWorkspaceBarEnabled(
                   on: monitor,
                   resolved: settings.workspaceBar.resolved(for: monitor)

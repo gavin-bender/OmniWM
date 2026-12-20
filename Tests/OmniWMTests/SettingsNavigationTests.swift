@@ -69,6 +69,15 @@ final class SettingsNavigationTests: XCTestCase {
         }
     }
 
+    func testBeaconBuildSearchFindsTheHandoffInsteadOfLegacyControls() throws {
+        let results = SettingsSearchIndex.results(for: "Vorssaint", usesBeaconIsland: true)
+        XCTAssertEqual(results.map(\.route), [SettingsRoute(section: .styles, tab: "island")])
+        XCTAssertFalse(SettingsSearchIndex.results(for: "Island Widgets", usesBeaconIsland: true).contains {
+            $0.title == "Island Widgets"
+        })
+        XCTAssertFalse(SettingsSearchIndex.results(for: "Compact Menu Bar", usesBeaconIsland: true).isEmpty)
+    }
+
     func testWidgetSearchCarriesItsConfiguredItemTarget() throws {
         for (query, item) in [
             ("Clock", "clock"),

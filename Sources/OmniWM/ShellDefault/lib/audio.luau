@@ -29,10 +29,10 @@ function audio.symbol(volume: number?, muted: boolean?, kind: string?): string
         else "speaker.wave.3.fill"
 end
 
-local function defaultKind(outputs): string?
+local function defaultOutput(outputs)
     for _, device in outputs or {} do
         if device.default then
-            return device.kind
+            return device
         end
     end
     return nil
@@ -62,8 +62,9 @@ end
 function audio.state(ctx)
     local volume = ctx.data.volume
     local muted = ctx.data.muted == true
-    return { volume = volume, muted = muted, level = volume and volume / 100,
-        symbol = audio.symbol(volume, muted, defaultKind(ctx.data.outputs)),
+    local output = defaultOutput(ctx.data.outputs)
+    return { volume = volume, muted = muted, level = volume and volume / 100, output = output and output.id,
+        symbol = audio.symbol(volume, muted, output and output.kind),
         percent = volume and ctx.format.percent(volume / 100), set = setVolume, mute = "volume mute",
         muteSymbol = if muted then "speaker.wave.2" else "speaker.slash" }
 end

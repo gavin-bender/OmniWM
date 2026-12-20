@@ -402,7 +402,7 @@ extension WorldView {
     }
 
     func islandSurfaces() -> [DesiredIslandSurface] {
-        guard controller.settings.island.enabled else { return [] }
+        guard controller.isOmniWMIslandEnabled else { return [] }
         let topology = spaceTopology
         return monitors.map { monitor in
             DesiredIslandSurface(

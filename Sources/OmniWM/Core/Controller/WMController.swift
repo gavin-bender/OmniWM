@@ -21,6 +21,7 @@ final class WMController {
 
     @ObservationIgnored let desktopThemes = DesktopThemeCoordinator()
     let settings: SettingsStore
+    let usesBeaconIsland: Bool
     @ObservationIgnored
     private var appliedBorderLayoutConfig: BorderLayoutConfig
     let workspaceManager: WorkspaceManager
@@ -301,9 +302,11 @@ final class WMController {
         diagnosticsDirectory: URL = OmniWMStoragePaths.live.diagnosticsDirectory,
         windowFocusOperations: WindowFocusOperations = .live,
         ownedWindowRegistry: OwnedWindowRegistry = .shared,
-        workspaceBarIconResolver: WorkspaceBarIconResolver? = nil
+        workspaceBarIconResolver: WorkspaceBarIconResolver? = nil,
+        usesBeaconIsland: Bool = BundledBeacon.shared.isBundled
     ) {
         self.settings = settings
+        self.usesBeaconIsland = usesBeaconIsland
         appliedBorderLayoutConfig = BorderLayoutConfig(
             enabled: settings.borders.enabled,
             width: CGFloat(settings.borders.width)

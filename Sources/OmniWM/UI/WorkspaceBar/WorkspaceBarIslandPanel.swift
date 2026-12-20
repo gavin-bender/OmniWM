@@ -12,16 +12,17 @@ final class WorkspaceBarIslandPanel {
 
     private var configuredLevel: NSWindow.Level = .normal
     private var usesTopEdge = false
-    var overlayWindowNumber: Int? {
+    var systemOverlay: WorkspaceBarSystemOverlay? {
         didSet {
-            if overlayWindowNumber != oldValue { updateLevel() }
+            if systemOverlay != oldValue { updateLevel() }
         }
     }
 
     private func updateLevel() {
-        let level = overlayWindowNumber != nil && usesTopEdge
-            ? NSWindow.Level(rawValue: min(configuredLevel.rawValue, Self.overlayCeiling.rawValue))
-            : configuredLevel
+        var level = configuredLevel
+        if usesTopEdge, let systemOverlay {
+            level = NSWindow.Level(rawValue: min(level.rawValue, Self.overlayCeiling.rawValue, systemOverlay.level - 1))
+        }
         if panel.level != level { panel.level = level }
     }
 

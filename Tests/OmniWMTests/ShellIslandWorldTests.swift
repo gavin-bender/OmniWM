@@ -71,6 +71,46 @@ final class ShellIslandWorldTests: XCTestCase {
         XCTAssertTrue(manager.lastIslands.isEmpty)
     }
 
+    func testBundledBeaconRetiresLegacyIslandWithoutChangingItsSettings() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let settings = makeSettings(root)
+        settings.island.enabled = true
+        settings.island.compactMenuBar = true
+        settings.workspaceBar.enabled = true
+        settings.workspaceBar.profileOverride = WorkspaceBarProfileOverride(
+            profile: "legacy-island", settings: MonitorBarSettings(monitorName: ""),
+            room: WorkspaceBarRoom(edges: [.left: .init(value: 70, mode: .total)], displays: .all)
+        )
+        let monitor = makeMonitor(8101)
+        let controller = WMController(settings: settings, usesBeaconIsland: true)
+        controller.workspaceManager.applyMonitorConfigurationChange([monitor])
+        let manager = controller.workspaceBarManager
+        manager.setup(controller: controller, settings: settings)
+        defer { manager.cleanup() }
+
+        XCTAssertFalse(controller.isOmniWMIslandEnabled)
+        XCTAssertTrue(WorldView(controller: controller).islandSurfaces().isEmpty)
+        XCTAssertEqual(controller.workspaceBarReservedInsets(for: monitor).left, 0)
+
+        manager.prepareShell(for: [], settings: settings)
+        let host = try XCTUnwrap(manager.shellHost)
+        XCTAssertFalse(host.allowsIsland)
+        let islands = [DesiredIslandSurface(monitor: monitor, fullscreen: false)]
+        manager.applyIslands(islands)
+        XCTAssertTrue(manager.lastIslands.isEmpty)
+        host.updateIslands(islands, level: .floating)
+        XCTAssertTrue(host.desiredIslands.isEmpty)
+
+        controller.setWorkspaceBarEnabled(false)
+        XCTAssertNil(manager.shellHost)
+        manager.prepareShell(for: [], settings: settings)
+        XCTAssertNil(manager.shellHost)
+        XCTAssertTrue(settings.island.enabled)
+        XCTAssertTrue(settings.island.compactMenuBar)
+        XCTAssertTrue(WMController(settings: settings, usesBeaconIsland: false).isOmniWMIslandEnabled)
+    }
+
     func testIslandProjectionUsesTheAuthoritativeWorkspaceBarReservation() {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

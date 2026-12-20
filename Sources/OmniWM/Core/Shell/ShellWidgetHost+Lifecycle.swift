@@ -361,8 +361,8 @@ extension ShellWidgetHost {
             }
         }
         for name in config.leading + config.center + config.trailing
-            + [config.hiddenBarWidget, config.systemStatsWidget, config.island?.root].compactMap(\.self)
-            + config.drawers.flatMap(\.widgets) where packages[name] == nil
+            + [config.hiddenBarWidget, config.systemStatsWidget, allowsIsland ? config.island?.root : nil].compactMap(\.self)
+            + drawers.flatMap(\.widgets) where packages[name] == nil
         {
             packages[name] = config.widget(name) ?? ShellConfig.bundledWidget(name)
             if packages[name] == nil, reportedMissing.insert(name).inserted {

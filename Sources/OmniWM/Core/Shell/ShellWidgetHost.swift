@@ -396,6 +396,7 @@ final class ShellWidgetHost {
     var widgetWallpaperIsDark: [ShellBarKey: [String: Bool]] = [:]
     var bars: [ShellBarKey: ShellBarData] = [:]
     var barShaderViews: [ShellBarKey: ShellBarShaderView] = [:]
+    let allowsIsland: Bool
     var desiredIslands: [DesiredIslandSurface] = []
     var islandData: [ShellBarKey: ShellBarData] = [:]
     var pickerFocus: ShellPickerFocus?
@@ -408,7 +409,7 @@ final class ShellWidgetHost {
     var islandInputGeneration = 0
     var islandDragMonitor: ShellIslandDragMonitor?
     var islandWindows: [Monitor.ID: ShellIsland] = [:]
-    var overlayDisplays: Set<Monitor.ID> = []
+    var systemOverlays: [Monitor.ID: WorkspaceBarSystemOverlay] = [:]
     var islandLevel = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
     var placedSlots: [Monitor.ID: [WorkspaceBarShellWidget]] = [:]
     var popout: ShellPopout? {
@@ -454,6 +455,7 @@ final class ShellWidgetHost {
         focusPolicyEngine: FocusPolicyEngine? = nil,
         sessionToken: String = "",
         permissions: ShellNetworkPermissions = ShellNetworkPermissions(),
+        allowsIsland: Bool = true,
         world: @escaping @MainActor () -> ShellWorldData,
         vars: @escaping @MainActor () -> [String: String],
         bars: @escaping @MainActor () -> [ShellBarKey: ShellBarData],
@@ -481,6 +483,7 @@ final class ShellWidgetHost {
         self.focusPolicyEngine = focusPolicyEngine
         self.sessionToken = sessionToken
         self.permissions = permissions
+        self.allowsIsland = allowsIsland
         self.world = world
         self.vars = vars
         barData = bars

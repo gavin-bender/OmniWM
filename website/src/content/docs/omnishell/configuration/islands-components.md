@@ -7,6 +7,8 @@ sidebar:
 
 A Dynamic Island is a persistent surface whose root widget chooses compact, preview and expanded content. Components provide reusable views and integrations inside that root. Follow [Build a Dynamic Island](/omnishell/guides/dynamic-island/) to create a separate profile and your first component.
 
+OmniWM Dev builds that bundle Beacon use Vorssaint’s Dynamic Island. Open **Settings > Styles & Widgets > Island > Vorssaint settings** to configure it. The legacy OmniShell Island settings below apply to builds without bundled Beacon; installing a Beacon build does not delete them.
+
 ## Enable and place an island
 
 Choose **Default**, or **Lake** once it is installed, in **Settings > Styles & Widgets**, then open **Island**. Using a style changes the shared profile for the bar and island without changing either enable switch.
@@ -81,6 +83,8 @@ Transparent-window click-through still needs a live check on the target macOS sy
 ## Default Focus Ribbon
 
 Default also includes **Focus Ribbon**. Turn on **Settings > Styles & Widgets > Island > Show Dynamic Island** to show its compact black island at the top of each display. Navigating Niri windows or switching workspaces expands the same island into a ribbon of that workspace’s window icons, in column order. Short ribbons stay centred; longer ribbons follow the focused window within the list’s edges. Each window has its own icon, including multiple windows from one app, with the focused window’s title beneath the ribbon or its app name when no title is available. The ribbon stays open while the pointer is inside and otherwise collapses 2.6 seconds after the last navigation or pointer exit; click the compact island to reopen it, click an icon to focus that window, or click outside to collapse. It does not take keyboard focus. The island hides in native fullscreen and works when the workspace bar is disabled.
+
+The Focus Ribbon briefly shows the output level when volume or mute changes. When macOS shows its own popup at the notch, that popup takes precedence. In the Workspace Bar’s **Dynamic Island** notch mode, macOS supplies the Island and its popups instead of the Focus Ribbon.
 
 ## Lake and configured instances
 

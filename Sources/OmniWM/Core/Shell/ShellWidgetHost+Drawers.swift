@@ -8,12 +8,13 @@ import OmniWMScriptHost
 
 extension ShellWidgetHost {
     var drawers: [ShellDrawerConfig] {
-        config.drawers
+        allowsIsland ? config.drawers : config.drawers.filter { !$0.island }
     }
 
     var toggleNames: [String] {
-        let roots = [config.island?.root].compactMap(\.self).filter { widgets[$0]?.declaration.hasTrigger == true }
-        return Set(config.drawers.map(\.id) + widgets.values.filter(\.declaration.hasPopout).map(\.name) + roots)
+        let roots = [allowsIsland ? config.island?.root : nil].compactMap(\.self)
+            .filter { widgets[$0]?.declaration.hasTrigger == true }
+        return Set(drawers.map(\.id) + widgets.values.filter(\.declaration.hasPopout).map(\.name) + roots)
             .sorted()
     }
 
@@ -40,8 +41,8 @@ extension ShellWidgetHost {
             config.barLane(of: state.name)?.rawValue,
             config.hiddenBarWidget == state.name ? "hidden bar" : nil,
             config.systemStatsWidget == state.name ? "system stats" : nil,
-            config.island?.root == state.name ? "island" : nil
-        ].compactMap(\.self) + config.drawers.filter { $0.widgets.contains(state.name) }.map { "drawer \($0.id)" }
+            allowsIsland && config.island?.root == state.name ? "island" : nil
+        ].compactMap(\.self) + drawers.filter { $0.widgets.contains(state.name) }.map { "drawer \($0.id)" }
     }
 
     func publishToggleNames(forceWidgetReport: Bool = false) {
@@ -90,7 +91,7 @@ extension ShellWidgetHost {
     }
 
     func toggleDrawer(_ id: String, on monitor: Monitor.ID) -> Bool {
-        guard let spec = config.drawers.first(where: { $0.id == id }) else { return false }
+        guard let spec = drawers.first(where: { $0.id == id }) else { return false }
         if drawer?.id == id || islandDrawer?.id == id {
             closeDrawer()
             return true

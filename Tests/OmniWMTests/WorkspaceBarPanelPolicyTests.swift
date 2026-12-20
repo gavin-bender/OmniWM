@@ -21,11 +21,11 @@ final class WorkspaceBarPanelPolicyTests: XCTestCase {
         let island = makeIsland(resolved: normal)
         defer { island.panel.close() }
         XCTAssertEqual(island.panel.level.rawValue, NSWindow.Level.statusBar.rawValue + 2)
-        island.overlayWindowNumber = 1
+        island.systemOverlay = .init(level: NSWindow.Level.statusBar.rawValue, replacesIsland: false)
         XCTAssertLessThan(island.panel.level.rawValue, NSWindow.Level.statusBar.rawValue)
         island.applySettings(resolved: normal, monitor: monitor)
         XCTAssertLessThan(island.panel.level.rawValue, NSWindow.Level.statusBar.rawValue)
-        island.overlayWindowNumber = nil
+        island.systemOverlay = nil
         XCTAssertGreaterThan(island.panel.level.rawValue, NSWindow.Level.statusBar.rawValue)
         XCTAssertEqual(island.panel.collectionBehavior, [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary])
 
@@ -52,11 +52,53 @@ final class WorkspaceBarPanelPolicyTests: XCTestCase {
         let island = makeIsland(resolved: resolved)
         defer { island.panel.close() }
         island.applySettings(resolved: resolved, monitor: display)
-        island.overlayWindowNumber = 1
+        island.systemOverlay = .init(level: NSWindow.Level.statusBar.rawValue, replacesIsland: false)
         XCTAssertEqual(island.panel.level, WorkspaceBarIslandPanel.overlayCeiling)
         XCTAssertFalse(island.panel.isOpaque)
-        island.overlayWindowNumber = nil
+        island.systemOverlay = nil
         XCTAssertEqual(island.panel.level, WorkspaceBarIslandPanel.topBarCeiling)
+    }
+
+    func testNativeHUDDetectionIgnoresTheMenuBarAndTargetsOnlyItsDisplay() {
+        let display = Monitor(
+            id: monitor.id, displayId: monitor.displayId, frame: monitor.frame, visibleFrame: monitor.visibleFrame,
+            hasNotch: true, notchRange: 680 ... 832, notchHeight: 36, name: "Native Island", hasNativeDynamicIsland: true
+        )
+        let other = Monitor(
+            id: .init(displayId: 8), displayId: 8, frame: monitor.frame.offsetBy(dx: -1512, dy: 0),
+            visibleFrame: monitor.visibleFrame.offsetBy(dx: -1512, dy: 0), hasNotch: false, name: "External"
+        )
+        let status = NSWindow.Level.statusBar.rawValue
+        let hudLevel = status - 3
+        let hud = CGRect(x: 825, y: 928, width: 110, height: 48)
+        let menu = CGRect(x: 0, y: 946, width: 1512, height: 36)
+        let statusItem = CGRect(x: 1390, y: 946, width: 32, height: 36)
+        let spotlight = CGRect(x: -1080, y: 650, width: 620, height: 60)
+        let idleWindows = [window(menu, level: status, owner: 1), window(statusItem, level: status, owner: 1),
+                           window(hud, level: hudLevel, owner: 1, alpha: 0)]
+        let bundles = [pid_t(1): "com.apple.MenuBarAgent", pid_t(2): "com.apple.Spotlight"]
+        XCTAssertTrue(WorkspaceBarSystemOverlay.detect(in: idleWindows, on: [display, other]) { bundles[$0] }.isEmpty)
+        let windows = idleWindows + [window(hud, level: hudLevel, owner: 1), window(spotlight, level: status, owner: 2)]
+        let overlays = WorkspaceBarSystemOverlay.detect(in: windows, on: [display, other]) { bundles[$0] }
+        XCTAssertEqual(overlays, [
+            display.id: .init(level: hudLevel, replacesIsland: true),
+            other.id: .init(level: status, replacesIsland: false)
+        ])
+        let island = makeIsland(resolved: makeResolved(notchMode: .off, windowLevel: .screensaver))
+        defer { island.panel.close() }
+        island.systemOverlay = overlays[display.id]
+        XCTAssertEqual(island.panel.level.rawValue, hudLevel - 1)
+        island.systemOverlay = nil
+        XCTAssertEqual(island.panel.level, WorkspaceBarIslandPanel.topBarCeiling)
+    }
+
+    private func window(_ frame: CGRect, level: Int, owner: pid_t, alpha: Double = 1) -> [String: Any] {
+        [
+            kCGWindowBounds as String: ScreenCoordinateSpace.toWindowServer(rect: frame).dictionaryRepresentation,
+            kCGWindowLayer as String: level,
+            kCGWindowOwnerPID as String: owner,
+            kCGWindowAlpha as String: alpha
+        ]
     }
 
     private func makeIsland(resolved: ResolvedBarSettings) -> WorkspaceBarIslandPanel {

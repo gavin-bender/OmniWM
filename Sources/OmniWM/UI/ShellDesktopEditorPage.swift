@@ -107,7 +107,7 @@ struct ShellDesktopEditorPage: View {
                 if editor.surface == .bar, editor.selectedWidget != nil {
                     Spacer(minLength: 4)
                     Button("Bar Settings") { Task { await editor.selectWidget(nil) } }
-                } else if editor.surface == .island, editor.selectedComponent != nil {
+                } else if editor.surface == .island, !editor.controller.usesBeaconIsland, editor.selectedComponent != nil {
                     Spacer(minLength: 4)
                     Button("Island Settings") { Task { await editor.selectComponent(nil) } }
                 }
@@ -190,7 +190,7 @@ struct ShellDesktopEditorPage: View {
     }
 
     @ViewBuilder private func islandPreview(height: CGFloat) -> some View {
-        if let snapshot = editor.snapshot, editor.island != nil {
+        if !editor.controller.usesBeaconIsland, let snapshot = editor.snapshot, editor.island != nil {
             VStack(spacing: 4) {
                 HStack {
                     Text("Preview").font(.caption).foregroundStyle(.secondary)

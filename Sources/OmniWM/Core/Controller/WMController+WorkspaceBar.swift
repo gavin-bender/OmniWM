@@ -121,6 +121,10 @@ extension WMController {
         workspaceBarManager.cleanup()
     }
 
+    var isOmniWMIslandEnabled: Bool {
+        !usesBeaconIsland && settings.island.enabled
+    }
+
     var workspaceBarRefreshIsEnabled: Bool {
         topBarMode.map { $0 == .omniWM } ?? settings.workspaceBar.enabled
     }
@@ -155,7 +159,7 @@ extension WMController {
         pruneHiddenWorkspaceBarMonitorIds()
         workspaceBarManager.setup(controller: self, settings: settings)
         if !enabled {
-            workspaceBarManager.cleanup(keepingShell: settings.island.enabled)
+            workspaceBarManager.cleanup(keepingShell: isOmniWMIslandEnabled)
         }
         workspaceManager.invalidateAllLayouts()
         layoutRefreshController.requestRelayout(reason: .monitorSettingsChanged)

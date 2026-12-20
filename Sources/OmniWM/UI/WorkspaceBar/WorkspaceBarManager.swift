@@ -74,7 +74,7 @@ final class WorkspaceBarManager {
     var monitorsYieldingToMenuBar: Set<Monitor.ID> = []
     var edgeMenuRevealDisplays: Set<Monitor.ID> = []
     var edgeMenuRevealMonitor: Monitor.ID?
-    var overlayWindows: [Monitor.ID: Int] = [:]
+    var systemOverlays: [Monitor.ID: WorkspaceBarSystemOverlay] = [:]
     let overlayMonitor = NativeMenuBarReveal()
     var mouseMenuRevealMonitor: Monitor.ID?
     var revealedMenuMonitors: Set<Monitor.ID> = []
@@ -180,7 +180,7 @@ final class WorkspaceBarManager {
             monitor: monitor
         )
 
-        primary.overlayWindowNumber = overlayWindows[monitor.id]
+        primary.systemOverlay = systemOverlays[monitor.id]
         let instance = WorkspaceBarInstance(
             monitor: monitor,
             primary: primary,
@@ -287,7 +287,8 @@ final class WorkspaceBarManager {
 
     func cleanup(keepingShell: Bool = false) {
         overlayMonitor.stop()
-        overlayWindows = [:]
+        systemOverlays = [:]
+        shellHost?.systemOverlays = [:]
         nativeMenuBarReveal.stop()
         monitorsYieldingToMenuBar = []
         edgeMenuRevealDisplays = []
@@ -444,7 +445,7 @@ extension WorkspaceBarManager {
             resolved: resolved,
             monitor: instance.monitor
         )
-        island.overlayWindowNumber = overlayWindows[instance.monitorId]
+        island.systemOverlay = systemOverlays[instance.monitorId]
         surfaceCoordinator.register(
             window: island.panel,
             id: instance.secondarySurfaceId(),

@@ -322,16 +322,19 @@ enum SettingsSearchIndex {
 }
 
 extension SettingsSearchIndex {
-    static func results(for query: String) -> [SettingsSearchEntry] {
+    static func results(for query: String, usesBeaconIsland: Bool = false) -> [SettingsSearchEntry] {
         let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else { return [] }
-        return entries.filter { entry in
+        let candidates = usesBeaconIsland ? commonEntries + [beaconIslandSettings] : entries
+        return candidates.filter { entry in
             let text = ([entry.title, entry.context] + entry.keywords).joined(separator: " ")
             return words.allSatisfy { text.localizedStandardContains($0) }
         }
     }
 
-    static let entries: [SettingsSearchEntry] = SettingsSection.allCases.map { section in
+    static let entries = commonEntries + legacyIslandSettings
+
+    private static let commonEntries: [SettingsSearchEntry] = SettingsSection.allCases.map { section in
         SettingsSearchEntry(
             title: section.displayName,
             route: SettingsRoute(section: section),
@@ -364,12 +367,6 @@ extension SettingsSearchIndex {
         setting("Excluded Apps", section: .styles, tab: "apps"),
         setting("Icon Overrides", section: .styles, tab: "apps"),
         setting("Compact Menu Bar", section: .styles, tab: "island"),
-        setting("Show Dynamic Island", section: .styles, tab: "island", anchor: "placement"),
-        setting("Island Widgets", section: .styles, tab: "island"),
-        setting("Component Regions", section: .styles, tab: "island"),
-        setting("Island Appearance", section: .styles, tab: "island", anchor: "appearance"),
-        setting("Island Interaction", section: .styles, tab: "island", anchor: "interaction"),
-        setting("Island Motion", section: .styles, tab: "island", anchor: "interaction"),
         setting("Style Profile", section: .styles),
         setting("Color Palette", section: .styles),
         setting("Wallpaper Colors", section: .styles),
@@ -379,6 +376,20 @@ extension SettingsSearchIndex {
         setting("Volume", section: .styles, itemID: "volume"),
         setting("Drawer", section: .styles, tab: "drawers")
     ]
+
+    private static let legacyIslandSettings: [SettingsSearchEntry] = [
+        setting("Show Dynamic Island", section: .styles, tab: "island", anchor: "placement"),
+        setting("Island Widgets", section: .styles, tab: "island"),
+        setting("Component Regions", section: .styles, tab: "island"),
+        setting("Island Appearance", section: .styles, tab: "island", anchor: "appearance"),
+        setting("Island Interaction", section: .styles, tab: "island", anchor: "interaction"),
+        setting("Island Motion", section: .styles, tab: "island", anchor: "interaction")
+    ]
+
+    private static let beaconIslandSettings = SettingsSearchEntry(
+        title: String(localized: "Dynamic Island"), route: SettingsRoute(section: .styles, tab: "island"),
+        keywords: ["Beacon", "Vorssaint"]
+    )
 
     private static let advancedSettings: [SettingsSearchEntry] = [
         setting("Settings File", section: .advanced, anchor: "Configuration Files"),

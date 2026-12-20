@@ -1,6 +1,8 @@
 -- SPDX-License-Identifier: GPL-2.0-only
 -- Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
+local audio = require("../lib/audio")
+
 local MOTION = { response = 0.38, bounce = 0.14 }
 local CONTENT_MOTION = { response = 0.30, bounce = 0.08 }
 local IDLE_SECONDS = 2.6
@@ -77,6 +79,34 @@ local function reconcile(ctx, navigation)
             expand(ctx)
         end
     end
+end
+
+local function clearVolume(state)
+    if state.volumeTimer then state.volumeTimer:cancel() end
+    state.volumeTimer = nil
+end
+
+local function volumeChange(ctx, current)
+    local state = ctx.state
+    local previous = state.audio
+    state.audio = current
+    if not current or current.volume == nil or not previous or previous.output ~= current.output then
+        clearVolume(state)
+    elseif previous.volume ~= nil and (previous.volume ~= current.volume or previous.muted ~= current.muted) then
+        clearVolume(state)
+        state.volumeTimer = omniwm.after(1.3, function()
+            state.volumeTimer = nil
+        end)
+    end
+end
+
+local function volumeToast(current, width: number, height: number, top: number)
+    return ui.stack{ key = "volume-toast", w = width, h = height - top, align = "top", dy = top,
+        ui.row{ gap = 8, align = "center",
+            ui.symbol{ name = current.symbol, w = 16, h = 16, color = FOREGROUND },
+            ui.progress{ value = if current.muted then 0 else current.level, w = width * 0.45, h = 4,
+                radius = 2, fill = "#ffffff26", color = FOREGROUND, animate = CONTENT_MOTION },
+            ui.text{ text = current.percent, size = 12, color = FOREGROUND } } }
 end
 
 local function outline(width: number, height: number, radius: number): string
@@ -187,6 +217,7 @@ function render(ctx)
     local island = ctx.data.island
     local navigation = island and island.navigation
     if not navigation then
+        volumeChange(ctx, nil)
         collapse(ctx)
         ctx.state.workspace = nil
         ctx.state.focused = nil
@@ -199,11 +230,14 @@ function render(ctx)
     local notch = island.notch
     local compactWidth = math.min(availableWidth, if notch then math.max(256, notch.w + 220) else 256)
     local compactHeight = math.min(availableHeight, math.max(36, notch and notch.h or 0))
-    local expanded = ctx.state.expanded == true
+    local currentVolume = if island.visible then audio.state(ctx) else nil
+    volumeChange(ctx, currentVolume)
+    local showVolume = ctx.state.volumeTimer ~= nil and availableHeight >= compactHeight + 30
+    local expanded = ctx.state.expanded == true and not showVolume
     local width = if expanded then math.min(availableWidth, math.max(450, compactWidth)) else compactWidth
     if ctx.state.toastWorkspace ~= navigation.workspace then ctx.state.toast = nil end
     local toast = ctx.state.toast
-    local height = math.min(availableHeight, compactHeight + (if expanded then 94 elseif toast then 30 else 0))
+    local height = math.min(availableHeight, compactHeight + (if expanded then 94 elseif toast or showVolume then 30 else 0))
     local center = math.clamp(if notch then notch.x + notch.w / 2 else availableWidth / 2,
         width / 2, availableWidth - width / 2)
     local selected, index, position = focused(ctx, navigation)
@@ -212,7 +246,9 @@ function render(ctx)
         ui.path{ key = "shape", w = width, h = height, viewBox = { 0, 0, width, height }, mask = true,
             d = outline(width, height, if expanded then 26 else 18), animate = MOTION },
         context(navigation, selected, position, compactWidth, compactHeight, notch, center - compactWidth / 2) }
-    if expanded then
+    if showVolume then
+        panel[#panel + 1] = volumeToast(currentVolume, width, height, compactHeight)
+    elseif expanded then
         panel[#panel + 1] = ribbon(ctx, navigation, selected, index, width, height, compactHeight)
     elseif toast then
         panel[#panel + 1] = ui.stack{ key = "layout-toast", w = width, h = height - compactHeight,

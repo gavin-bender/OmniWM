@@ -6,7 +6,7 @@ import OmniWMIPC
 
 extension ShellWidgetHost {
     func updateIslands(_ desired: [DesiredIslandSurface], level: NSWindow.Level) {
-        desiredIslands = desired
+        desiredIslands = allowsIsland ? desired : []
         islandLevel = level
         if refreshIslandData() {
             for state in widgets.values {
@@ -93,11 +93,13 @@ extension ShellWidgetHost {
                 islandWindows[monitor.id] = island
                 connectIslandInput(island, on: monitor.id)
             }
+            let overlay = systemOverlays[monitor.id]
+            let yieldedLevel = overlay.map { min(islandLevel.rawValue, NSWindow.Level.statusBar.rawValue - 1, $0.level - 1) }
             islandWindows[monitor.id]?.update(
                 monitor: monitor,
                 size: config.size(on: monitor),
-                visible: data.visible,
-                level: overlayDisplays.contains(monitor.id) ? NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue - 1) : islandLevel
+                visible: data.visible && overlay?.replacesIsland != true,
+                level: yieldedLevel.map(NSWindow.Level.init(rawValue:)) ?? islandLevel
             )
         }
         updateIslandInputMonitoring()

@@ -11,7 +11,9 @@ extension WorkspaceBarManager {
 
     func prepareShell(for bars: [DesiredBarSurface], settings: SettingsStore) {
         lastBars = bars
-        if (controller?.workspaceBarRefreshIsEnabled ?? settings.workspaceBar.enabled) || settings.island.enabled {
+        if (controller?.workspaceBarRefreshIsEnabled ?? settings.workspaceBar.enabled)
+            || (controller?.isOmniWMIslandEnabled ?? settings.island.enabled)
+        {
             startShellHostIfNeeded(settings: settings)
         } else {
             if shellHost != nil { stopShellHost() }
@@ -22,12 +24,12 @@ extension WorkspaceBarManager {
 
     func applyIslands(_ islands: [DesiredIslandSurface]) {
         guard let controller else { return }
-        lastIslands = controller.settings.island.enabled ? islands.filter { island in
+        lastIslands = controller.isOmniWMIslandEnabled ? islands.filter { island in
             let resolved = controller.workspaceBarPresentation(for: island.monitor)
             return !controller.isWorkspaceBarEnabled(on: island.monitor, resolved: resolved)
                 || WorkspaceBarGeometry.nativeIslandGap(on: island.monitor, resolved: resolved) == nil
         } : []
-        shellHost?.overlayDisplays = Set(overlayWindows.keys)
+        shellHost?.systemOverlays = systemOverlays
         shellHost?.updateIslands(lastIslands, level: WorkspaceBarIslandPanel.islandLevel)
         updateOverlayMonitoring()
     }
@@ -170,6 +172,7 @@ extension WorkspaceBarManager {
             focusPolicyEngine: controller?.focusPolicyEngine,
             sessionToken: shellSessionToken,
             permissions: shellPermissions,
+            allowsIsland: controller?.usesBeaconIsland != true,
             world: { [weak self] in
                 self?.controller?.shellWorld() ?? ShellWorldData()
             },
@@ -256,7 +259,7 @@ extension WorkspaceBarManager {
             NotificationCenter.default.post(name: .shellConfigDidChange, object: nil)
             self?.applyShellProfile(config)
             self?.applyIslands(self?.lastIslands ?? [])
-            if self?.controller?.settings.island.enabled == true {
+            if self?.controller?.isOmniWMIslandEnabled == true {
                 self?.controller?.surfaceReconciler.noteWorldChanged()
             }
             self?.controller?.mouseEventHandler.reconcileMouseMoveSubscription()

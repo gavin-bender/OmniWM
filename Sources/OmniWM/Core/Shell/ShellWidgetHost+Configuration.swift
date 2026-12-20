@@ -12,7 +12,7 @@ extension ShellWidgetHost {
 
     private func loadConfigurationCatalog() {
         guard started, configurationCatalogLoading == nil else { return }
-        guard let root = config.island?.root else {
+        guard allowsIsland, let root = config.island?.root else {
             processConfigurationQueue()
             return
         }
@@ -54,7 +54,7 @@ extension ShellWidgetHost {
     }
 
     func publishConfigurationCatalog(to state: WidgetState) {
-        let enabled = state.name == config.island?.root
+        let enabled = allowsIsland && state.name == config.island?.root
         let catalog = configurationCatalog.flatMap { value in
             enabled && value.root == state.name && value.directories == config.directories ? value : nil
         }
@@ -65,6 +65,7 @@ extension ShellWidgetHost {
         let manifests = configurationCatalog?.entries.flatMap { entry in
             entry.sources.map { $0.appendingPathComponent("component.toml") }
         } ?? []
+        guard allowsIsland else { return [] }
         let settings = config.island.map { island in
             config.directories.map { $0.appendingPathComponent("widgets/\(island.root)/settings.toml") }
         } ?? []
@@ -118,7 +119,7 @@ extension ShellWidgetHost {
 
     func processConfigurationQueue() {
         guard started, !configurationProcessing, let first = pendingConfigurationEdits.first else { return }
-        if first.state.name == config.island?.root, configurationCatalog == nil,
+        if allowsIsland, first.state.name == config.island?.root, configurationCatalog == nil,
            configurationCatalogError == nil { return }
         configurationProcessing = true
         let epoch = configurationEpoch

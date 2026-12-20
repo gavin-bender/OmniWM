@@ -51,14 +51,7 @@ final class ShellFocusRibbonTests: XCTestCase {
 
         init(notch: Bool = false) throws {
             self.notch = notch
-            let folder = try XCTUnwrap(ShellDefaults.bundled)
-            let source = try String(
-                contentsOf: folder.appendingPathComponent("widgets/focus-ribbon/init.luau"), encoding: .utf8
-            )
-            widget = try ShellRenderedWidget(
-                name: "focus-ribbon", source: source, directories: [folder],
-                chunk: "@default/widgets/focus-ribbon/init.luau"
-            )
+            widget = try ShellRenderedWidget("focus-ribbon")
             widget.surface.onAction = { [weak self] click in
                 guard let self, click.event.kind == .hover else { return }
                 hoverEvents.append(click.event)
@@ -84,6 +77,16 @@ final class ShellFocusRibbonTests: XCTestCase {
             ])
             widget.set("island") { value.write(to: &$0) }
             widget.render(ShellBarData())
+        }
+
+        func setAudio(volume: Double, muted: Bool = false, output: String = "1") {
+            widget.set("volume") { $0.number(volume) }
+            widget.set("muted") { $0.bool(muted) }
+            widget.set("outputs") { writer in
+                ShellServiceValue.array([.object([
+                    "id": .text(output), "default": .bool(true), "kind": .text("airpodspro")
+                ])]).write(to: &writer)
+            }
         }
 
         func panel() throws -> TreeNode {
@@ -186,6 +189,47 @@ final class ShellFocusRibbonTests: XCTestCase {
         XCTAssertTrue(fixture.complete(timer))
         fixture.render()
         XCTAssertEqual(try fixture.panel().layout.height, 36)
+    }
+
+    func testVolumeHUDReopensForVolumeAndMuteChangesThenDismisses() throws {
+        let fixture = try Fixture(notch: true)
+        fixture.setAudio(volume: 40)
+        fixture.render()
+        XCTAssertEqual(try fixture.panel().layout.height, 36)
+        XCTAssertTrue(fixture.drain().isEmpty)
+
+        fixture.setAudio(volume: 45)
+        fixture.render()
+        XCTAssertEqual(try fixture.panel().layout.height, 66)
+        XCTAssertTrue(fixture.widget.strings().contains("airpodspro"))
+        let initial = try XCTUnwrap(fixture.drain().last { !$0.cancelled })
+        fixture.render()
+        XCTAssertTrue(fixture.drain().isEmpty)
+
+        fixture.setAudio(volume: 45, muted: true)
+        fixture.render()
+        XCTAssertTrue(fixture.widget.strings().contains("speaker.slash.fill"))
+        let updates = fixture.drain()
+        XCTAssertTrue(updates.contains { $0.id == initial.id && $0.cancelled })
+        let latest = try XCTUnwrap(updates.last { !$0.cancelled })
+        XCTAssertTrue(fixture.complete(latest))
+        fixture.render()
+        XCTAssertEqual(try fixture.panel().layout.height, 36)
+    }
+
+    func testSwitchingAudioOutputsIsNotAVolumeChange() throws {
+        let fixture = try Fixture(notch: true)
+        fixture.setAudio(volume: 40)
+        fixture.render()
+        fixture.setAudio(volume: 65, output: "2")
+        fixture.render()
+        XCTAssertEqual(try fixture.panel().layout.height, 36)
+        XCTAssertTrue(fixture.drain().isEmpty)
+
+        fixture.setAudio(volume: 0, output: "2")
+        fixture.render()
+        XCTAssertEqual(try fixture.panel().layout.height, 66)
+        XCTAssertTrue(fixture.widget.strings().contains("speaker.slash.fill"))
     }
 
     func testBaselineIsCompactAndNiriFocusExpandsWithNativeMotionWithoutKeyboardFocus() throws {

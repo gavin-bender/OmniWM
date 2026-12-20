@@ -145,10 +145,11 @@ extension ShellDesktopEditor {
     }
 
     var islandEnabled: Bool {
-        settings.island.enabled
+        controller.isOmniWMIslandEnabled
     }
 
     func setIslandEnabled(_ enabled: Bool) {
+        guard !controller.usesBeaconIsland else { return }
         settings.island.enabled = enabled
         controller.updateWorkspaceBarSettings()
     }

@@ -45,7 +45,9 @@ struct SettingsSidebar: View {
                     }
                 }
             } else {
-                let results = SettingsSearchIndex.results(for: navigation.searchText)
+                let results = SettingsSearchIndex.results(
+                    for: navigation.searchText, usesBeaconIsland: BundledBeacon.shared.isBundled
+                )
                 ForEach(results) { result in
                     Button {
                         navigation.request(result.route)

@@ -45,6 +45,7 @@ extension ShellWidgetHost {
     }
 
     private func updateConfiguredComponents(_ next: ShellConfig, from previous: ShellConfig) {
+        guard allowsIsland else { return }
         if next.island?.root != previous.island?.root || next.directories != previous.directories {
             configurationCatalog = nil
             for state in widgets.values { publishConfigurationCatalog(to: state) }
