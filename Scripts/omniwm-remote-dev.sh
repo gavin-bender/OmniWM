@@ -63,7 +63,13 @@ fi
 # %q keeps caller-selected paths and names intact in the remote shell.
 printf -v args ' %q' "$app_name" "$identity" "$revision" \
   "${OMNIWM_REMOTE_DEVELOPER_DIR:-}" "${OMNIWM_REMOTE_GHOSTTYKIT:-}" "$beacon" "$beacon_revision"
-"${ssh_host[@]}" "cd '$cache/source' && /bin/bash Scripts/build-remote-dev.sh$args"
+# Scope temporary files to this job on managed hosts. Keep the mirror and
+# incremental cache for reuse and the signed archive for the download below.
+"${ssh_host[@]}" "cd '$cache/source' && if test -x ~/.local/bin/homelab-build; then
+  ~/.local/bin/homelab-build run /bin/bash Scripts/build-remote-dev.sh$args
+else
+  /bin/bash Scripts/build-remote-dev.sh$args
+fi"
 echo "Downloading OmniWM Dev from $host..."
 scp -q -o BatchMode=yes "$host:$cache/source/dist/OmniWM-Remote-Dev.zip" "$out/OmniWM-Remote-Dev.zip"
 ditto -x -k "$out/OmniWM-Remote-Dev.zip" "$out"
