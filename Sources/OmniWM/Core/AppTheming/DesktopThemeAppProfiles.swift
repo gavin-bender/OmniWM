@@ -11,7 +11,7 @@ struct DesktopThemeSelection: Equatable, Sendable {
 }
 
 enum DesktopThemeApp: String, CaseIterable, Identifiable, Sendable {
-    case chatGPT, appleTerminal, iTerm2, vsCode, cursor, antigravity, zed, obsidian, xcode, chrome
+    case chatGPT, appleTerminal, iTerm2, vsCode, cursor, antigravity, zed, obsidian, lattice, xcode, chrome
 
     var id: Self {
         self
@@ -27,6 +27,7 @@ enum DesktopThemeApp: String, CaseIterable, Identifiable, Sendable {
         case .antigravity: "Antigravity IDE"
         case .zed: "Zed"
         case .obsidian: "Obsidian"
+        case .lattice: "Lattice"
         case .xcode: "Xcode"
         case .chrome: "Google Chrome"
         }
@@ -42,6 +43,7 @@ enum DesktopThemeApp: String, CaseIterable, Identifiable, Sendable {
         case .antigravity: \.antigravity
         case .zed: \.zed
         case .obsidian: \.obsidian
+        case .lattice: \.lattice
         case .xcode: \.xcode
         case .chrome: \.chrome
         }
@@ -57,6 +59,8 @@ enum DesktopThemeApp: String, CaseIterable, Identifiable, Sendable {
         case .antigravity: "com.google.antigravity-ide"
         case .zed: "dev.zed.Zed"
         case .obsidian: "md.obsidian"
+        // Native Lattice kept the classic app’s bundle ID, but uses a different data directory.
+        case .lattice: "app.leo1oel.researchwriter"
         case .xcode: "com.apple.dt.Xcode"
         case .chrome: "com.google.Chrome"
         }

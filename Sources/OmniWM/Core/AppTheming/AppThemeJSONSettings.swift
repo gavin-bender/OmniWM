@@ -5,6 +5,26 @@ import Foundation
 
 /// Patches only the supplied settings, keeping comments, commas and unrelated values in place.
 struct AppThemeJSONSettings {
+    enum Format: Equatable, Sendable {
+        case jsonc
+        case versionedJSON(maxVersion: Int)
+
+        var readingOptions: JSONSerialization.ReadingOptions {
+            self == .jsonc ? .json5Allowed : []
+        }
+
+        var reviewsExistingFile: Bool {
+            self != .jsonc
+        }
+
+        func accepts(_ document: [String: Any]) -> Bool {
+            guard case let .versionedJSON(maxVersion) = self else { return true }
+            guard let version = document["version"] else { return true }
+            guard let number = version as? Int else { return false }
+            return (0 ... maxVersion).contains(number)
+        }
+    }
+
     struct InvalidSettings: LocalizedError {
         let path: String
 
@@ -17,23 +37,25 @@ struct AppThemeJSONSettings {
     let owned: String
     let current: String?
 
-    init(existing: String?, changes: String, path: String) throws {
+    init(existing: String?, changes: String, path: String, format: Format = .jsonc) throws {
         let error = InvalidSettings(path: path)
-        var source = existing ?? ""
-        if source.allSatisfy(\.isWhitespace) { source += "{}\n" }
+        var source = existing ?? "{}\n"
+        if format == .jsonc, source.allSatisfy(\.isWhitespace) { source += "{}\n" }
         guard let desired = try JSONSerialization.jsonObject(with: Data(changes.utf8)) as? [String: Any],
-              Self.isJSONObject(source) else { throw error }
-        var patch = try Patch(source: source as NSString, error: error)
+              Self.isJSONObject(source, format: format) else { throw error }
+        var patch = try Patch(source: source as NSString, error: error, format: format)
         let prior = try patch.merge(desired, at: 0, depth: 0)
         let result = patch.applyingEdits()
-        guard Self.isJSONObject(result) else { throw error }
+        guard Self.isJSONObject(result, format: format) else { throw error }
         text = result
         owned = try Self.canonical(desired)
-        current = prior.isEmpty ? nil : try Self.canonical(prior)
+        current = prior.isEmpty ? (format.reviewsExistingFile && existing != nil ? "" : nil) : try Self.canonical(prior)
     }
 
-    private static func isJSONObject(_ text: String) -> Bool {
-        (try? JSONSerialization.jsonObject(with: Data(text.utf8), options: .json5Allowed)) is [String: Any]
+    private static func isJSONObject(_ text: String, format: Format) -> Bool {
+        guard let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8), options: format.readingOptions))
+            as? [String: Any] else { return false }
+        return format.accepts(object)
     }
 
     private static func canonical(_ value: Any) throws -> String {
@@ -50,13 +72,21 @@ struct AppThemeJSONSettings {
         let ranges: [NSRange]
         var edits: [(NSRange, String)] = []
 
-        init(source: NSString, error: InvalidSettings) throws {
+        init(source: NSString, error: InvalidSettings, format: Format) throws {
             self.source = source
             self.error = error
             let regex = try NSRegularExpression(pattern: Self.pattern)
-            ranges = regex.matches(in: source as String, range: NSRange(location: 0, length: source.length))
+            let matches = regex.matches(in: source as String, range: NSRange(location: 0, length: source.length))
                 .map(\.range)
-                .filter { !source.substring(with: $0).hasPrefix("/") }
+            if format != .jsonc {
+                var previous = ""
+                for range in matches {
+                    let token = source.substring(with: range)
+                    if token.hasPrefix("/") || (previous == "," && (token == "}" || token == "]")) { throw error }
+                    previous = token
+                }
+            }
+            ranges = matches.filter { !source.substring(with: $0).hasPrefix("/") }
         }
 
         mutating func merge(_ desired: [String: Any], at start: Int, depth: Int) throws -> [String: Any] {

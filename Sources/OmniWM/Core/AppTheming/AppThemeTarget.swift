@@ -21,7 +21,7 @@ struct AppThemeOutput: Equatable, Sendable {
     var darkTemplate: AppThemeTemplateSource?
     var variant = AppThemeVariant.current
     var table: [String]?
-    var mergeJSONSettings = false
+    var jsonSettings: AppThemeJSONSettings.Format?
 }
 
 enum AppThemeReloadAction: Hashable, Sendable {

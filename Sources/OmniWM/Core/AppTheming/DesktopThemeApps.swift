@@ -100,7 +100,7 @@ final class DesktopThemeApps {
 
     private(set) var selection: DesktopThemeSelection?
     private(set) var status: [DesktopThemeApp: String] = [:]
-    private(set) var fileConflicts: Set<DesktopThemeApp> = []
+    private(set) var fileConflicts: [DesktopThemeApp: [String]] = [:]
     private(set) var terminalConflict = false
     private(set) var chatGPTConflict = false
     private(set) var canRelaunchChatGPT = false
@@ -162,7 +162,7 @@ final class DesktopThemeApps {
             tasks[app]?.cancel()
             status[app] = nil
             waitingForLaunch.remove(app)
-            fileConflicts.remove(app)
+            fileConflicts[app] = nil
             fileGates.removeValue(forKey: app)?.set([])
         }
         if !next.contains(.chatGPT) {
@@ -205,7 +205,7 @@ final class DesktopThemeApps {
         waitingForLaunch = []
         liveApps = []
         status = [:]
-        fileConflicts = []
+        fileConflicts = [:]
         terminalConflict = false
         chatGPTConflict = false
         savedChatGPTBundle = nil
@@ -279,7 +279,7 @@ final class DesktopThemeApps {
             canApplyToOpenChatGPT = false
             canRelaunchChatGPT = false
         }
-        fileConflicts.remove(app)
+        fileConflicts[app] = nil
         fileGates.removeValue(forKey: app)?.set([])
         let installed = app == .chatGPT ? chatGPT.bundleURL() : NSWorkspace.shared
             .urlForApplication(withBundleIdentifier: app.bundleID)
@@ -302,6 +302,7 @@ final class DesktopThemeApps {
                      .antigravity,
                      .zed,
                      .obsidian,
+                     .lattice,
                      .xcode,
                      .chrome:
                     try await applyFileTheme(
@@ -343,8 +344,12 @@ final class DesktopThemeApps {
         job.enabled = gate
         let result = await Task.detached { [job] in engine.run(job).results[target.id] }.value
         try Task.checkCancellation()
-        if result?.outcome == .conflict { fileConflicts.insert(app) }
-        status[app] = result?.message
+        if result?.outcome == .conflict { fileConflicts[app] = result?.conflictPaths }
+        if app == .lattice, result?.outcome == .updated || result?.outcome == .unchanged {
+            status[app] = String(localized: "Both palettes saved. Lattice reloads its selection automatically.")
+        } else {
+            status[app] = result?.message
+        }
         if liveApps.contains(app), result?.outcome == .updated || result?.outcome == .unchanged {
             if app == .xcode, !DesktopXcodeTheme.supportsWorkspaceThemes(in: bundle) {
                 status[app] = String(localized: "Live theme sync requires Xcode 27 or later.")
@@ -596,6 +601,11 @@ final class DesktopThemeApps {
             return (try DesktopTerminalProfile.iTermTarget(scheme: scheme), engine)
         case .zed:
             return try DesktopZedTheme.plan(palette: selection.palette, engine: engine)
+        case .lattice:
+            guard DesktopLatticeTheme.supportsLiveReload(in: bundle) else {
+                throw DesktopLatticeTheme.Failure.unsupportedVersion
+            }
+            return try DesktopLatticeTheme.plan(palette: selection.palette, engine: engine)
         case .obsidian:
             guard let obsidianVault, obsidianVault.hasPrefix("/"),
                   let directory = DesktopObsidianTheme.configDirectory(in: URL(fileURLWithPath: obsidianVault))
@@ -620,31 +630,21 @@ final class DesktopThemeApps {
     }
 
     func fileReview(_ app: DesktopThemeApp) throws -> AppThemingReview? {
-        guard let engine, let selection, enabled.contains(app),
+        guard let engine, let selection, enabled.contains(app), let paths = fileConflicts[app],
               let bundle = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID),
               let (target, fileEngine) = try filePlan(app, bundle: bundle, selection: selection, engine: engine)
         else {
             return nil
         }
-        let job = AppThemeJob(
-            palette: selection.palette,
-            dark: selection.dark,
-            appearanceChanged: false,
-            targets: [target]
-        )
-        guard let output = target.outputs.first else { return nil }
-        let render = try fileEngine.render(output, job: job)
-        guard let before = render.before, let text = String(data: before, encoding: .utf8) else { return nil }
-        let digest = AppThemeFileWriter.digest(before)
-        let change = AppThemeChange(
-            url: render.url,
-            display: render.display,
-            before: text,
-            after: String(decoding: render.after, as: UTF8.self),
-            beforeDigest: digest
-        )
+        let preview = AppThemePreview(engine: fileEngine, values: .init(), dark: selection.dark) { selection.palette }
+        let changes = try preview.changes(for: target, onlyExisting: true).filter { paths.contains($0.display) }
+        guard !changes.isEmpty else { return nil }
+        let approvals = Dictionary(uniqueKeysWithValues: changes.compactMap { change in
+            change.beforeDigest.map { (change.url.path, $0) }
+        })
         let message = switch app {
         case .iTerm2: String(localized: "The existing profile will be backed up before replacement.")
+        case .lattice: String(localized: "OmniWM will back up the listed files and select its palette in Lattice. Other Lattice settings won’t change.")
         case .zed,
              .obsidian,
              .xcode,
@@ -659,9 +659,9 @@ final class DesktopThemeApps {
                 : String(localized: "Replace \(app.name) Colors"),
             message: message,
             confirmTitle: String(localized: "Back Up and Replace"),
-            changes: [change]
+            changes: changes
         ) { [weak self] in
-            self?.apply(app, approvals: [render.url.path: digest])
+            self?.apply(app, approvals: approvals)
         }
     }
 }

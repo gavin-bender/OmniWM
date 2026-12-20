@@ -224,8 +224,8 @@ struct AppThemeEngine: Sendable {
             guard let text = String(data: data, encoding: .utf8) else { throw AppThemeEngineError.notText(display) }
             return text
         }
-        if output.mergeJSONSettings {
-            let patch = try AppThemeJSONSettings(existing: existingText, changes: text, path: display)
+        if let format = output.jsonSettings {
+            let patch = try AppThemeJSONSettings(existing: existingText, changes: text, path: display, format: format)
             return Rendered(
                 url: url,
                 display: display,

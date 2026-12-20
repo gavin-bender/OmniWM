@@ -74,7 +74,7 @@ enum DesktopCodeEditorTheme {
                 AppThemeOutput(
                     path: path,
                     template: .text(String(decoding: data, as: UTF8.self)),
-                    mergeJSONSettings: true
+                    jsonSettings: .jsonc
                 )
             ],
             reload: nil

@@ -87,6 +87,13 @@ struct DesktopThemeAppsSection: View {
             SettingsCaption(
                 localized: "Choose your vault, then enable OmniWM Desktop in Obsidian → Appearance → CSS snippets. Obsidian reloads its colors as the theme changes."
             )
+        case .lattice:
+            SettingsCaption(
+                localized: "Lattice 0.33.0 or later reloads OmniWM’s light and dark palettes automatically. Review the initial palette selection to allow updates."
+            )
+            ForEach([DesktopLatticeTheme.settingsPath, DesktopLatticeTheme.themesPath], id: \.self) { path in
+                Text(verbatim: path).font(.caption.monospaced()).textSelection(.enabled)
+            }
         case .zed:
             SettingsCaption(
                 localized: "Choose OmniWM Desktop Light or OmniWM Desktop Dark in Zed’s Theme Selector. Set both variants in Zed to follow macOS appearance."
@@ -154,7 +161,7 @@ struct DesktopThemeAppsSection: View {
                     }
                 }
             }
-            if apps.fileConflicts.contains(app) {
+            if apps.fileConflicts[app] != nil {
                 Button("Review and Replace…") {
                     do { if let review = try apps.fileReview(app) { showReview(review) } }
                     catch { problem = error.localizedDescription }

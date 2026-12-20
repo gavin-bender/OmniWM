@@ -110,6 +110,7 @@ extension SettingsExport {
         var zed = App()
         var obsidian = App()
         var obsidianVault: String?
+        var lattice = App()
         var xcode = App()
         var chrome = App()
         var liveXcode = false
@@ -136,6 +137,7 @@ extension SettingsExport {
             zed = try container.decodeIfPresent(App.self, forKey: .zed) ?? App()
             obsidian = try container.decodeIfPresent(App.self, forKey: .obsidian) ?? App()
             obsidianVault = try container.decodeIfPresent(String.self, forKey: .obsidianVault)
+            lattice = try container.decodeIfPresent(App.self, forKey: .lattice) ?? App()
             xcode = try container.decodeIfPresent(App.self, forKey: .xcode) ?? App()
             chrome = try container.decodeIfPresent(App.self, forKey: .chrome) ?? App()
             liveXcode = try container.decodeIfPresent(Bool.self, forKey: .liveXcode) ?? false
