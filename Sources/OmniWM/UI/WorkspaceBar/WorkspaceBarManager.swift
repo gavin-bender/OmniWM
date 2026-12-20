@@ -99,6 +99,9 @@ final class WorkspaceBarManager {
 
     func setup(controller: WMController, settings: SettingsStore) {
         self.controller = controller
+        BundledBeacon.shared.activities.onExpansionChange = { [weak self] in
+            self?.updateOpenWidgetBar()
+        }
         self.settings = settings
         controller.hiddenBarController.shellDrawer = makeShellHiddenBarDrawer()
         settings.liveShellNamesForHotkeys = { [weak self] in
@@ -273,6 +276,7 @@ final class WorkspaceBarManager {
 
     private func removeBarForMonitor(_ monitorId: Monitor.ID) {
         if let instance = barsByMonitor[monitorId] {
+            BundledBeacon.shared.registerBar(monitorId.displayId, drop: nil)
             if menuMonitorId == monitorId { MenuAnywhereController.shared.cancelTracking() }
             dragController.cancel()
             closeShellSystemStats(on: monitorId)
@@ -326,6 +330,12 @@ final class WorkspaceBarManager {
     ) {
         let geometry = WorkspaceBarGeometry.resolve(monitor: monitor, resolved: resolved, isVisible: true)
         instance.model.position = WorkspaceBarGeometry.effectivePosition(for: monitor, resolved: resolved)
+        var activityDrop: Int?
+        defer {
+            let id = activityDrop == nil ? nil : monitor.displayId
+            if instance.model.beaconDisplay != id { instance.model.beaconDisplay = id }
+            BundledBeacon.shared.registerBar(monitor.displayId, drop: activityDrop)
+        }
         if let split = instance.splitLayout(
             geometry: geometry,
             snapshot: snapshot,
@@ -343,6 +353,10 @@ final class WorkspaceBarManager {
             frame.origin.y -= backgroundExtension
             frame.size.height += backgroundExtension
             let zones = geometry.zones(frame: frame, monitor: monitor, resolved: resolved)
+            if controller?.usesBeaconIsland == true, zones != nil, !monitor.hasNotch,
+               !monitor.hasNativeDynamicIsland, instance.model.position?.usesNotch == true {
+                activityDrop = max(1, Int((monitor.frame.maxY - frame.minY).rounded(.up)) + 5)
+            }
             if instance.model.zones != zones {
                 instance.model.zones = zones
             }

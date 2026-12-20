@@ -43,6 +43,7 @@ struct WorkspaceBarView: View {
             zones: model.zones,
             position: model.position,
             darkWallpaper: model.darkWallpaper[slice],
+            beaconDisplay: model.beaconDisplay,
             showsItems: model.showsItems(in: slice),
             animationsEnabled: motionPolicy.animationsEnabled,
             animationSpeed: motionPolicy.animationSpeed,
@@ -109,6 +110,7 @@ private struct WorkspaceBarContentView: View {
     var zones: WorkspaceBarZones?
     var position: WorkspaceBarPosition?
     var darkWallpaper: Bool?
+    var beaconDisplay: CGDirectDisplayID?
     var showsItems = true
     let animationsEnabled: Bool
     var animationSpeed = 1.0
@@ -166,6 +168,14 @@ private struct WorkspaceBarContentView: View {
         if let zones {
             WorkspaceBarZoneLayout(zones: zones, vertical: snapshot.orientation.isVertical) {
                 slots
+                if let beaconDisplay, let activity = BundledBeacon.shared.activities.current,
+                   activity.displays.contains(beaconDisplay) {
+                    BeaconActivityWidget(
+                        display: beaconDisplay, activity: activity, height: snapshot.barHeight,
+                        darkWallpaper: darkWallpaper, theme: BundledBeacon.shared.activities.theme
+                    )
+                    .layoutValue(key: WorkspaceBarZoneLayout.Lane.self, value: .center)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {

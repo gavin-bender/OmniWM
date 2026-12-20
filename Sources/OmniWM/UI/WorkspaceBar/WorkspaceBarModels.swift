@@ -255,6 +255,7 @@ enum WorkspaceBarIslandSlice: String, CaseIterable, Sendable {
 
 @MainActor @Observable
 final class WorkspaceBarModel {
+    var beaconDisplay: CGDirectDisplayID?
     var snapshot: WorkspaceBarSnapshot
     var hiddenBarJoinEdge: PopupAttachment.Edge?
     var position: WorkspaceBarPosition?

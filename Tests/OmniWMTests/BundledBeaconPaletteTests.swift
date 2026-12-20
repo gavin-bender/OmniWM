@@ -24,6 +24,14 @@ final class BundledBeaconPaletteTests: XCTestCase {
         XCTAssertFalse(frame.contains(UInt8(ascii: "S")))
     }
 
+    func testWidgetRolesFollowTheActiveShellTheme() {
+        var theme = ShellTheme.native
+        theme.dark[ShellRole.elevatedSurface.rawValue] = NSColor(shellHex: "#3A2B22") ?? .clear
+        theme.dark[ShellRole.secondaryForeground.rawValue] = NSColor(shellHex: "#DEC5AC") ?? .clear
+        XCTAssertEqual(BundledBeacon.widgetPaletteCommand(for: theme), Data("W3a2b22ff dec5acff\n".utf8))
+        XCTAssertTrue(BundledBeacon.widgetPaletteCommand(for: .native).isEmpty)
+    }
+
     func testNativePaletteResetsBeaconToItsOwnAppearance() {
         XCTAssertEqual(BundledBeacon.paletteCommand(for: .native), Data("P\n".utf8))
     }

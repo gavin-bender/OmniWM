@@ -15,6 +15,10 @@ final class BundledBeacon {
     private var pendingStart: Task<Void, Never>?
     private var settingsRequested = false
     private var paletteCommand: Data?
+    let activities = BeaconActivityStore()
+    private var bars: [CGDirectDisplayID: Int] = [:]
+    private var output: FileHandle?
+    private var decoder = BeaconActivityDecoder()
     var isBundled: Bool { executable != nil }
 
     private init() {
@@ -53,21 +57,42 @@ final class BundledBeacon {
         }
         let process = Process()
         process.executableURL = executable
-        process.arguments = ["--omniwm-host"]
+        process.arguments = ["--omniwm-host", "--bar-activities"]
         process.standardInput = pipe
+        let replies = Pipe()
+        process.standardOutput = replies
+        let reader = replies.fileHandleForReading
+        reader.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            if data.isEmpty { handle.readabilityHandler = nil }
+            DispatchQueue.main.async {
+                guard let self, self.output === handle else { return }
+                if data.isEmpty {
+                    self.activities.current = nil
+                } else if let update = self.decoder.receive(data) {
+                    self.activities.current = update.displays.isEmpty ? nil : update
+                }
+            }
+        }
         do {
             try process.run()
+            output = reader
+            decoder = BeaconActivityDecoder()
             session = (process, input)
             if let paletteCommand { sendPalette(paletteCommand) }
+            for (id, drop) in bars { sendActivity(id, "bar \(drop)") }
         } catch {
+            reader.readabilityHandler = nil
             NSLog("Could not launch bundled Beacon: %@", error.localizedDescription)
         }
     }
 
     func updateTheme(_ theme: @autoclosure () -> ShellTheme) {
         guard isBundled else { return }
-        let command = Self.paletteCommand(for: theme())
+        let palette = theme()
+        let command = Self.paletteCommand(for: palette) + Self.widgetPaletteCommand(for: palette)
         guard paletteCommand != command else { return }
+        activities.theme = palette
         paletteCommand = command
         sendPalette(command)
     }
@@ -77,23 +102,54 @@ final class BundledBeacon {
         // a settings request. P followed immediately by a newline resets the theme.
         guard theme != .native else { return Data("P\n".utf8) }
         let roles: [ShellRole] = [.surface, .foreground, .accent, .border]
-        let colors = [false, true].flatMap { dark in
-            let appearance = dark ? ShellPalette.darkAppearance : ShellPalette.lightAppearance
-            var colors: [String] = []
-            appearance.performAsCurrentDrawingAppearance {
-                colors = roles.map { role in
-                    let color = AppThemeColor(ShellRGBA(theme.resolvedColor(role, dark: dark).cgColor))
-                    return color.hexStripped + String(format: "%02x", Int((color.alpha * 255).rounded()))
-                }
-            }
-            return colors
-        }
+        let colors = [false, true].flatMap { paletteFields(theme, roles: roles, dark: $0) }
         return Data("P\(colors.joined(separator: " "))\n".utf8)
+    }
+
+    /// The island's pages use a dark appearance. Send the popout-specific
+    /// roles separately so an older helper can still read the original palette.
+    static func widgetPaletteCommand(for theme: ShellTheme) -> Data {
+        guard theme != .native else { return Data() }
+        let colors = paletteFields(theme, roles: [.elevatedSurface, .secondaryForeground], dark: true)
+        return Data("W\(colors.joined(separator: " "))\n".utf8)
+    }
+
+    private static func paletteFields(_ theme: ShellTheme, roles: [ShellRole], dark: Bool) -> [String] {
+        let appearance = dark ? ShellPalette.darkAppearance : ShellPalette.lightAppearance
+        var colors: [String] = []
+        appearance.performAsCurrentDrawingAppearance {
+            colors = roles.map { role in
+                let color = AppThemeColor(ShellRGBA(theme.resolvedColor(role, dark: dark).cgColor))
+                return color.hexStripped + String(format: "%02x", Int((color.alpha * 255).rounded()))
+            }
+        }
+        return colors
     }
 
     private func sendPalette(_ command: Data) {
         guard let session, session.process.isRunning else { return }
         try? session.input.write(contentsOf: command)
+    }
+
+    func registerBar(_ id: CGDirectDisplayID, drop: Int?) {
+        guard isBundled, bars[id] != drop else { return }
+        bars[id] = drop
+        sendActivity(id, "bar \(drop ?? 0)")
+    }
+
+    func sendActivity(_ id: CGDirectDisplayID, _ action: String) {
+        guard let session, session.process.isRunning,
+              let command = Self.activityCommand(id, action) else { return }
+        try? session.input.write(contentsOf: command)
+    }
+
+    static func activityCommand(_ id: CGDirectDisplayID, _ action: String) -> Data? {
+        // Legacy helpers scan every byte for uppercase P and S.
+        let payload = "\(id) \(action.lowercased())"
+        guard payload.utf8.count <= 71, payload.allSatisfy({
+            $0.isASCII && ($0.isLowercase || $0.isNumber || $0 == " " || $0 == "+")
+        }) else { return nil }
+        return Data("B\(payload)\n".utf8)
     }
 
     func openSettings() {
@@ -120,6 +176,9 @@ final class BundledBeacon {
     }
 
     func stop() {
+        output?.readabilityHandler = nil
+        output = nil
+        activities.current = nil
         pendingStart?.cancel()
         pendingStart = nil
         settingsRequested = false

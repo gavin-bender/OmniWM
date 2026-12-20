@@ -17,6 +17,7 @@ extension WorkspaceBarManager {
     }
 
     func hasOpenBarWidget(on monitorId: Monitor.ID) -> Bool {
+        if BundledBeacon.shared.activities.current?.expandedDisplay == monitorId.displayId { return true }
         guard let key = shellHost?.popout?.key else { return false }
         return key.placement == .bar && key.monitor == monitorId
     }
