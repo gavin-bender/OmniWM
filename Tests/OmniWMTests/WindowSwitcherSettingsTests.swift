@@ -16,6 +16,7 @@ final class WindowSwitcherSettingsTests: XCTestCase {
             settings.windowSwitcher.optionTab = shortcut
             settings.windowSwitcher.showFooter = false
             settings.windowSwitcher.order = .lastUsed
+            settings.windowSwitcher.parallelGrids = index.isMultiple(of: 2)
             let data = try SettingsTOMLCodec.encode(settings)
             XCTAssertEqual(try SettingsTOMLCodec.decode(data).windowSwitcher, settings.windowSwitcher)
         }
@@ -34,6 +35,7 @@ final class WindowSwitcherSettingsTests: XCTestCase {
         XCTAssertEqual(settings.optionTab, .allWorkspaces)
         XCTAssertTrue(settings.showFooter)
         XCTAssertEqual(settings.order, .omniLayout)
+        XCTAssertTrue(settings.parallelGrids)
     }
 
     func testExistingSwitcherConfigurationDefaultsToLayoutOrder() throws {
@@ -47,6 +49,15 @@ final class WindowSwitcherSettingsTests: XCTestCase {
         XCTAssertNotEqual(legacy, String(decoding: encoded, as: UTF8.self))
         let decoded = try SettingsTOMLCodec.decode(Data(legacy.utf8))
         XCTAssertEqual(decoded.windowSwitcher, settings.windowSwitcher)
+    }
+
+    func testExistingSwitcherConfigurationDefaultsToParallelGrids() throws {
+        var settings = SettingsExport.defaults()
+        settings.windowSwitcher.parallelGrids = false
+        let encoded = String(decoding: try SettingsTOMLCodec.encode(settings), as: UTF8.self)
+        XCTAssertTrue(encoded.contains("parallelGrids = false"))
+        let legacy = encoded.replacingOccurrences(of: "parallelGrids = false\n", with: "")
+        XCTAssertTrue(try SettingsTOMLCodec.decode(Data(legacy.utf8)).windowSwitcher.parallelGrids)
     }
 
     func testExistingConfigurationDoesNotOptIntoReplacingCommandTab() throws {
@@ -80,6 +91,7 @@ final class WindowSwitcherSettingsTests: XCTestCase {
         export.windowSwitcher.optionTab = .remembered
         export.windowSwitcher.showFooter = false
         export.windowSwitcher.order = .lastUsed
+        export.windowSwitcher.parallelGrids = false
         settings.applyExport(export)
         XCTAssertEqual(settings.windowSwitcher.export(), export.windowSwitcher)
     }

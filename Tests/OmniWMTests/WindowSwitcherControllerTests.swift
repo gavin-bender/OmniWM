@@ -466,6 +466,135 @@ final class WindowSwitcherControllerTests: XCTestCase {
         }
     }
 
+    func testParallelGridsShareControlSelectionAndWaitForRestorationBeforeFocusing() async throws {
+        let builtIn = StagePreviewSpy()
+        let external = StagePreviewSpy()
+        let fixture = try makePresentationFixture(windowCount: 2, monitorCount: 2, presenters: [builtIn, external])
+        defer { fixture.close() }
+        let other = try addParallelWindow(to: fixture)
+        await fixture.enableFocusNavigation()
+        fixture.modifiers.flags = .maskControl
+        fixture.switcher.advanceFromAutomation(reverse: true, scope: .visibleWorkspaces)
+        try await waitForSwitcher { builtIn.borrowed.count == 2 && external.borrowed == [other] }
+        XCTAssertEqual(Set(fixture.registry.visibleSurfaceIDs()), Set(fixture.monitors.map { "window-switcher-\($0.displayId)" }))
+        XCTAssertEqual(builtIn.borrowed, fixture.tokens)
+        XCTAssertEqual(fixture.selectedStageTokens(), [other])
+
+        fixture.switcher.handle(.cycle(reverse: false))
+        XCTAssertEqual(fixture.selectedStageTokens(), [fixture.tokens[0]])
+        fixture.switcher.handle(.cycle(reverse: true))
+        XCTAssertEqual(fixture.selectedStageTokens(), [other])
+
+        // AppKit can order a stage out before the display-change event arrives.
+        let externalStage = try XCTUnwrap(fixture.registry.visibleWindows().first {
+            $0.frame == fixture.monitors[1].frame
+        })
+        externalStage.orderOut(nil)
+        XCTAssertEqual(external.borrowed, [other])
+        builtIn.delayRestoration = true
+        try releaseControl(in: fixture)
+        try await waitForSwitcher { builtIn.hasPendingRestoration && external.borrowed.isEmpty }
+        XCTAssertEqual(fixture.focusTarget, fixture.tokens[0])
+        builtIn.hasPendingRestoration = false
+        try await waitForSwitcher { fixture.focusTarget == other }
+    }
+
+    func testEscapeAndDisplayDisconnectRestoreBothGridsWithoutFocusing() async throws {
+        let builtIn = StagePreviewSpy()
+        let external = StagePreviewSpy()
+        let fixture = try makePresentationFixture(windowCount: 2, monitorCount: 2, presenters: [builtIn, external])
+        defer { fixture.close() }
+        let other = try addParallelWindow(to: fixture)
+        for unplug in [false, true] {
+            fixture.modifiers.flags = .maskControl
+            fixture.switcher.advanceFromAutomation(reverse: true, scope: .visibleWorkspaces)
+            try await waitForSwitcher { builtIn.borrowed.count == 2 && external.borrowed == [other] }
+            if unplug {
+                let remainingMonitor = fixture.monitors[0]
+                let lifecycle = fixture.controller.serviceLifecycleManager
+                lifecycle.monitorConfiguration.currentMonitorsProvider = { [remainingMonitor] }
+                lifecycle.monitorConfiguration.handle(.disconnected(fixture.monitors[1].id))
+                XCTAssertTrue(builtIn.borrowed.isEmpty && external.borrowed.isEmpty)
+            } else {
+                let input = fixture.controller.hotkeys.windowSwitcherInput.handle(
+                    type: .keyDown, keyCode: kVK_Escape, flags: .maskControl, isRepeat: false, canBegin: true
+                )
+                fixture.switcher.handle(try XCTUnwrap(input.action))
+            }
+            try await waitForSwitcher { fixture.registry.visibleWindows().isEmpty }
+            XCTAssertTrue(builtIn.borrowed.isEmpty && external.borrowed.isEmpty)
+            XCTAssertFalse(fixture.switcher.isVisible)
+            XCTAssertFalse(fixture.controller.hotkeys.windowSwitcherInput.isActive)
+            XCTAssertEqual(fixture.focusTarget, fixture.tokens[0])
+        }
+    }
+
+    func testParallelGridsPreferenceAppliesToTheNextSessionWithoutChangingScope() async throws {
+        let builtIn = StagePreviewSpy()
+        let external = StagePreviewSpy()
+        let fixture = try makePresentationFixture(windowCount: 2, monitorCount: 2, presenters: [builtIn, external])
+        defer { fixture.close() }
+        let other = try addParallelWindow(to: fixture)
+        let settings = fixture.controller.settings.windowSwitcher
+        settings.parallelGrids = false
+        fixture.switcher.handle(.begin(reverse: true, scope: .visibleWorkspaces))
+        try await waitForSwitcher { builtIn.borrowed.count == 3 }
+        XCTAssertEqual(fixture.registry.visibleWindows().map(\.frame), [fixture.monitors[0].frame])
+        XCTAssertEqual(builtIn.borrowed, fixture.tokens + [other])
+        XCTAssertEqual(fixture.selectedStageTokens(), [other])
+
+        settings.parallelGrids = true
+        fixture.switcher.handle(.cycle(reverse: false))
+        XCTAssertEqual(fixture.registry.visibleWindows().count, 1)
+        XCTAssertEqual(fixture.selectedStageTokens(), [fixture.tokens[0]])
+        fixture.switcher.dismiss()
+        fixture.switcher.handle(.begin(reverse: true, scope: .visibleWorkspaces))
+        try await waitForSwitcher { builtIn.borrowed.count == 2 && external.borrowed == [other] }
+        XCTAssertEqual(fixture.registry.visibleWindows().count, 2)
+        XCTAssertEqual(fixture.selectedStageTokens(), [other])
+    }
+
+    private func addParallelWindow(to fixture: PresentationFixture) throws -> WindowToken {
+        let workspace = try showWorkspaceOnSecondMonitor(fixture)
+        let token = WindowToken(pid: 81_002, windowId: 81_201)
+        _ = WindowAdmissionTestSupport.track(token, in: workspace, controller: fixture.controller)
+        return token
+    }
+
+    private func releaseControl(in fixture: PresentationFixture) throws {
+        let hotkeys = fixture.controller.hotkeys
+        let generation = hotkeys.windowSwitcherInput.generation
+        let release = hotkeys.windowSwitcherInput.handle(
+            type: .flagsChanged, keyCode: kVK_Control, flags: [], isRepeat: false, canBegin: true
+        )
+        fixture.switcher.handle(try XCTUnwrap(release.action), generation: generation)
+    }
+
+    private func waitForSwitcher(_ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        _ = try XCTUnwrap(condition() ? true : nil)
+    }
+
+    private final class StagePreviewSpy: WindowSwitcherStagePresenting {
+        var onReveal: ((Set<UInt32>) -> Void)?
+        var borrowed: [WindowToken] = []
+        var delayRestoration = false
+        var hasPendingRestoration = false
+
+        func sourceFrame(_ handle: WindowHandle, in screen: CGRect) -> CGRect? { nil }
+        func present(in window: NSWindow, tiles: [(WindowHandle, CGRect)]) { borrowed = tiles.map { $0.0.id } }
+        func seal() {}
+        func stop() {
+            if !borrowed.isEmpty { hasPendingRestoration = delayRestoration }
+            borrowed = []
+        }
+
+        func waitForRestoration() async {
+            while hasPendingRestoration && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
+        }
+    }
+
     private final class ModifierState {
         var flags: CGEventFlags = []
         var tapAvailable = true
@@ -494,6 +623,12 @@ final class WindowSwitcherControllerTests: XCTestCase {
             try cards().filter { $0.layer?.borderWidth == WindowSwitcherTile.selectedBorderWidth }.map(\.handle.id)
         }
 
+        func selectedStageTokens() -> [WindowToken] {
+            registry.visibleWindows().flatMap { window in
+                window.contentView?.subviews.compactMap { $0 as? WindowSwitcherStageCard } ?? []
+            }.filter { $0.isAccessibilitySelected() }.map(\.item.handle.id)
+        }
+
         func enableFocusNavigation() async {
             controller.niriLayoutHandler.enableNiriLayout()
             await WindowAdmissionTestSupport.drainLayoutRefreshes(controller)
@@ -520,6 +655,7 @@ final class WindowSwitcherControllerTests: XCTestCase {
     private func makePresentationFixture(
         windowCount: Int,
         monitorCount: Int = 1,
+        presenters: [StagePreviewSpy]? = nil,
         requestApplicationQuit: @escaping (pid_t) -> Bool = { _ in false }
     ) throws -> PresentationFixture {
         let registry = OwnedWindowRegistry(surfaceCoordinator: SurfaceCoordinator())
@@ -551,9 +687,10 @@ final class WindowSwitcherControllerTests: XCTestCase {
         let driver = OverviewPreviewTestDriver()
         let capture = driver.makeCapture(consumer: .windowSwitcher, hasCaptureAccess: { false })
         let modifiers = ModifierState()
+        var remainingPresenters = presenters ?? []
         let switcher = WindowSwitcherController(
             controller: controller,
-            previewCapture: capture,
+            previewCapture: presenters == nil ? capture : nil,
             modifierFlags: { modifiers.flags },
             armExternalSession: { hotkeys, flags in
                 guard modifiers.tapAvailable else { return nil }
@@ -561,7 +698,10 @@ final class WindowSwitcherControllerTests: XCTestCase {
                 if modifiers.releasesWhenArmed { modifiers.flags = [] }
                 return hotkeys.windowSwitcherInput.generation
             },
-            requestApplicationQuit: requestApplicationQuit
+            requestApplicationQuit: requestApplicationQuit,
+            makeStage: { _ in
+                WindowSwitcherStage(registry: registry, presenter: remainingPresenters.removeFirst())
+            }
         )
         controller.windowSwitcherControllerStorage = switcher
         return PresentationFixture(

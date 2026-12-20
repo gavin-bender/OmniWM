@@ -4842,6 +4842,8 @@
     "Visible Workspaces" : {},
     "Active Workspace" : {},
     "Show Switcher Footer" : {},
+    "Parallel Grids" : {},
+    "Show a grid on each display with windows in scope. Available in Wallpaper only and Never." : {},
     "Window Order" : {},
     "Omni Layout" : {},
     "Last Used" : {},

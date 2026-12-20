@@ -9,7 +9,7 @@ struct ParkedPreviewTests {
     @MainActor private final class Fixture {
         let suite = "ParkedPreviewTests-\(UUID())"
         let token = WindowToken(pid: 41, windowId: 10)
-        let base = CGRect(x: -700, y: 300, width: 601, height: 397)
+        var base = CGRect(x: -700, y: 300, width: 601, height: 397)
         let tile = CGRect(x: 20, y: 70, width: 140, height: 100)
         var owner = NativeParkedWindows.Owner(pid: 41, launchDate: Date(timeIntervalSince1970: 10))
         var visible = true
@@ -175,6 +175,26 @@ struct ParkedPreviewTests {
         parks.reveal(f.token)
         #expect(!parks.owns(f.token))
         #expect(f.operations == ["hide", "scale", "front", "hide", "reset", "restore"])
+    }
+
+    @Test(arguments: [true, false])
+    func displayDisconnectRestoresAtTheNewNativePosition(batch: Bool) async throws {
+        let f = Fixture()
+        defer { f.clean() }
+        f.batch = batch
+        let parks = try f.manager()
+        let key = UUID()
+        let records = parks.stagePreviews([f.token: f.tile], session: key, coveredSources: [f.token: f.base])
+        #expect(records[10]?.borrowedVisible == true)
+        #expect(parks.showPreview(10, session: key))
+        f.base = f.base.offsetBy(dx: 900, dy: -150)
+        f.resetFailures = 1
+        parks.endPreviews(key)
+        #expect(parks.hasPreviews(in: key))
+        await parks.waitForPreviewRestoration(in: key)
+        #expect(!parks.hasPreviews(in: key))
+        #expect(parks.visibleSource(f.token) == f.base)
+        #expect(f.operations == ["scale", "reset"])
     }
 
     @Test(arguments: [true, false])

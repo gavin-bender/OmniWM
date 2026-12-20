@@ -11,6 +11,7 @@ extension SettingsExport {
         var optionTab = WindowSwitcherShortcuts().optionTab
         var showFooter = true
         var order = WindowSwitcherOrder.omniLayout
+        var parallelGrids = true
 
         var shortcuts: WindowSwitcherShortcuts {
             WindowSwitcherShortcuts(commandTab: commandTab, optionTab: optionTab)
@@ -27,6 +28,7 @@ extension SettingsExport.WindowSwitcher {
         optionTab = try container.decode(WindowSwitcherShortcutScope.self, forKey: .optionTab)
         showFooter = try container.decode(Bool.self, forKey: .showFooter)
         order = try container.decodeIfPresent(WindowSwitcherOrder.self, forKey: .order) ?? .omniLayout
+        parallelGrids = try container.decodeIfPresent(Bool.self, forKey: .parallelGrids) ?? true
     }
 }
 
@@ -59,10 +61,14 @@ final class WindowSwitcherSettings {
         didSet { onChange?() }
     }
 
+    var parallelGrids = WindowSwitcherSettings.defaults.parallelGrids {
+        didSet { onChange?() }
+    }
+
     func export() -> SettingsExport.WindowSwitcher {
         SettingsExport.WindowSwitcher(
             enabled: enabled, scope: scope, commandTab: commandTab, optionTab: optionTab,
-            showFooter: showFooter, order: order
+            showFooter: showFooter, order: order, parallelGrids: parallelGrids
         )
     }
 
@@ -73,5 +79,6 @@ final class WindowSwitcherSettings {
         optionTab = values.optionTab
         showFooter = values.showFooter
         order = values.order
+        parallelGrids = values.parallelGrids
     }
 }

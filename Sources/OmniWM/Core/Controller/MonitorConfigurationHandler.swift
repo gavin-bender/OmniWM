@@ -45,6 +45,7 @@ struct MonitorConfigurationHandler {
 
     private func handleMonitorDisconnect(monitorId: Monitor.ID) {
         guard let controller else { return }
+        controller.windowSwitcherControllerStorage?.dismiss()
         controller.layoutRefreshController.cleanupForMonitorDisconnect(
             displayId: monitorId.displayId,
             migrateAnimations: false
@@ -77,6 +78,7 @@ struct MonitorConfigurationHandler {
         }
 
         let topologyChanged = controller.workspaceManager.monitors != currentMonitors
+        if topologyChanged { controller.windowSwitcherControllerStorage?.dismiss() }
         controller.workspaceManager.applyMonitorConfigurationChange(currentMonitors)
         controller.resetMouseWarpTransientState()
         controller.syncMouseWarpPolicy(for: controller.workspaceManager.monitors)

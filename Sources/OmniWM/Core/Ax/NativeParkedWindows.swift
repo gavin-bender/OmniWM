@@ -378,6 +378,20 @@ extension NativeParkedWindows {
         }
     }
 
+    func hasPreviews(in session: UUID) -> Bool {
+        previews.values.contains { $0.session == session }
+    }
+
+    func waitForPreviewRestoration(in session: UUID) async {
+        let tasks = previews.compactMap { id, preview in
+            preview.session == session ? cleanupTasks[id] : nil
+        }
+        for task in tasks {
+            guard !Task.isCancelled else { return }
+            await task.value
+        }
+    }
+
     @discardableResult
     func endPreview(_ id: UInt32, session: UUID, reveal: Bool = false) -> Bool {
         guard previews[id]?.session == session else { return true }
@@ -407,7 +421,8 @@ extension NativeParkedWindows {
                 if !geometry.atBase {
                     // Never toggle a transform belonging to another animation.
                     guard preview.ownsTransform(geometry),
-                          owner(id) == preview.owner, previewTransport.submit([id: preview], true),
+                          owner(id) == preview.owner,
+                          previewTransport.submit([id: preview.restoring(to: geometry.base)], true),
                           previewTransport.geometry(id)?.atBase == true else { return false }
                 }
             } else if current == nil, Self.processOwner(preview.owner.pid) == preview.owner {
@@ -425,11 +440,11 @@ extension NativeParkedWindows {
         // An absolute batch may still be pending even when the read returns
         // the baseline. Queue its inverse in order. Never retry a legacy
         // toggle unless the preview transform is still present.
-        let absolute = preview.batch && geometry.base == preview.base && previewTransport.batchAvailable()
+        let absolute = preview.batch && previewTransport.batchAvailable()
         if absolute || !geometry.atBase {
             guard absolute || !preview.batch,
                   geometry.atBase || preview.ownsTransform(geometry), owner(id) == preview.owner,
-                  previewTransport.submit([id: preview], true),
+                  previewTransport.submit([id: preview.restoring(to: geometry.base)], true),
                   previewTransport.geometry(id)?.atBase == true else { return false }
         }
         previews[id] = nil

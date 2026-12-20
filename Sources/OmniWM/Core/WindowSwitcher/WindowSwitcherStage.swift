@@ -10,6 +10,13 @@ protocol WindowSwitcherStagePresenting: AnyObject {
     func present(in window: NSWindow, tiles: [(WindowHandle, CGRect)])
     func seal()
     func stop()
+    var hasPendingRestoration: Bool { get }
+    func waitForRestoration() async
+}
+
+extension WindowSwitcherStagePresenting {
+    var hasPendingRestoration: Bool { false }
+    func waitForRestoration() async {}
 }
 
 extension ParkedPreviewPresenter: WindowSwitcherStagePresenting {}
@@ -83,7 +90,10 @@ final class WindowSwitcherStage: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    func display(_ content: WindowSwitcherPanel.Content, screen: CGRect, layout: WindowSwitcherStageLayout) {
+    func display(
+        _ content: WindowSwitcherPanel.Content, screen: CGRect, layout: WindowSwitcherStageLayout,
+        displayId: CGDirectDisplayID? = nil, selectionPosition: (index: Int, count: Int)? = nil
+    ) {
         let opening = !isVisible
         let pageItems = content.items[layout.page]
         let rebuild = opening || scope != content.scope || pageStart != layout.page.lowerBound ||
@@ -96,11 +106,12 @@ final class WindowSwitcherStage: NSPanel {
         if opening {
             appearance = palette.appearance
             setFrame(screen, display: false)
-            registry.register(self, surfaceId: "window-switcher", policy: SurfacePolicy(
+            let surfaceId = displayId.map { "window-switcher-\($0)" } ?? "window-switcher"
+            registry.register(self, surfaceId: surfaceId, policy: SurfacePolicy(
                 kind: .utility, hitTestPolicy: .interactive, capturePolicy: .excluded,
                 suppressesManagedFocusRecovery: true
             ))
-            addBackdrop(palette)
+            addBackdrop(palette, display: displayId)
         }
         if rebuild {
             transition?.cancel()
@@ -120,7 +131,8 @@ final class WindowSwitcherStage: NSPanel {
             addControls(content, layout: layout, palette: palette)
         }
         let selected = content.items.firstIndex { $0.handle.id == content.selected } ?? 0
-        counter.stringValue = content.items.isEmpty ? "" : String(localized: "\(selected + 1) of \(content.items.count)")
+        let position = selectionPosition ?? (index: selected, count: content.items.count)
+        counter.stringValue = position.count == 0 ? "" : String(localized: "\(position.index + 1) of \(position.count)")
         for card in cards {
             card.select(card.item.handle.id == content.selected, animated: !rebuild && motion)
         }
@@ -140,15 +152,20 @@ final class WindowSwitcherStage: NSPanel {
         schedulePreviews(in: screen)
     }
 
-    func layoutWillChange(_ changes: [LayoutFrameChange]) {
+    func layoutWillChange(_ changes: [LayoutFrameChange], resumePreviews: Bool = true) {
         guard isVisible, cards.contains(where: { card in
             !card.item.isMinimized && changes.contains { $0.token == card.item.handle.id }
         }) else { return }
         // Return borrowed windows before layout changes the geometry used to restore them.
         presenter.stop()
+        guard resumePreviews else { return }
         layoutQuietUntil = CACurrentMediaTime() + 0.05
         schedulePreviews(in: frame)
     }
+
+    var hasPendingRestoration: Bool { presenter.hasPendingRestoration }
+
+    func waitForRestoration() async { await presenter.waitForRestoration() }
 
     private func schedulePreviews(in screen: CGRect) {
         transition?.cancel()
@@ -227,9 +244,11 @@ final class WindowSwitcherStage: NSPanel {
         canvas.layer?.add(animation, forKey: "fade")
     }
 
-    private func addBackdrop(_ palette: WindowSwitcherPalette) {
-        let display = NSScreen.screens.first(where: { $0.frame == frame })?.displayId
-        canvas.layer?.insertSublayer(wallpaper.backdrop(in: canvas.bounds, display: display, palette: palette), at: 0)
+    private func addBackdrop(_ palette: WindowSwitcherPalette, display: CGDirectDisplayID?) {
+        let display = display ?? NSScreen.screens.first(where: { $0.frame == frame })?.displayId
+        canvas.layer?.insertSublayer(
+            wallpaper.backdrop(in: canvas.bounds, display: display, palette: palette, usesWallpaperSample: false), at: 0
+        )
     }
 
     private func addControls(_ content: WindowSwitcherPanel.Content, layout: WindowSwitcherStageLayout,

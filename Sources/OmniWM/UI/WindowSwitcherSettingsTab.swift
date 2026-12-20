@@ -26,6 +26,11 @@ struct WindowSwitcherSettingsTab: View {
                         Text("Omni Layout").tag(WindowSwitcherOrder.omniLayout)
                         Text("Last Used").tag(WindowSwitcherOrder.lastUsed)
                     }
+                    Toggle("Parallel Grids", isOn: Bindable(settings.windowSwitcher).parallelGrids)
+                        .disabled(!PreviewCaptureMode.current.usesRealWindows)
+                    SettingsCaption(
+                        localized: "Show a grid on each display with windows in scope. Available in Wallpaper only and Never."
+                    )
                     Toggle("Show Switcher Footer", isOn: Bindable(settings.windowSwitcher).showFooter)
                     SettingsCaption(
                         localized: "Show the scope button and window count. Press S to change scope and W to close the selected window."

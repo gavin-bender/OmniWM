@@ -6,7 +6,7 @@ import OmniWMSystemGestures
 struct ParkedPreview: Codable {
     let session: UUID
     let owner: NativeParkedWindows.Owner
-    let base: CGRect
+    private(set) var base: CGRect
     let target: CGRect
     // A retarget can be interrupted before or after the Dock applies it.
     // Keep both known transforms in the recovery journal.
@@ -46,7 +46,15 @@ struct ParkedPreview: Codable {
     }
 
     func ownsTransform(_ geometry: Geometry) -> Bool {
-        geometry.base == base && (geometry.matches(target) || previousTarget.map(geometry.matches) == true)
+        // A display change can relocate the native frame while the old drawing transform is still applied.
+        let original = Geometry(base: base, matrix: geometry.matrix)
+        return original.matches(target) || previousTarget.map(original.matches) == true
+    }
+
+    func restoring(to base: CGRect) -> Self {
+        var preview = self
+        preview.base = base
+        return preview
     }
 
     struct Geometry {
@@ -92,7 +100,8 @@ struct ParkedPreviewTransport {
         return sky.managedSpaces().contains { entry in
             entry.currentSpaceId == space && !entry.fullscreenSpaceIds.contains(space) &&
                 (entry.displayIdentifier == uuid || entry.displayIdentifier == String(display) ||
-                    (entry.displayIdentifier == "Main" && display == CGMainDisplayID()))
+                    (entry.displayIdentifier == "Main" && display == CGMainDisplayID()) ||
+                    sky.displaysHaveSeparateSpaces == .disabled)
         }
     }
     var submit: ([UInt32: ParkedPreview], Bool) -> Bool = { records, reset in

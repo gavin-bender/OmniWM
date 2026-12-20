@@ -11,6 +11,7 @@ final class ParkedPreviewPresenter {
     private weak var panel: NSWindow?
     private let parks: NativeParkedWindows
     private var session: UUID?
+    private var restoringSessions: Set<UUID> = []
     private var task: Task<Void, Never>?
     private var destinations: [WindowToken: CGRect] = [:]
     private var mask: CAShapeLayer?
@@ -97,10 +98,10 @@ final class ParkedPreviewPresenter {
             CATransaction.commit()
             onReveal?([])
         }
-        if let session {
-            parks.endPreviews(session)
-            loweredTerminal?.restoreAfterPreviews(session)
-        }
+        if let session { restoringSessions.insert(session) }
+        for session in restoringSessions { parks.endPreviews(session) }
+        restoringSessions = restoringSessions.filter { parks.hasPreviews(in: $0) }
+        if let session { loweredTerminal?.restoreAfterPreviews(session) }
         loweredTerminal = nil
         session = nil
         destinations = [:]
@@ -108,6 +109,17 @@ final class ParkedPreviewPresenter {
         revealed = [:]
         mask = nil
         panel = nil
+    }
+
+    var hasPendingRestoration: Bool {
+        restoringSessions.contains { parks.hasPreviews(in: $0) }
+    }
+
+    func waitForRestoration() async {
+        for session in restoringSessions {
+            guard !Task.isCancelled else { return }
+            await parks.waitForPreviewRestoration(in: session)
+        }
     }
 
     /// Overview is already opaque when its cards settle. Keep one session and

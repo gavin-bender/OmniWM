@@ -17,7 +17,7 @@ Configure **Command-Tab** and **Option-Tab** independently as **Active Workspace
 - Press `S` or click the scope button to move to the next scope: Active Workspace, then Visible Workspaces, then All Workspaces. The cycle skips Visible Workspaces when no monitor shows a workspace other than the active one, because it would list the same windows as Active Workspace.
 - Press `W` to close the selected window, or use the close button that appears when hovering over a preview. Press `Q` to quit the app that owns the selected window. These are normal close and quit requests, so the app can still ask about unsaved changes.
 
-**Active Workspace** uses the workspace on OmniWM's interaction monitor when the switcher opens. **Visible Workspaces** (**Unreleased — available when building from `main`**) uses the workspace shown on each connected monitor when the switcher opens and leaves out workspaces that no monitor is showing; the switcher itself still opens on the interaction monitor. **All Workspaces** includes tracked windows across monitors, including floating windows and hidden applications. Minimized windows remain selectable with dimmed previews; selecting one restores it. Natively withdrawn and untracked windows are omitted.
+**Active Workspace** uses the workspace on OmniWM's interaction monitor when the switcher opens. **Visible Workspaces** (**Unreleased — available when building from `main`**) uses the workspace shown on each connected monitor when the switcher opens and leaves out workspaces that no monitor is showing. **All Workspaces** includes tracked windows across monitors, including floating windows and hidden applications. Minimized windows remain selectable; selecting one restores it. Natively withdrawn and untracked windows are omitted.
 
 Each shortcut opens its assigned scope. **Last Used Scope** remembers the choice made with S or the scope button. For a single shortcut with a remembered scope, set Command-Tab to Last Used Scope and Option-Tab to Disabled.
 
@@ -53,13 +53,15 @@ Visible Workspaces and All Workspaces include the workspace name on each card. H
 
 ### Wallpaper only and Never
 
-Tap either shortcut to switch immediately. Holding the modifier opens a full-display grid on the interaction monitor. It shows up to 12 windows per page. Scroll to change pages or keep cycling with the keyboard. The transition respects Reduce Motion.
+Tap either shortcut to switch immediately. **Parallel Grids** is on by default and opens a full-display grid on each monitor with windows in the current scope. Turn it off in **Settings → Window Switcher** to show one grid on the interaction monitor. The setting applies the next time you hold the shortcut.
 
-The grid uses a lightly blurred version of the display’s wallpaper. It reuses the wallpaper sample from launch or the latest palette change when available. Otherwise it reads the wallpaper file. If neither is available, the grid uses an opaque gradient. The wallpaper tint, gradient and placeholder cards use the current theme’s light or dark palette. Changing the theme takes effect the next time you open the grid. Opening the switcher never samples the screen in these modes.
+Each grid shows up to 12 windows per page. Tab follows one shared selection order across the current scope in either layout. Scroll on a display to change its page. The transition respects Reduce Motion.
 
-With a compatible yabai-sb Dock service, OmniWM temporarily scales eligible windows into the grid behind an input panel. The switcher does not record the screen. Windows on the active display return to their original positions before the selected window receives focus. Escape restores them without switching.
+The grid uses a lightly blurred version of the display’s wallpaper file or an opaque gradient when the file is unavailable. The wallpaper tint, gradient and placeholder cards use the current theme’s light or dark palette. Changing the theme takes effect the next time you open the grid.
 
-Minimized windows, windows on another display and windows that cannot be safely presented still have selectable cards with app icons and titles.
+With a compatible yabai-sb Dock service, OmniWM temporarily scales eligible windows into their grid behind an input panel. With Parallel Grids off, visible windows on other monitors appear as app icons in the interaction monitor’s grid. The switcher does not record the screen. Preview windows are restored before the selected window receives focus. Escape or disconnecting a display cancels the switcher and restores the previews.
+
+Minimized windows and windows that cannot be safely presented still have selectable cards with app icons and titles.
 
 ### Live capture
 
@@ -73,6 +75,7 @@ enabled = true
 commandTab = "activeWorkspace"
 optionTab = "allWorkspaces"
 showFooter = true
+parallelGrids = true
 order = "omniLayout"
 scope = "allWorkspaces"
 ```

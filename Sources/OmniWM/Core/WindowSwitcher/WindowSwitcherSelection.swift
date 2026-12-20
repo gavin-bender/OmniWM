@@ -48,7 +48,8 @@ struct WindowSwitcherSelection {
         selected = token
     }
 
-    mutating func moveRow(columns: Int, reverse: Bool) {
+    mutating func moveRow(columns: Int, reverse: Bool, within localTokens: [WindowToken]? = nil) {
+        let tokens = localTokens ?? self.tokens
         guard columns > 0, let selected, let index = tokens.firstIndex(of: selected), !tokens.isEmpty else { return }
         let rows = (tokens.count + columns - 1) / columns
         let row = (index / columns + (reverse ? -1 : 1) + rows) % rows
