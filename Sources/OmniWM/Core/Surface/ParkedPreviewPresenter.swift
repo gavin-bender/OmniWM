@@ -319,15 +319,21 @@ final class ParkedPreviewPresenter {
             self?.installMask(Array(visible.values), on: layer)
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(250))
-                guard !Task.isCancelled, self?.session == key else { return }
-                let valid = visible.allSatisfy { id, rect in
-                    guard let handle = handles[id], self?.canLend(handle) == true else { return false }
-                    return self?.verified(rect, id: id, session: key) == true
+                guard !Task.isCancelled, let self, session == key else { return }
+                guard panel?.frame == origin, layer.mask === mask else { stop(); return }
+                let remaining = visible.filter { id, rect in
+                    guard let handle = handles[id], canLend(handle) else { return false }
+                    return verified(rect, id: id, session: key)
                 }
-                if self?.panel?.frame != origin || layer.mask !== self?.mask || !valid {
-                    self?.stop()
-                    return
+                guard !remaining.isEmpty else { stop(); return }
+                guard remaining.count < visible.count else { continue }
+                // Close only the lost cutouts before restoring their originals.
+                installMask(Array(remaining.values), on: layer, animated: false)
+                onReveal?(Set(remaining.keys))
+                for id in visible.keys where remaining[id] == nil {
+                    parks.endPreview(id, session: key)
                 }
+                visible = remaining
             }
         }
     }
@@ -366,6 +372,7 @@ final class ParkedPreviewPresenter {
 
     private func installMask(_ rectangles: [CGRect], on layer: CALayer, animated: Bool = true) {
         guard let panel, let view = panel.contentView else { return }
+        let canFold = allowsVisible && (animated || closedPath != nil)
         let path = CGMutablePath()
         let folded = CGMutablePath()
         path.addRect(layer.bounds)
@@ -375,7 +382,7 @@ final class ParkedPreviewPresenter {
             if allowsVisible {
                 let radius = min(12, local.height * 0.08, local.width * 0.08)
                 path.addRoundedRect(in: local, cornerWidth: radius, cornerHeight: radius)
-                if animated {
+                if canFold {
                     folded.addRoundedRect(in: local.insetBy(dx: local.width * 0.09, dy: local.height * 0.499),
                                           cornerWidth: 0.1, cornerHeight: 0.1)
                 }
@@ -397,9 +404,11 @@ final class ParkedPreviewPresenter {
             mask = cutouts
         }
         CATransaction.commit()
-        if animated, allowsVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if canFold {
             closedPath = folded
-            animate(cutouts, from: folded, to: path, duration: 0.145)
+            if animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                animate(cutouts, from: folded, to: path, duration: 0.145)
+            }
         }
     }
 

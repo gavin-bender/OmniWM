@@ -15,7 +15,7 @@ Configure **Command-Tab** and **Option-Tab** independently as **Active Workspace
 - Release the modifier or press `Return` to focus the selected window. Click a thumbnail to select it directly.
 - Press `Escape` or click outside to cancel.
 - Press `S` or click the scope button to move to the next scope: Active Workspace, then Visible Workspaces, then All Workspaces. The cycle skips Visible Workspaces when no monitor shows a workspace other than the active one, because it would list the same windows as Active Workspace.
-- Press `W` or use the close button that appears when hovering over a preview to close that window. The card stays until the app actually closes the window, including when it asks about unsaved changes.
+- Press `W` to close the selected window, or use the close button that appears when hovering over a preview. Press `Q` to quit the app that owns the selected window. These are normal close and quit requests, so the app can still ask about unsaved changes.
 
 **Active Workspace** uses the workspace on OmniWM's interaction monitor when the switcher opens. **Visible Workspaces** (**Unreleased — available when building from `main`**) uses the workspace shown on each connected monitor when the switcher opens and leaves out workspaces that no monitor is showing; the switcher itself still opens on the interaction monitor. **All Workspaces** includes tracked windows across monitors, including floating windows and hidden applications. Minimized windows remain selectable with dimmed previews; selecting one restores it. Natively withdrawn and untracked windows are omitted.
 
@@ -36,7 +36,7 @@ alt + shift - tab : omniwmctl command window-switcher previous
 ```
 
 - When the command runs, OmniWM checks which of Command, Option and Control are held. It keeps the switcher open until one of them is released, then focuses the selected window. This also works with Control and Hyper chords.
-- While it is open, more `next` or `previous` calls move the selection in the same session. `Tab`, the arrow keys, `Return`, `Escape`, `S` and `W` work as they do with the built-in shortcut. Other keys pass through, so the hotkey manager still receives its own chord.
+- While it is open, more `next` or `previous` calls move the selection in the same session. `Tab`, the arrow keys, `Return`, `Escape`, `S`, `W` and `Q` work as they do with the built-in shortcuts. Other keys pass through, so the hotkey manager still receives its own chord.
 - If no modifier is held, as in a script, or the key is released before the command arrives, the command switches once and leaves no panel open.
 - An optional third word sets the scope for that opening: `active-workspace`, `visible-workspaces` or `all-workspaces`. Without it, the switcher uses the remembered scope. While it is open, the scope word is ignored.
 

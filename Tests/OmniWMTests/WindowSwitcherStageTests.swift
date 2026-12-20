@@ -120,15 +120,76 @@ struct WindowSwitcherStageTests {
         }
     }
 
+    @MainActor private final class PreviewSpy: WindowSwitcherStagePresenting {
+        var onReveal: ((Set<UInt32>) -> Void)?
+        var presentations: [[WindowToken]] = []
+        var stops = 0
+
+        func sourceFrame(_ handle: WindowHandle, in screen: CGRect) -> CGRect? { nil }
+        func present(in window: NSWindow, tiles: [(WindowHandle, CGRect)]) {
+            presentations.append(tiles.map { $0.0.id })
+        }
+        func seal() {}
+        func stop() { stops += 1 }
+    }
+
+    @MainActor @Test func reborrowsSurvivingWindowAfterItsLayoutWriteSettles() async throws {
+        _ = NSApplication.shared
+        let presenter = PreviewSpy()
+        let survivor = WindowToken(pid: 1001, windowId: 1)
+        let removed = WindowToken(pid: 1002, windowId: 2)
+        let other = WindowToken(pid: 1003, windowId: 3)
+        var waitingForFrame = false
+        var observedPendingWrite = false
+        let stage = WindowSwitcherStage(registry: OwnedWindowRegistry(), presenter: presenter,
+                                        isAwaitingFrameWrite: { id in
+            guard id == survivor.windowId, waitingForFrame else { return false }
+            observedPendingWrite = true
+            return true
+        })
+        defer { stage.hide(); stage.close() }
+        let screen = CGRect(x: 32, y: 40, width: 720, height: 480)
+        let items = [survivor, removed, other].map { token in
+            WindowSwitcherItem(handle: WindowHandle(id: token), title: "Document", appName: "Editor",
+                               icon: nil, workspaceName: token == other ? "2" : "1", isMinimized: false)
+        }
+        func display(_ items: [WindowSwitcherItem]) {
+            let layout = WindowSwitcherStageLayout(size: screen.size, count: items.count, selected: 0, footer: true)
+            stage.display(.init(items: items, selected: survivor, scope: .allWorkspaces, hasCaptureAccess: false),
+                          screen: screen, layout: layout)
+        }
+        func waitUntil(_ predicate: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(2)
+            while !predicate(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            try #require(predicate())
+        }
+
+        display(items)
+        try await waitUntil { presenter.presentations.count == 1 }
+        #expect(presenter.presentations.last == [survivor, removed, other])
+        let stopCount = presenter.stops
+        stage.layoutWillChange([.init(token: .init(pid: 1004, windowId: 4), frame: screen, forceApply: false)])
+        #expect(presenter.stops == stopCount)
+        stage.layoutWillChange([.init(token: survivor, frame: screen, forceApply: false)])
+        #expect(presenter.stops == stopCount + 1)
+        waitingForFrame = true
+        display([items[0], items[2]])
+        try await waitUntil { observedPendingWrite }
+        #expect(presenter.presentations.count == 1)
+        waitingForFrame = false
+        try await waitUntil { presenter.presentations.count == 2 }
+        #expect(presenter.presentations.last == [survivor, other])
+    }
+
     @MainActor @Test func interruptionCompletesSelectionOnce() async throws {
         _ = NSApplication.shared
         let registry = OwnedWindowRegistry()
         let presenter = ParkedPreviewPresenter(parks: NativeParkedWindows()) { _ in false }
         var openings = 0
-        let stage = WindowSwitcherStage(registry: registry, presenter: presenter) {
+        let stage = WindowSwitcherStage(registry: registry, presenter: presenter, resolvePalette: {
             openings += 1
             return WindowSwitcherPalette(theme: .native, dark: openings == 1)
-        }
+        })
         defer { stage.hide(); stage.close() }
         let items = (1 ... 4).map { index in
             WindowSwitcherItem(handle: WindowHandle(id: .init(pid: 1001, windowId: index)),

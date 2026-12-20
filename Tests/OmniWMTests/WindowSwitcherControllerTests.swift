@@ -64,6 +64,54 @@ final class WindowSwitcherControllerTests: XCTestCase {
         }
     }
 
+    func testQuitTargetsSelectedApplicationWithoutChangingFocus() throws {
+        var quitRequests: [pid_t] = []
+        let fixture = try makePresentationFixture(windowCount: 1, requestApplicationQuit: {
+            quitRequests.append($0)
+            return true
+        })
+        defer { fixture.close() }
+        let manager = fixture.controller.workspaceManager
+        let current = fixture.tokens[0]
+        let workspaceId = try XCTUnwrap(manager.workspace(for: current))
+        let otherApp = WindowToken(pid: 81_002, windowId: 81_102)
+        _ = WindowAdmissionTestSupport.track(otherApp, in: workspaceId, controller: fixture.controller)
+
+        fixture.switcher.handle(.quit)
+        fixture.switcher.handle(.begin(reverse: false, scope: .activeWorkspace), generation: 2)
+        XCTAssertEqual(try fixture.selectedTokens(), [otherApp])
+        fixture.switcher.handle(.quit, generation: 1)
+        XCTAssertTrue(quitRequests.isEmpty)
+
+        fixture.switcher.handle(.quit, generation: 2)
+        XCTAssertEqual(quitRequests, [otherApp.pid])
+        XCTAssertEqual(try fixture.selectedTokens(), [otherApp])
+        XCTAssertEqual(fixture.focusTarget, current)
+    }
+
+    func testWindowRemovalRefreshesOpenSwitcherWithoutAFocusChange() async throws {
+        let fixture = try makePresentationFixture(windowCount: 1)
+        defer { fixture.close() }
+        let manager = fixture.controller.workspaceManager
+        let survivor = fixture.tokens[0]
+        let workspaceId = try XCTUnwrap(manager.workspace(for: survivor))
+        let departing = (2 ... 3).map { WindowToken(pid: 81_002, windowId: 81_100 + $0) }
+        for token in departing {
+            _ = WindowAdmissionTestSupport.track(token, in: workspaceId, controller: fixture.controller)
+        }
+        fixture.switcher.handle(.begin(reverse: false, scope: .activeWorkspace))
+        XCTAssertEqual(Set(try fixture.cardTokens()), Set([survivor] + departing))
+
+        XCTAssertEqual(manager.removeWindowsForApp(pid: departing[0].pid), [workspaceId])
+        let deadline = ContinuousClock.now + .seconds(failureBound)
+        while try fixture.cardTokens().count != 1, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(fixture.focusTarget, survivor)
+        XCTAssertEqual(try fixture.cardTokens(), [survivor])
+        XCTAssertEqual(try fixture.selectedTokens(), [survivor])
+    }
+
     func testSingleAndTwoWindowScopesPresentCardsWithoutChangingFocusAndCanCancel() throws {
         for windowCount in [1, 2] {
             for scope in WindowSwitcherScope.allCases {
@@ -469,7 +517,11 @@ final class WindowSwitcherControllerTests: XCTestCase {
         }
     }
 
-    private func makePresentationFixture(windowCount: Int, monitorCount: Int = 1) throws -> PresentationFixture {
+    private func makePresentationFixture(
+        windowCount: Int,
+        monitorCount: Int = 1,
+        requestApplicationQuit: @escaping (pid_t) -> Bool = { _ in false }
+    ) throws -> PresentationFixture {
         let registry = OwnedWindowRegistry(surfaceCoordinator: SurfaceCoordinator())
         let controller = WindowAdmissionTestSupport.controller(
             prefix: "OmniWMWindowSwitcherPresentationTests", ownedWindowRegistry: registry
@@ -508,7 +560,8 @@ final class WindowSwitcherControllerTests: XCTestCase {
                 hotkeys.windowSwitcherInput.beginExternalSession(holding: flags)
                 if modifiers.releasesWhenArmed { modifiers.flags = [] }
                 return hotkeys.windowSwitcherInput.generation
-            }
+            },
+            requestApplicationQuit: requestApplicationQuit
         )
         controller.windowSwitcherControllerStorage = switcher
         return PresentationFixture(

@@ -3,12 +3,24 @@
 import AppKit
 import QuartzCore
 
+@MainActor
+protocol WindowSwitcherStagePresenting: AnyObject {
+    var onReveal: ((Set<UInt32>) -> Void)? { get set }
+    func sourceFrame(_ handle: WindowHandle, in screen: CGRect) -> CGRect?
+    func present(in window: NSWindow, tiles: [(WindowHandle, CGRect)])
+    func seal()
+    func stop()
+}
+
+extension ParkedPreviewPresenter: WindowSwitcherStagePresenting {}
+
 /// This panel owns input for the whole transition. Only its mask changes
 /// while the real windows are on loan, never its size or opacity.
 @MainActor
 final class WindowSwitcherStage: NSPanel {
     private let registry: OwnedWindowRegistry
-    private let presenter: ParkedPreviewPresenter
+    private let presenter: any WindowSwitcherStagePresenting
+    private let isAwaitingFrameWrite: (Int) -> Bool
     private let resolvePalette: () -> WindowSwitcherPalette
     private var palette: WindowSwitcherPalette?
     private let wallpaper = WindowSwitcherWallpaper()
@@ -20,6 +32,7 @@ final class WindowSwitcherStage: NSPanel {
     private var afterRestore: (() -> Void)?
     private var pageStart = 0
     private var openingUntil: CFTimeInterval = 0
+    private var layoutQuietUntil: CFTimeInterval = 0
     private var scrollDistance: CGFloat = 0
     private var motion: Bool { !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     var onSelect: (WindowToken) -> Void = { _ in }
@@ -30,19 +43,23 @@ final class WindowSwitcherStage: NSPanel {
 
     convenience init(controller: WMController) {
         self.init(registry: controller.ownedWindowRegistry,
-                  presenter: ParkedPreviewPresenter(controller: controller, allowsVisible: true)) { [weak controller] in
+                  presenter: ParkedPreviewPresenter(controller: controller, allowsVisible: true),
+                  isAwaitingFrameWrite: { [weak controller] in controller?.axManager.isAwaitingFrameWrite($0) == true }) {
+            [weak controller] in
             WindowSwitcherPalette(theme: controller?.workspaceBarManager.commandPaletteConfig.theme ?? .native,
                                   dark: AppThemeService.liveSystemIsDark())
         }
     }
 
-    init(registry: OwnedWindowRegistry, presenter: ParkedPreviewPresenter,
+    init(registry: OwnedWindowRegistry, presenter: any WindowSwitcherStagePresenting,
+         isAwaitingFrameWrite: @escaping (Int) -> Bool = { _ in false },
          resolvePalette: @escaping () -> WindowSwitcherPalette = {
              WindowSwitcherPalette(theme: .native, dark: AppThemeService.liveSystemIsDark())
          }) {
         self.resolvePalette = resolvePalette
         self.registry = registry
         self.presenter = presenter
+        self.isAwaitingFrameWrite = isAwaitingFrameWrite
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isOpaque = false
         backgroundColor = .clear
@@ -120,15 +137,37 @@ final class WindowSwitcherStage: NSPanel {
             orderFrontRegardless()
             displayIfNeeded()
         }
-        let delay = max(0, openingUntil - CACurrentMediaTime())
+        schedulePreviews(in: screen)
+    }
+
+    func layoutWillChange(_ changes: [LayoutFrameChange]) {
+        guard isVisible, cards.contains(where: { card in
+            !card.item.isMinimized && changes.contains { $0.token == card.item.handle.id }
+        }) else { return }
+        // Return borrowed windows before layout changes the geometry used to restore them.
+        presenter.stop()
+        layoutQuietUntil = CACurrentMediaTime() + 0.05
+        schedulePreviews(in: frame)
+    }
+
+    private func schedulePreviews(in screen: CGRect) {
+        transition?.cancel()
+        let delay = max(0, max(openingUntil, layoutQuietUntil) - CACurrentMediaTime())
         transition = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled, let self, isVisible, frame == screen,
-                  canvas.bounds.size == screen.size, canvas.layer?.opacity == 1 else { return }
-            let tiles = cards.filter { !$0.item.isMinimized }.map {
-                ($0.item.handle, convertToScreen($0.convert($0.face, to: nil)))
+            let deadline = ContinuousClock.now + .milliseconds(500)
+            while !Task.isCancelled, let self, isVisible, frame == screen,
+                  canvas.bounds.size == screen.size, canvas.layer?.opacity == 1
+            {
+                let candidates = cards.filter { !$0.item.isMinimized }
+                let ready = candidates.filter { !isAwaitingFrameWrite($0.item.handle.id.windowId) }
+                if ready.count == candidates.count || ContinuousClock.now >= deadline {
+                    let tiles = ready.map { ($0.item.handle, convertToScreen($0.convert($0.face, to: nil))) }
+                    presenter.present(in: self, tiles: tiles)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(25))
             }
-            presenter.present(in: self, tiles: tiles)
         }
     }
 
@@ -166,6 +205,7 @@ final class WindowSwitcherStage: NSPanel {
         canvas.layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
         cards.removeAll()
         scrollDistance = 0
+        layoutQuietUntil = 0
         if commitPending { completeSelection() }
         afterRestore = nil
     }
@@ -225,7 +265,8 @@ final class WindowSwitcherStage: NSPanel {
         bar.orientation = .horizontal
         bar.spacing = 8
         for (keys, text) in [(["←", "→"], String(localized: "Switch")),
-                             (["↵"], String(localized: "Open")), (["esc"], String(localized: "Cancel"))] {
+                             (["↵"], String(localized: "Open")), (["esc"], String(localized: "Cancel")),
+                             (["W"], String(localized: "Close Window")), (["Q"], String(localized: "Quit App"))] {
             for key in keys {
                 let cap = NSTextField(labelWithString: " " + key + " ")
                 cap.font = .systemFont(ofSize: 12, weight: .medium)

@@ -141,6 +141,7 @@ extension WMController {
             self?.layoutRefreshController.workspaceSwipe.windowRemoved(entry.token)
             self?.niriEdgePictures.remove(entry.token)
             PreviewCaptureCoordinator.shared.windowRemoved(entry.token)
+            self?.windowSwitcherControllerStorage?.windowRemoved(entry.token)
         }
         workspaceManager.onDeferredWorkspaceMonitorMove = { [weak self] outcome in
             self?.layoutRefreshController.commitWorkspaceMonitorTransition(outcome)

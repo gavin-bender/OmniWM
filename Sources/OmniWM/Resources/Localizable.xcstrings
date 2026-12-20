@@ -102165,6 +102165,7 @@
         }
       }
     },
+    "Quit App" : {},
     "Quit OmniWM" : {
       "localizations" : {
         "ja" : {

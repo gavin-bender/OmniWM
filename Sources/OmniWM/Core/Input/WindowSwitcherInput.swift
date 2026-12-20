@@ -9,6 +9,7 @@ enum WindowSwitcherAction: Equatable, Sendable {
     case cycle(reverse: Bool)
     case cycleScope
     case close
+    case quit
     case moveRow(reverse: Bool)
     case commit
     case cancel
@@ -96,6 +97,8 @@ struct WindowSwitcherInput {
             return Decision(consumed: true, action: .cycle(reverse: false))
         case kVK_ANSI_W:
             return Decision(consumed: true, action: isRepeat ? nil : .close)
+        case kVK_ANSI_Q:
+            return Decision(consumed: true, action: isRepeat ? nil : .quit)
         case kVK_UpArrow:
             return Decision(consumed: true, action: .moveRow(reverse: true))
         case kVK_DownArrow:

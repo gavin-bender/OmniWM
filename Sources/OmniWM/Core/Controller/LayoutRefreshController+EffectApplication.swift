@@ -181,6 +181,7 @@ extension LayoutRefreshController {
         suppressWindowActivation: Bool,
         controller: WMController
     ) -> AcceptedSeq {
+        controller.windowSwitcherControllerStorage?.layoutWillChange(plan)
         controller.niriEdgePictures.reconcile(plan)
         applyLayoutMutations(plan, controller: controller)
         publishAcceptedLayoutSurfaces(plan, controller: controller)

@@ -49,15 +49,22 @@ final class WindowSwitcherInputTests: XCTestCase {
         XCTAssertEqual(key(&input, kVK_Tab).action, .begin(reverse: false, scope: .activeWorkspace))
     }
 
-    func testCloseDoesNotRepeatOrLeakAndKeepsSwitcherOpen() {
-        var input = WindowSwitcherInput()
-        _ = key(&input, kVK_Tab)
-        XCTAssertEqual(key(&input, kVK_ANSI_W).action, .close)
-        XCTAssertNil(key(&input, kVK_ANSI_W, isRepeat: true).action)
-        XCTAssertTrue(input.isActive)
-        XCTAssertTrue(key(&input, kVK_ANSI_W, type: .keyUp).consumed)
-        XCTAssertEqual(key(&input, kVK_DownArrow).action, .moveRow(reverse: false))
-        XCTAssertEqual(key(&input, kVK_UpArrow).action, .moveRow(reverse: true))
+    func testCloseAndQuitDoNotRepeatOrLeakAndKeepEitherSwitcherOpen() {
+        let modifiers: [CGEventFlags] = [.maskCommand, .maskAlternate]
+        let shortcuts: [(Int, WindowSwitcherAction)] = [(kVK_ANSI_W, .close), (kVK_ANSI_Q, .quit)]
+        for modifier in modifiers {
+            for (keyCode, action) in shortcuts {
+                var input = WindowSwitcherInput()
+                XCTAssertFalse(key(&input, keyCode, flags: modifier).consumed)
+                _ = key(&input, kVK_Tab, flags: modifier)
+                XCTAssertEqual(key(&input, keyCode, flags: modifier), .init(consumed: true, action: action))
+                XCTAssertEqual(key(&input, keyCode, flags: modifier, isRepeat: true), .init(consumed: true))
+                XCTAssertTrue(input.isActive)
+                XCTAssertEqual(key(&input, 0, type: .flagsChanged, flags: []).action, .commit)
+                XCTAssertTrue(key(&input, keyCode, type: .keyUp, flags: []).consumed)
+                XCTAssertFalse(key(&input, keyCode, flags: modifier).consumed)
+            }
+        }
     }
 
     func testHoldCycleAndReleaseCommitsOnceWithoutLeakingTabKeyUp() {
@@ -102,12 +109,12 @@ final class WindowSwitcherInputTests: XCTestCase {
 
     func testOtherApplicationShortcutsAreSuppressedOnlyDuringSession() {
         var input = WindowSwitcherInput()
-        XCTAssertFalse(key(&input, kVK_ANSI_Q).consumed)
+        XCTAssertFalse(key(&input, kVK_ANSI_A).consumed)
         _ = key(&input, kVK_Tab)
-        XCTAssertTrue(key(&input, kVK_ANSI_Q).consumed)
+        XCTAssertEqual(key(&input, kVK_ANSI_A), .init(consumed: true))
         input.cancel(generation: input.generation)
-        XCTAssertTrue(key(&input, kVK_ANSI_Q, type: .keyUp).consumed)
-        XCTAssertFalse(key(&input, kVK_ANSI_Q).consumed)
+        XCTAssertTrue(key(&input, kVK_ANSI_A, type: .keyUp).consumed)
+        XCTAssertFalse(key(&input, kVK_ANSI_A).consumed)
     }
 
     func testDisabledAndDifferentModifiersPassThrough() {
@@ -219,7 +226,10 @@ final class WindowSwitcherInputTests: XCTestCase {
         XCTAssertNil(trigger.action)
         XCTAssertFalse(key(&input, kVK_ANSI_J, type: .keyUp, flags: [.maskControl]).consumed)
         XCTAssertEqual(key(&input, kVK_Tab, flags: [.maskControl]).action, .cycle(reverse: false))
+        XCTAssertEqual(key(&input, kVK_DownArrow, flags: [.maskControl]).action, .moveRow(reverse: false))
+        XCTAssertEqual(key(&input, kVK_UpArrow, flags: [.maskControl]).action, .moveRow(reverse: true))
         XCTAssertEqual(key(&input, kVK_ANSI_S, flags: [.maskControl]).action, .cycleScope)
+        XCTAssertEqual(key(&input, kVK_ANSI_Q, flags: [.maskControl]).action, .quit)
         XCTAssertEqual(key(&input, kVK_Escape, flags: [.maskControl]).action, .cancel)
         XCTAssertTrue(key(&input, kVK_Escape, type: .keyUp, flags: [.maskControl]).consumed)
     }
@@ -229,7 +239,7 @@ final class WindowSwitcherInputTests: XCTestCase {
         input.beginExternalSession(holding: [.maskAlternate])
         _ = key(&input, kVK_Option, type: .flagsChanged, flags: [])
         _ = key(&input, kVK_Tab)
-        XCTAssertTrue(key(&input, kVK_ANSI_Q).consumed)
+        XCTAssertEqual(key(&input, kVK_ANSI_J), .init(consumed: true))
         XCTAssertNil(key(&input, kVK_Option, type: .flagsChanged, flags: [.maskCommand]).action)
         XCTAssertEqual(key(&input, kVK_Command, type: .flagsChanged, flags: []).action, .commit)
     }

@@ -18,6 +18,7 @@ final class WindowSwitcherController {
     private let panel: WindowSwitcherPanel
     private let stage: WindowSwitcherStage?
     private var hold: Task<Void, Never>?
+    private var removalRefresh: Task<Void, Never>?
     private var columns = 1
     private let capture: OverviewThumbnailCapture
     private var previews = WindowSwitcherPreviews()
@@ -34,6 +35,7 @@ final class WindowSwitcherController {
     private var generation: UInt64 = 0
     private let modifierFlags: () -> CGEventFlags
     private let armExternalSession: @MainActor (HotkeyCenter, CGEventFlags) -> UInt64?
+    private let requestApplicationQuit: (pid_t) -> Bool
     private(set) var isVisible = false
 
     init(
@@ -42,11 +44,15 @@ final class WindowSwitcherController {
         modifierFlags: @escaping () -> CGEventFlags = { CGEventSource.flagsState(.combinedSessionState) },
         armExternalSession: @escaping @MainActor (HotkeyCenter, CGEventFlags) -> UInt64? = {
             $0.beginExternalWindowSwitcherSession(holding: $1)
+        },
+        requestApplicationQuit: @escaping (pid_t) -> Bool = {
+            NSRunningApplication(processIdentifier: $0)?.terminate() == true
         }
     ) {
         self.controller = controller
         self.modifierFlags = modifierFlags
         self.armExternalSession = armExternalSession
+        self.requestApplicationQuit = requestApplicationQuit
         panel = WindowSwitcherPanel(ownedWindowRegistry: controller.ownedWindowRegistry)
         stage = previewCapture == nil && PreviewCaptureMode.current.usesRealWindows
             ? WindowSwitcherStage(controller: controller) : nil
@@ -110,6 +116,8 @@ final class WindowSwitcherController {
             render()
         case .close:
             if let token = selection.selected { close(token) }
+        case .quit:
+            quitSelectedApplication()
         case .commit:
             commit(focusOrigin: .keyboardOrProgrammatic)
         case .cancel:
@@ -322,6 +330,21 @@ final class WindowSwitcherController {
         render()
     }
 
+    func layoutWillChange(_ plan: WorkspaceLayoutPlan) {
+        guard isVisible, plan.isActiveWorkspace else { return }
+        stage?.layoutWillChange(plan.diff.frameChanges)
+    }
+
+    func windowRemoved(_ token: WindowToken) {
+        guard isVisible, removalRefresh == nil, items.contains(where: { $0.handle.id == token }) else { return }
+        // An app can remove several windows in one turn without changing managed focus.
+        removalRefresh = Task { @MainActor [weak self] in
+            guard !Task.isCancelled, let self else { return }
+            removalRefresh = nil
+            refreshWindows()
+        }
+    }
+
     private func close(_ token: WindowToken) {
         guard isVisible, let controller,
               let target = scopedItems().first(where: { $0.handle.id == token })
@@ -329,6 +352,17 @@ final class WindowSwitcherController {
         selection.select(token)
         render()
         if !controller.windowActionHandler.closeWindow(handle: target.handle) { NSSound.beep() }
+    }
+
+    private func quitSelectedApplication() {
+        guard isVisible, let controller, let token = selection.selected,
+              scopedItems().contains(where: { $0.handle.id == token }) else { return }
+        if let root = controller.workspaceManager.hostedFamilyRoot(for: token) {
+            // Closing the root shuts down the hosted app without quitting OmniWM.
+            if !controller.shellAppWindowManager.close(root) { NSSound.beep() }
+        } else if token.pid == getpid() || !requestApplicationQuit(token.pid) {
+            NSSound.beep()
+        }
     }
 
     private func commit(focusOrigin: ManagedFocusOrigin) {
@@ -362,6 +396,8 @@ final class WindowSwitcherController {
     private func finish(animated: Bool, activate: @escaping () -> Void = {}) {
         hold?.cancel()
         hold = nil
+        removalRefresh?.cancel()
+        removalRefresh = nil
         if !animated { stage?.hide() }
         controller?.hotkeys.cancelWindowSwitcherSession(generation: generation)
         capture.clear()
