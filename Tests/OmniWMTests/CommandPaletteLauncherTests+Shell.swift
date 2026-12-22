@@ -61,11 +61,14 @@ extension CommandPaletteLauncherTests {
         XCTAssertEqual(data.selected, grids[0].id)
         XCTAssertTrue(grids[0].selected && grids[0].cells[0].selected)
 
-        XCTAssertTrue(fixture.palette.handleLauncherKeyDown(try key(kVK_DownArrow, ""), relevantModifiers: []))
+        XCTAssertTrue(fixture.palette.handleKeyDown(try key(kVK_DownArrow, "")))
         XCTAssertEqual(fixture.palette.selectedItemID, fixture.palette.shellSelection(for: grids[1].cells[0].id))
-        XCTAssertTrue(fixture.palette.handleLauncherKeyDown(try key(kVK_DownArrow, ""), relevantModifiers: []))
+        XCTAssertTrue(fixture.palette.handleKeyDown(try CommandPaletteTestShortcuts.event(.nextResult)))
         XCTAssertEqual(fixture.palette.selectedItemID, fixture.palette.shellSelection(for: grids[2].cells[0].id))
-        XCTAssertTrue(fixture.palette.handleLauncherKeyDown(try key(kVK_RightArrow, ""), relevantModifiers: []))
+        XCTAssertTrue(fixture.palette.handleKeyDown(try CommandPaletteTestShortcuts.event(.previousResult)))
+        XCTAssertEqual(fixture.palette.selectedItemID, fixture.palette.shellSelection(for: grids[1].cells[0].id))
+        XCTAssertTrue(fixture.palette.handleKeyDown(try key(kVK_DownArrow, "")))
+        XCTAssertTrue(fixture.palette.handleKeyDown(try key(kVK_RightArrow, "")))
         XCTAssertEqual(fixture.palette.selectedItemID, fixture.palette.shellSelection(for: grids[2].cells[1].id))
         XCTAssertEqual(wholeList(fixture.palette).selected, grids[2].id)
     }
@@ -203,7 +206,7 @@ extension CommandPaletteLauncherTests {
         XCTAssertEqual(wholeList(fixture.palette).rows.map(\.subtitle), [file.kind])
     }
 
-    func testShellRejectsADrawnGridWhoseCellsNoLongerMatchThePublishedRow() throws {
+    func testShellRejectsADrawnGridWhoseCellsNoLongerMatchThePublishedRow() async throws {
         let recorder = Recorder()
         let fixture = makeFixture(mode: .files, recorder: recorder)
         defer { fixture.cleanup() }
@@ -213,21 +216,41 @@ extension CommandPaletteLauncherTests {
         let publish = { (names: [String]) in
             let submission = try XCTUnwrap(recorder.fileSubmissions.last)
             submission.publish(fixture.palette.launcherRequestGeneration, self.fileSection(names))
+            fixture.palette.publishShellData()
         }
         let grid = { shell.published?.rows.first { $0.kind == .gridRow } }
-        try publish(["a.txt", "b.txt"])
-        try awaitPaletteTree(shell) {
-            grid()?.cells.map(\.title) == ["a.txt", "b.txt"] && shell.drawsPublishedList()
-        }
+        let initialFiles = ["a.txt", "b.txt"]
+        try await awaitDrawnGrid(shell, titles: initialFiles) { try publish(initialFiles) }
         let row = try XCTUnwrap(grid()?.id)
 
-        fixture.palette.searchText = "a"
-        try publish(["a.txt", "c.txt"])
-        fixture.palette.publishShellData()
-        XCTAssertEqual(grid()?.id, row)
-        XCTAssertEqual(grid()?.cells.map(\.title), ["a.txt", "c.txt"])
-        XCTAssertFalse(shell.drawsPublishedList())
-        try awaitPaletteTree(shell) { shell.drawsPublishedList() }
+        let updatedFiles = ["a.txt", "c.txt"]
+        try await awaitDrawnGrid(shell, titles: updatedFiles) {
+            fixture.palette.searchText = "a"
+            try publish(updatedFiles)
+            XCTAssertEqual(grid()?.id, row)
+            XCTAssertEqual(grid()?.cells.map(\.title), updatedFiles)
+            XCTAssertFalse(shell.drawsPublishedList())
+        }
+    }
+
+    private func awaitDrawnGrid(
+        _ shell: CommandPaletteShellPresenter,
+        titles: [String],
+        publishing update: () throws -> Void
+    ) async throws {
+        let drawn =
+            expectation(description: "The palette draws the published grid for \(titles.joined(separator: ", "))")
+        let previous = shell.onTree
+        defer { shell.onTree = previous }
+        shell.onTree = {
+            previous?()
+            let grid = shell.published?.rows.first { $0.kind == .gridRow }
+            guard grid?.cells.map(\.title) == titles, shell.drawsPublishedList() else { return }
+            shell.onTree = previous
+            drawn.fulfill()
+        }
+        try update()
+        await fulfillment(of: [drawn], timeout: failureBound)
     }
 
     func testShellFilesPreviewPaneShowsTheSelectedFilesPictureAndDetails() throws {
@@ -247,14 +270,14 @@ extension CommandPaletteLauncherTests {
         )
         XCTAssertNil(wholeList(fixture.palette).preview)
 
-        let commandY = try key(kVK_ANSI_Y, "y", .command)
-        XCTAssertTrue(fixture.palette.handleLauncherKeyDown(commandY, relevantModifiers: .command))
+        let commandY = try CommandPaletteTestShortcuts.event(.togglePreview)
+        XCTAssertTrue(fixture.palette.handleKeyDown(commandY))
         let data = wholeList(fixture.palette)
         let preview = try XCTUnwrap(data.preview)
         XCTAssertEqual(preview.state, "file")
         XCTAssertEqual(preview.title, file.displayName)
         XCTAssertEqual(preview.details.map(\.label), [
-            String(localized: "Kind"), String(localized: "Size"), String(localized: "Modified")
+            "Kind", "Size", "Modified"
         ])
         XCTAssertEqual(preview.details.map(\.value), [
             "PDF document",
@@ -271,7 +294,7 @@ extension CommandPaletteLauncherTests {
             )
         )
 
-        XCTAssertTrue(fixture.palette.handleLauncherKeyDown(try key(kVK_Escape, "\u{1b}"), relevantModifiers: []))
+        XCTAssertTrue(fixture.palette.handleKeyDown(try key(kVK_Escape, "\u{1b}")))
         XCTAssertFalse(fixture.palette.isLauncherPreviewVisible)
         XCTAssertNil(wholeList(fixture.palette).preview)
         XCTAssertTrue(fixture.palette.isVisible)
@@ -306,15 +329,18 @@ extension CommandPaletteLauncherTests {
             fixture.palette.launcherRequestGeneration,
             [LauncherSection(id: .results, title: "", items: [file])]
         )
-        XCTAssertTrue(fixture.palette.handleLauncherKeyDown(try key(kVK_DownArrow, ""), relevantModifiers: []))
-        XCTAssertTrue(fixture.palette.handleLauncherKeyDown(try key(kVK_Space, " "), relevantModifiers: []))
+        let quickLook = try CommandPaletteTestShortcuts.event(.quickLook, characters: " ")
+        XCTAssertFalse(fixture.palette.handleKeyDown(quickLook))
+        XCTAssertTrue(opened.isEmpty)
+        XCTAssertTrue(fixture.palette.handleKeyDown(try key(kVK_DownArrow, "")))
+        XCTAssertTrue(fixture.palette.handleKeyDown(quickLook))
         XCTAssertEqual(opened, [[file.fileURL]])
         XCTAssertFalse(fixture.palette.isLauncherPreviewVisible)
         XCTAssertEqual(source?.isCurrent(), true)
 
         fixture.palette.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
         XCTAssertTrue(fixture.palette.isVisible)
-        XCTAssertTrue(fixture.palette.handleLauncherKeyDown(try key(kVK_Escape, "\u{1b}"), relevantModifiers: []))
+        XCTAssertTrue(fixture.palette.handleKeyDown(try key(kVK_Escape, "\u{1b}")))
         XCTAssertEqual(cancels, 1)
         XCTAssertNil(fixture.palette.launcherQuickLook)
         XCTAssertTrue(fixture.palette.isVisible)
@@ -325,7 +351,7 @@ extension CommandPaletteLauncherTests {
         XCTAssertEqual(opened.count, 2)
         finish?(nil)
         XCTAssertNil(fixture.palette.launcherQuickLook)
-        XCTAssertTrue(fixture.palette.handleLauncherKeyDown(try key(kVK_Space, " "), relevantModifiers: []))
+        XCTAssertTrue(fixture.palette.handleKeyDown(try CommandPaletteTestShortcuts.event(.quickLook, characters: " ")))
         XCTAssertEqual(opened.count, 3)
 
         fixture.palette.toggle(wmController: fixture.controller)
@@ -363,8 +389,8 @@ extension CommandPaletteLauncherTests {
             fixture.palette.launcherRequestGeneration,
             [LauncherSection(id: .results, title: "", items: [file])]
         )
-        XCTAssertTrue(fixture.palette.handleLauncherKeyDown(try key(kVK_DownArrow, ""), relevantModifiers: []))
-        XCTAssertTrue(fixture.palette.handleLauncherKeyDown(try key(kVK_Space, " "), relevantModifiers: []))
+        XCTAssertTrue(fixture.palette.handleKeyDown(try key(kVK_DownArrow, "")))
+        XCTAssertTrue(fixture.palette.handleKeyDown(try CommandPaletteTestShortcuts.event(.quickLook, characters: " ")))
         XCTAssertNotNil(fixture.palette.launcherQuickLook)
 
         fixture.palette.selectMode(.applications)

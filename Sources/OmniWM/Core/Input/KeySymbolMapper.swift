@@ -158,6 +158,7 @@ enum KeySymbolMapper {
             case .either: symbols += modifier.symbol
             case .left: symbols += "L" + modifier.symbol
             case .right: symbols += "R" + modifier.symbol
+            case .both: symbols += "L" + modifier.symbol + "R" + modifier.symbol
             }
         }
         return symbols
@@ -192,6 +193,7 @@ enum KeySymbolMapper {
             case .either: names.append(modifier.name)
             case .left: names.append("Left " + modifier.name)
             case .right: names.append("Right " + modifier.name)
+            case .both: names.append(contentsOf: ["Left " + modifier.name, "Right " + modifier.name])
             }
         }
         return names.joined(separator: "+")
@@ -234,7 +236,7 @@ enum KeySymbolMapper {
         Dictionary(uniqueKeysWithValues: nameToModifier.map { (normalizeName($0.key), $0.value) })
     }()
 
-    static func fromHumanReadable(_ string: String) -> KeyBinding? {
+    static func fromHumanReadable(_ string: String, hyperMask: UInt32 = hyperModifiers) -> KeyBinding? {
         let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.localizedCaseInsensitiveCompare("Unassigned") == .orderedSame { return .unassigned }
         let parts = trimmed.components(separatedBy: "+").map {
@@ -245,12 +247,15 @@ enum KeySymbolMapper {
         var left: UInt32 = 0
         var right: UInt32 = 0
         for part in parts.dropLast() {
-            guard let token = modifierToken(named: part) else { return nil }
+            guard let token = modifierToken(named: part, hyperMask: hyperMask) else { return nil }
             modifiers |= token.flag
             switch token.side {
             case .either: break
             case .left: left |= token.flag
             case .right: right |= token.flag
+            case .both:
+                left |= token.flag
+                right |= token.flag
             }
         }
         return KeyBinding(
@@ -272,9 +277,12 @@ enum KeySymbolMapper {
         orderedModifiers.filter { modifiers & $0.carbon != 0 }.map(\.symbol).joined()
     }
 
-    static func modifierToken(named name: String) -> (flag: UInt32, side: ModifierSide)? {
+    static func modifierToken(
+        named name: String,
+        hyperMask: UInt32 = hyperModifiers
+    ) -> (flag: UInt32, side: ModifierSide)? {
         if normalizeName(name) == "hyper" {
-            return (hyperModifiers, .either)
+            return (hyperMask, .either)
         }
         if let flag = baseModifierFlag(named: name) {
             return (flag, .either)

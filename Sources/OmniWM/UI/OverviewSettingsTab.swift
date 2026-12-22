@@ -18,12 +18,14 @@ struct OverviewSettingsTab: View {
                     set: { controller.setOverviewEnabled($0) }
                 ))
                 .id("Enable Overview")
+                .settingsField(.overviewEnabled)
             }
             .id("Overview")
 
             Section("Layout") {
                 SettingsSliderRow(
-                    label: String(localized: "Zoom"),
+                    field: .init(.overviewZoom),
+                    label: "Zoom",
                     value: Bindable(settings.overview).zoom,
                     range: 0.5 ... 1.5,
                     step: 0.05,
@@ -33,7 +35,7 @@ struct OverviewSettingsTab: View {
                 .onChange(of: settings.overview.zoom) { _, _ in
                     scheduleUpdate()
                 }
-                SettingsCaption(localized: "Zoom changes made in Overview are remembered when it closes.")
+                SettingsCaption("Zoom changes made in Overview are remembered when it closes.")
             }
             .id("Layout")
             .disabled(!settings.overview.enabled)
@@ -41,15 +43,17 @@ struct OverviewSettingsTab: View {
             Section("Input") {
                 Toggle("Invert Scrolling Direction", isOn: Bindable(settings.overview).invertScrollDirection)
                     .id("Invert Scrolling Direction")
+                    .settingsField(.overviewInvertScrollDirection)
                 SettingsSliderRow(
-                    label: String(localized: "Mouse Wheel Speed"),
+                    field: .init(.overviewMouseScrollSpeed),
+                    label: "Mouse Wheel Speed",
                     value: Bindable(settings.overview).mouseScrollSpeed,
                     range: 0.05 ... 2,
                     step: 0.05,
                     valueText: "\(Int((settings.overview.mouseScrollSpeed * 100).rounded()))%"
                 )
                 .id("Mouse Wheel Speed")
-                SettingsCaption(localized: "Adjusts mouse wheels. Trackpad scrolling keeps its normal speed.")
+                SettingsCaption("Adjusts mouse wheels. Trackpad scrolling keeps its normal speed.")
                 Picker("Toggle Overview Mouse Button", selection: Binding(
                     get: { settings.overview.mouseButton },
                     set: { button in
@@ -71,8 +75,9 @@ struct OverviewSettingsTab: View {
                     }
                 }
                 .id("Toggle Overview Mouse Button")
+                .settingsField(.overviewMouseButton)
                 SettingsCaption(
-                    localized: "Press to open or close Overview. Buttons assigned to System Hyper or a hotkey are unavailable."
+                    "Press to open or close Overview. Buttons assigned to System Hyper or a hotkey are unavailable."
                 )
                 if let mouseButtonError {
                     SettingsCaption(mouseButtonError)
@@ -87,18 +92,22 @@ struct OverviewSettingsTab: View {
                     selection: colorBinding(\.backdropColor),
                     supportsOpacity: true
                 )
+                .settingsField(.overviewBackdrop)
                 ColorPicker(
                     "Normal Window Border",
                     selection: colorBinding(\.normalBorderColor),
                     supportsOpacity: true
                 )
+                .settingsField(.overviewWindowBordersNormal)
                 ColorPicker(
                     "Hovered Window Border",
                     selection: colorBinding(\.hoveredBorderColor),
                     supportsOpacity: true
                 )
+                .settingsField(.overviewWindowBordersHovered)
                 Toggle("Selected Border Matches Focus Border", isOn: Bindable(settings.overview).matchFocusBorder)
                     .id("Selected Border Matches Focus Border")
+                    .settingsField(.overviewMatchFocusBorder)
                     .onChange(of: settings.overview.matchFocusBorder) { _, _ in
                         scheduleUpdate()
                     }
@@ -107,6 +116,7 @@ struct OverviewSettingsTab: View {
                     selection: colorBinding(\.selectedBorderColor),
                     supportsOpacity: true
                 )
+                .settingsField(.overviewWindowBordersSelected)
                 .disabled(settings.overview.matchFocusBorder)
             }
             .id("Appearance")

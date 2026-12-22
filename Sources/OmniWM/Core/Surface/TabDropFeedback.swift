@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 import AppKit
+import ScreenCaptureKit
 
 enum TabBarAction {
     case drag(CGPoint, released: Bool)
@@ -29,11 +30,11 @@ final class TabDropFeedback {
         if previewToken != token {
             clearPreview()
             previewToken = token
-            if let token, ScreenCapturePermissionMonitor.shared.isGranted {
+            if let token, PreviewCaptureMode.current.allowsCapture, ScreenCapturePermissionMonitor.shared.isGranted {
                 panel.contentView?.layer?.contentsGravity = .resize
                 capture = Task { [weak self] in
                     let size = CGSize(width: max(1, frame.width.rounded()), height: max(1, frame.height.rounded()))
-                    let image = await DragGhostController.captureWindowImage(token: token, pixelSize: size, previews: .shared)
+                    let image = await Self.captureWindowImage(token: token, pixelSize: size, previews: .shared)
                     guard !Task.isCancelled, self?.previewToken == token else { return }
                     self?.panel?.contentView?.layer?.contents = image
                 }
@@ -73,6 +74,35 @@ final class TabDropFeedback {
         panel.contentView?.layer?.borderWidth = 2
         self.panel = panel
         return panel
+    }
+
+    private static func captureWindowImage(
+        token: WindowToken,
+        pixelSize: CGSize,
+        previews: PreviewCaptureCoordinator
+    ) async -> CGImage? {
+        guard PreviewCaptureMode.current.allowsCapture, let window = await previews.window(for: token).window else {
+            FallbackFiringRecorder.shared.note(.capture, "dragGhostWindowMapMiss")
+            return nil
+        }
+        let config = SCStreamConfiguration()
+        config.width = Int(pixelSize.width)
+        config.height = Int(pixelSize.height)
+        config.showsCursor = false
+        config.capturesAudio = false
+        config.scalesToFit = true
+        config.preservesAspectRatio = true
+        config.ignoreShadowsSingleWindow = true
+        do {
+            return try await SCScreenshotManager.captureImage(
+                contentFilter: SCContentFilter(desktopIndependentWindow: window),
+                configuration: config
+            )
+        } catch {
+            ScreenCapturePermissionMonitor.shared.noteCaptureFailure(error)
+            FallbackFiringRecorder.shared.note(.capture, "dragGhostCaptureException")
+            return nil
+        }
     }
 }
 

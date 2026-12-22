@@ -18,7 +18,7 @@ final class ShellDesktopEditor {
     private(set) var snapshot: ShellEditorSnapshot?
     private(set) var barSettings = WorkspaceBarSettings()
     private(set) var monitors: [Monitor] = Monitor.current()
-    private(set) var selectedMonitor: Monitor.ID?
+    var selectedMonitor: MonitorOverrideTarget.ID?
     private(set) var selectedWidget: String?
     private(set) var surface = Surface.bar
     private(set) var selectedComponent: String?
@@ -52,12 +52,19 @@ final class ShellDesktopEditor {
         }
     }
 
-    var strings: ShellStrings {
-        snapshot?.style.strings ?? .empty
+    var displayChoices: [MonitorOverrideTarget] {
+        MonitorOverrideTarget.choices(
+            monitors: monitors,
+            layers: [barOverride?.monitorOverrides ?? [], settings.workspaceBar.monitorOverrides]
+        )
+    }
+
+    var selectedDisplay: MonitorOverrideTarget? {
+        displayChoices.first { $0.id == selectedMonitor }
     }
 
     var monitor: Monitor? {
-        monitors.first { $0.id == selectedMonitor }
+        selectedDisplay?.monitor
     }
 
     var hasUnsavedChanges: Bool {
@@ -89,13 +96,8 @@ final class ShellDesktopEditor {
         }
     }
 
-    func refreshMonitors() {
-        monitors = Monitor.current()
-        if !monitors.contains(where: { $0.id == selectedMonitor }) { selectedMonitor = nil }
-    }
-
-    func selectMonitor(_ id: Monitor.ID?) {
-        selectedMonitor = monitors.contains { $0.id == id } ? id : nil
+    func refreshMonitors(_ current: [Monitor] = Monitor.current()) {
+        monitors = current
     }
 
     @discardableResult
@@ -172,7 +174,7 @@ final class ShellDesktopEditor {
         guard !hasUnsavedChanges else {
             pendingTransition = transition
             if !writes.failures.isEmpty {
-                problem = String(localized: "A change could not be saved. Retry or discard it first.")
+                problem = "A change could not be saved. Retry or discard it first."
             }
             return false
         }
@@ -199,7 +201,7 @@ final class ShellDesktopEditor {
                 writes.retry(target)
             }
             guard await saveDrafts(), await writes.drain() else {
-                problem = String(localized: "A change could not be saved. Retry or discard it first.")
+                problem = "A change could not be saved. Retry or discard it first."
                 if case .leave = transition { navigation?.cancelNavigation() }
                 if transition.selection { syncRoute() }
                 return
@@ -259,10 +261,14 @@ final class ShellDesktopEditor {
             }
             return true
         }
+        configuration.removalGuard = { [weak self] name in
+            await self?.release(style: name) ?? true
+        }
     }
 
     func detach() {
         if navigation?.leaveGuard != nil { navigation?.leaveGuard = nil }
+        configuration.removalGuard = nil
     }
 
     func openPermissions(_ role: ShellWidgetPrincipal.Role, _ name: String) {
@@ -271,7 +277,7 @@ final class ShellDesktopEditor {
 
     private func complete(_ transition: Transition) async -> Bool {
         guard await writes.drain() else {
-            problem = String(localized: "A change could not be saved. Retry or discard it first.")
+            problem = "A change could not be saved. Retry or discard it first."
             if case .leave = transition { navigation?.cancelNavigation() }
             if transition.selection { syncRoute() }
             return false
@@ -287,7 +293,8 @@ final class ShellDesktopEditor {
             snapshot = nil
             await reload()
         case .useStyle:
-            do { _ = try await configuration.selectProfile(selectedStyle) } catch {
+            do { _ = try await configuration.selectProfile(selectedStyle) } catch is CancellationError { return false
+            } catch {
                 problem = error.localizedDescription
                 return false
             }
@@ -394,5 +401,13 @@ extension ShellDesktopEditor {
         case save
         case discard
         case cancel
+    }
+}
+
+extension ShellDesktopEditor {
+    func release(style name: String) async -> Bool {
+        guard selectedStyle == name else { return true }
+        let fallback = configuration.config.profile == name ? ShellDefaults.profile : configuration.config.profile
+        return await selectStyle(fallback)
     }
 }

@@ -46,10 +46,10 @@ extension SettingsExport {
             hiddenBar: HiddenBar.defaults(),
             animationsEnabled: true,
             animationSpeed: 1,
-            language: nil,
             clipboard: Clipboard.defaults(),
             quakeTerminal: QuakeTerminal.defaults(),
-            tabRailAppIcons: false
+            tabRailAppIcons: false,
+            tabRailMode: .reserved
         )
     }
 }
@@ -86,7 +86,8 @@ extension SettingsExport.MouseWarp {
         Self(
             margin: 1,
             enabled: true,
-            constrainToArrangement: false
+            constrainToArrangement: false,
+            crossingAlignment: .proportional
         )
     }
 }
@@ -125,7 +126,15 @@ extension SettingsExport.Niri {
             moveWindowStacksIntoColumn: true,
             allowOverscroll: false,
             overscrollVisibleStripPercent: 5,
-            shrinkToFit: false
+            shrinkToFit: false,
+            edgePeekPercent: BuiltInSettingsDefaults.niriEdgePeekPercent,
+            fitToVisibleContainerCount: false,
+            keepExistingWindowWidth: false,
+            keepSizeOnUnstack: false,
+            keepSizesOnDisplayMove: false,
+            keepSizesOnSettingsChange: false,
+            keepStripEndsOnScreen: false,
+            showSharedEdgePreviews: false
         )
     }
 }
@@ -194,7 +203,11 @@ extension SettingsExport.Borders {
             ),
             darkColor: nil,
             gradient: nil,
-            glow: nil
+            glow: nil,
+            floatingColor: nil,
+            floatingDarkColor: nil,
+            aboveWindows: false,
+            inactiveWindowDimming: .default
         )
     }
 }
@@ -205,18 +218,13 @@ extension SettingsExport.Gestures {
             scrollEnabled: true,
             scrollSensitivity: 5.0,
             scrollModifierKey: .optionShift,
-            mouseMoveModifierKey: .option,
-            mouseResizeModifierKey: .option,
             fingerCount: .three,
             invertDirection: true,
             trackpadScrollStyle: .snap,
             workspaceSwipeEnabled: false,
             workspaceSwipeFingerCount: .three,
             workspaceSwipeAxis: .vertical,
-            resizePreviewStyle: .live,
             dwindleGroupDragAcrossDisplays: .group,
-            adoptNativeResize: false,
-            adoptNativeMoveAcrossDisplays: false,
             mouseWheelSensitivity: 1.0
         )
     }
@@ -237,6 +245,7 @@ extension SettingsExport.HiddenBar {
         Self(
             enabled: true,
             hiddenBundleIDs: [],
+            nativeMenuBundleIDs: [],
             rehideIntervalSeconds: 5
         )
     }

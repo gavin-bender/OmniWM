@@ -2,6 +2,7 @@
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
 import Foundation
+import OmniWMAutomation
 @testable import OmniWMCtl
 import OmniWMIPC
 import XCTest
@@ -154,8 +155,10 @@ final class WindowTargetedActionIPCContractTests: XCTestCase {
 
     func testHelpAndCompletionsExposeTargetedActions() throws {
         XCTAssertTrue(CLIParser.usageText.contains("omniwmctl window move-column <opaque-id> <left|right|up|down>"))
-        XCTAssertTrue(CLIParser.usageText
-            .contains("omniwmctl window cycle-window-primary-span <opaque-id> <forward|backward>"))
+        XCTAssertTrue(
+            CLIParser.usageText
+                .contains("omniwmctl window cycle-window-primary-span <opaque-id> <forward|backward>")
+        )
 
         let names = try parseCases().map { $0.0[0] }
         let suggestions = CLICompletionSelector.suggestions(words: ["omniwmctl", "window", ""])

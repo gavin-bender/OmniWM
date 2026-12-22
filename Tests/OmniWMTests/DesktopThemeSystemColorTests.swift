@@ -25,10 +25,10 @@ final class DesktopThemeSystemColorTests: XCTestCase {
     func testIconStyleRoundTripsAndKeepsPreferenceWhenDisabled() throws {
         var settings = SettingsExport.defaults()
         settings.appTheming.systemColors.managedIconStyle = .untinted
-        var restored = try SettingsTOMLCodec.decode(SettingsTOMLCodec.encode(settings))
+        var restored = try SettingsLuauFixture.decode(SettingsLuauDocument.initialSource(settings))
         XCTAssertEqual(restored.appTheming.systemColors.managedIconStyle, .untinted)
         restored.appTheming.systemColors.managedIconStyle = nil
-        restored = try SettingsTOMLCodec.decode(SettingsTOMLCodec.encode(restored))
+        restored = try SettingsLuauFixture.decode(SettingsLuauDocument.initialSource(restored))
         XCTAssertNil(restored.appTheming.systemColors.managedIconStyle)
         restored.appTheming.systemColors.icons = true
         XCTAssertEqual(restored.appTheming.systemColors.managedIconStyle, .untinted)

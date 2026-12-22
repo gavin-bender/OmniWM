@@ -35,7 +35,7 @@ swiftly install
 swift --version
 ```
 
-The result must report the Swift 6.5 development snapshot named in `.swift-version`.
+The result must report the Swift 6.6 development snapshot named in `.swift-version`.
 
 ### 3. Set Up Dependencies
 
@@ -43,7 +43,11 @@ The result must report the Swift 6.5 development snapshot named in `.swift-versi
 make setup
 ```
 
-Setup needs [Lix](https://lix.systems/install/) (or another Nix with flakes). It builds the repository's `flake.nix`: the pinned, prebuilt GhosttyKit is linked at `Frameworks/GhosttyKit.xcframework` and checked against its checksum, and the pinned SwiftFormat, SwiftLint, Python, Fish and Nushell are linked at `.cache/flake-tools`. **You do not need to compile GhosttyKit**, and no Homebrew installation is required. `nix develop` opens a shell with the same tools on `PATH`. With [direnv](https://direnv.net), `direnv allow` loads that shell whenever you enter the checkout.
+Setup needs [Lix](https://lix.systems/install/) (or another Nix with flakes). It builds the repository's `flake.nix`: the pinned, prebuilt GhosttyKit is linked at `Frameworks/GhosttyKit.xcframework` and checked against its checksum, and the pinned SwiftFormat, SwiftLint, Python, Fish and Nushell are linked at `.cache/flake-tools`. **You do not need to compile GhosttyKit**, and no Homebrew installation is required.
+
+`nix develop` opens a shell with the pinned tools on `PATH`. With [direnv](https://direnv.net) configured for your shell, run `direnv allow` to load the same environment whenever you enter the checkout. The shell also supplies the pinned tools to `make format-check`, `make lint` and the Git hook. Put checkout-specific environment variables such as `OMNIWM_RELEASE_APP` in an optional `.env.local` file using `NAME=value` syntax. Git ignores this file.
+
+Run `make hooks` once to enable the pre-commit hook. If you work outside the Nix shell, `make setup-tools` installs the tools for the hook and the formatting and lint commands.
 
 Tool versions and download checksums are recorded in [Scripts/dev-tools.env](Scripts/dev-tools.env), which the flake reads; other packages are pinned by `flake.lock`. Ghostty's internal archive pin remains in [Scripts/build-metadata.env](Scripts/build-metadata.env). Setup preserves an existing framework that does not match the pin and explains the mismatch instead of overwriting it. Setup does not launch OmniWM or change privacy permissions, login items, or CLI links.
 
@@ -89,16 +93,23 @@ OmniWM starts Beacon after the permission check and closes it on exit. Builds wi
 
 ### 6. Verify and Open a Pull Request
 
-For app code changes, run:
+After `make setup`, run these checks from the repository root for app code changes.
 
 ```bash
 make verify
-swift test
+ghostty_library_dir="$(./Scripts/ghostty-preflight.sh print-library-dir)" &&
+  PATH="$PWD/.cache/flake-tools/bin:$PATH" \
+  LIBRARY_PATH="$ghostty_library_dir${LIBRARY_PATH:+:$LIBRARY_PATH}" \
+  "${SWIFTLY_HOME_DIR:-$HOME/.swiftly}/bin/swift" test --arch arm64
 ```
 
-`make verify` checks formatting, lint, and the build. **It does not run tests.** See [verification](#verification) for runtime changes and website checks.
+`make verify` checks formatting, lint, and the build. The second command runs the serial Swift tests with the pinned toolchain, Fish, Nushell and the Ghostty library path. See [Verification](#verification) for concurrency, tooling and website checks.
 
-Commit your change, push your branch to your fork, and open a pull request targeting **`OmniNull/OmniWM:main`**. A draft PR is welcome when you want early feedback. Explain the problem, the resulting behavior, and what you verified; say what you could not check and why.
+Commit your change, push your branch to your fork, and open a draft pull request targeting **`OmniNull/OmniWM:main`**. Explain the problem, the resulting behavior, and what you verified. Say what you could not check and why.
+
+If you open a PR as ready, GitHub Actions converts it to a draft shortly after you open it. When your changes are complete, click **Ready for review**.
+
+Please pause pushes during review. Add requested fixes as new commits so reviewers can see what changed. Avoid force-pushing or rebasing while a review is in progress. If you need to keep working, convert the PR back to a draft and mark it ready again when you finish.
 
 ## Everyday Commands
 
@@ -106,7 +117,7 @@ Commit your change, push your branch to your fork, and open a pull request targe
 | --- | --- |
 | `make setup` | Check prerequisites and obtain the pinned dependencies. |
 | `make doctor` | Diagnose tools, dependencies, signing, and app paths without changing them. |
-| `make hooks` | Enable the pre-commit hook: SwiftFormat and SwiftLint on staged Swift files, and a warning when a pinned download in `Scripts/dev-tools.env` is not public yet. |
+| `make hooks` | Enable staged checks for whitespace errors, conflict markers, Swift formatting and lint, and stale IPC encoders. Unpublished pinned downloads produce a warning. |
 | `make build` | Build the app without installing or launching it. |
 | `make run` | Build, sign, install, and switch to Dev; alias for `make dev-install`. |
 | `make run-remote` | Build on `homelab`; sign, install, and switch to Dev locally. |
@@ -127,11 +138,11 @@ The installed Dev app has the fixed identity `com.barut.OmniWM.dev`, which selec
 
 | Data | Normal app | Dev app |
 | --- | --- | --- |
-| Settings | `~/.config/omniwm/settings.toml` | `~/.config/omniwm-dev/settings.toml` |
+| Settings | `~/.config/omniwm/settings.luau` | `~/.config/omniwm-dev/settings.luau` |
 | Saved state | `~/.local/state/omniwm/` | `~/.local/state/omniwm-dev/` |
 | OmniWM diagnostics | `~/.local/state/omniwm/diagnostics/` | `~/.local/state/omniwm-dev/diagnostics/` |
 
-On first installation, the helper copies your normal `settings.toml` into an independent Dev file. Existing Dev settings are preserved, and later edits are never synchronized. If no normal settings file exists, Dev uses its defaults. Saved state and clipboard history start fresh; they are not copied.
+On first installation, the helper copies your normal `settings.luau` into an independent Dev file. If it uses local helpers, copy those files into the matching locations in the Dev config yourself. Existing Dev settings are preserved, and later edits are never synchronized. If no normal settings file exists, Dev uses its defaults. Saved state and clipboard history start fresh; they are not copied.
 
 Absolute `XDG_CONFIG_HOME` and `XDG_STATE_HOME` values replace the corresponding base directories, with `omniwm` or `omniwm-dev` appended. Relative values are ignored. These variables must be available to the app process: a variable set only in a Terminal session is not automatically available to a Finder launch.
 
@@ -170,42 +181,61 @@ OMNIWM_SIGNING_IDENTITY="Your Certificate Name" make run
 
 ## Verification
 
-Run `make format` to apply formatting and the required license headers. Run `make verify` afterward to check formatting, lint, localization catalogs, and an arm64 debug build. The commands use the versions installed by `make setup`.
-
-Localization checks and synchronization generate compiler metadata with the selected Xcode installation's default Swift toolchain in `.build/localization`. This separate incremental build supports localization extraction even when `swift` on your PATH selects a standalone toolchain that does not emit the metadata.
+Run `make format` to apply formatting and the required license headers. Run `make verify` afterward to check formatting, lint, and an arm64 debug build. The commands use the versions installed by `make setup`.
 
 Every Swift source and test file starts with the two-line GPL-2.0 header enforced by SwiftFormat. Preserve that header. `Package.swift` keeps its `swift-tools-version` directive on line one. Keep contributions in Swift, and avoid additional source comments; use clear names and structure.
 
-Use focused regression tests for changed behavior. Runtime changes require the full serial `swift test` suite, and changes affecting concurrency also require `swift test --parallel`. Live tests that depend on the machine compile only when `OMNIWM_LIVE_CHECKS` is set, so the default suite never skips them. For motion, focus, layout, and other visible behavior, also describe the manual checks you performed.
+Use a focused regression test for changed behavior. Wait for the event or state transition the test needs. Avoid sleeps and fixed delays. For visible changes, describe what you tried by hand in the running app and what you observed.
+
+Runtime changes require the [full serial suite](#6-verify-and-open-a-pull-request). For concurrency changes, also run `make test-shards`. This runs several serial XCTest processes concurrently. Avoid `swift test --parallel` on your everyday Mac. It starts a process for each test and can leave behind CursorUIViewService windows that slow down window switching.
+
+Use `make arc-audit` for `OmniWMShellCore` changes and `make script-arc-audit` for script callback changes. The shell core audit fails on any retain, release or allocation in the workload it exercises.
+
+Live tests that depend on the machine compile only when `OMNIWM_LIVE_CHECKS` is set. They run separately from the default suite.
 
 Shell render speed benchmarks are opt-in because their production CPU-budget verdict depends on the machine and its load. Run them with the pinned toolchain:
 
 ```sh
-LIBRARY_PATH="$(./Scripts/ghostty-preflight.sh print-library-dir)${LIBRARY_PATH:+:$LIBRARY_PATH}" \
-OMNIWM_LIVE_CHECKS=1 "$HOME/.swiftly/bin/swift" test --arch arm64 --filter testRenderSpeed
+ghostty_library_dir="$(./Scripts/ghostty-preflight.sh print-library-dir)" &&
+  LIBRARY_PATH="$ghostty_library_dir${LIBRARY_PATH:+:$LIBRARY_PATH}" \
+  OMNIWM_LIVE_CHECKS=1 "${SWIFTLY_HOME_DIR:-$HOME/.swiftly}/bin/swift" test --arch arm64 --filter testRenderSpeed
 ```
 
 The default suite keeps the corresponding functional assertions without a render CPU limit and still checks runaway-script containment. The app's production CPU budget is unchanged.
 
-CI takes Fish and Nushell from the flake to run the native CLI completion tests. For the same coverage locally, run `swift test` inside `nix develop`; tests fail with a message if a shell is missing.
-
 For changes to setup, packaging, development installation, or related tooling, also run `make test-dev-tools`. This runs the Python development-tooling tests and is included in CI's **Tooling** job.
 
-CI also checks that the generated IPC wire encoders match their models. After changing IPC models or the generator, run `python3 Scripts/generate_ipc_wire.py --check`. If it reports stale files, run `python3 Scripts/generate_ipc_wire.py`, review the generated diff, and rerun the check.
+For changes to `init.luau` commands, Luau definitions, guide recipes or OmniShell examples, run `make luau-check`. It checks the `init.luau` guide recipes in strict mode, verifies expected errors in `Tests/DevToolingTests/Fixtures/luau-check/rejected` and checks the packages in `website/public/examples/omnishell/` against the OmniShell definitions. `make setup-tools` builds the checker from the vendored Luau revision. CI's **Tooling** job and `make release-check` run it too.
 
-### Translating the App
+CI also checks that the generated IPC wire encoders match their models. After changing IPC models, shared wire values in `OmniWMAutomation`, or the generator, run `python3 Scripts/generate_ipc_wire.py --check`. If it reports stale files, run `python3 Scripts/generate_ipc_wire.py`, review the generated diff, and rerun the check.
 
-Translations live in the [string catalogs](Sources/OmniWM/Resources). `Localizable.xcstrings` contains interface text, `Commands.xcstrings` contains command names, categories, and scopes, `InfoPlist.xcstrings` contains the macOS permission descriptions, and `Shell.xcstrings` contains built-in OmniShell widget text. Add or edit your language's `localizations` entries in those files. Keep the English keys and source values intact, and translate the meaning in context. English is the fallback for strings without a translation.
+For website changes, follow the [website development guide](website/README.md). From `website/`, run `npm ci`, `npm run reference:check`, `npm run check`, `npm test` and `npm run build`. Documentation-only changes need no app build or Swift tests.
 
-Preserve each format argument's type when translating. You may reorder arguments with positional forms such as `%2$@` and `%1$lld`; a `%lld` count cannot become `%@`. Plural branches may omit a count when the wording does not need it. `make verify` checks format arguments, including plural forms, before a translation is accepted. To preview length and direction issues, use Xcode's localization pseudolanguages or change the app language in macOS settings.
+### What runs on GitHub
 
-If you change localized Swift source text, run `make localization-sync` to build and update the catalogs from compiler-extracted strings, then review the catalog diff. `make verify` fails when source and catalogs differ. For translation-only changes, edit the catalogs directly and run `make verify` and `make test-dev-tools`. This SwiftPM repository has no Xcode project for XLIFF export and import; contribute the catalog files directly. See Apple's [string catalog guide](https://developer.apple.com/documentation/xcode/localizing-and-varying-text-with-a-string-catalog) for the catalog format and plural variations.
+**OmniWM CI** runs on pull requests and pushes to `main` or a branch ending in `-release`. Changes confined to `docs/`, `website/` and root Markdown files skip this workflow. On a first contribution from a fork, a maintainer may need to [approve the workflow run](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks). This is separate from reviewing the change.
 
-Before adding the first translation for a new language, translate every desktop string in all four catalogs and have a fluent speaker review the result in the packaged app. Add its cardinal plural categories to `PLURAL_CATEGORIES` in `Scripts/localization.py`, then run `python3 Scripts/localization.py completeness --locales fr de` with the locale codes you are adding; this optional audit requires a nonblank string marked `translated` for every nonempty key and each required plural branch. A partial catalog activates that language for macOS users as soon as it ships. After a language is established, newly added strings may temporarily fall back to English while translations catch up.
+**Website** runs on pull requests and pushes to `main` that touch `website/`, `Sources/OmniWM/Resources/omniwm.d.luau`, `.do/app.yaml` or `.github/workflows/website.yml`. It installs dependencies, checks the generated reference, type-checks the site and builds it. Run `npm test` locally for the demo and documentation tests.
 
-Website changes use the checks in [website/README.md](website/README.md): `npm run reference:check`, `npm run check`, and `npm run build` from `website/`. Small documentation-only changes do not need app builds or Swift tests.
+In **OmniWM CI**, **Changes** selects the Swift test groups. **Tooling** checks pinned downloads, the flake, formatting, lint, generated IPC files, Luau examples and development tooling. **Verify** runs `make arc-audit` and builds the app. **Script ARC audit** checks script callbacks separately.
 
-GitHub's **OmniWM CI** workflow reports **Tooling** (flake check, formatting, lint, generated IPC files and `make test-dev-tools`), **Verify** (`make arc-audit`, which fails on any retain, release or allocation in the exercised `OmniWMShellCore` workload, then localization and build) and **Tests** (the Swift suite) separately. It doesn't run when a change only touches `docs/`, `website/` or top level Markdown files; website changes get the **Website** workflow instead. On a pull request that only changes Python directly under `Scripts/` or `Tests/DevToolingTests/` (with or without docs), **Tests** is skipped, since **Tooling** already tests those. **Verify** builds the app and test bundle once and uploads it, and **Tests** runs that build as four parallel shards, **Tests (shard 1)** to **Tests (shard 4)**, with `swift test --skip-build`; it passes once Verify and every shard have. Verify starts from the newest `.build/localization` cache that **Cache dependencies** saved on `main`, and `Scripts/restore-mtimes.py` dates every source by the last commit on `main` that changed it and marks the files changed since the cached build's commit as new, so only those files rebuild. Pull requests only read that cache. Only the shard holding the completion and launcher shell suites (`SHELL_SUITES` in the planner) installs fish and Nushell from the flake, so a new suite that needs real shells belongs in that set. `Scripts/ci_test_plan.py` packs suites into shards by their CI seconds in `Scripts/ci-suite-seconds.json`, and the last shard skips every suite the others filter, so a new suite always runs; when the shards drift apart, run `gh run view <run id> --log | python3 Scripts/ci_test_plan.py seconds`, which merges that run's suite seconds into the file and keeps suites the run did not reach. A pull request that only changes Swift files under `Tests/OmniWMTests/` runs just the suites those files reach as **Tests (selected N)**, split into more than one shard only when they outweigh one. It runs every group instead when a reached file has no type declaration, declares a non-private top-level function or variable, extends a type that no test file declares, or opens a top-level `#if OMNIWM_LIVE_CHECKS` block, or when the selection reaches more than half the suites. Pushes to `main` always run every group, and every run renders a reduced grid for the slowest glass sweeps unless a full-grid variable is set (see the [architecture notes](website/src/content/docs/developers/architecture.md)). Tests are initially advisory while the hosted environment is established; a failing test still needs an explanation. On a first contribution, a maintainer may need to [approve the workflow run](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks) before checks start. A pending approval does not mean you did something wrong.
+| Change | Swift test coverage |
+| --- | --- |
+| PR limited to Python files directly under `Scripts/`, files under `Tests/DevToolingTests/` and optional documentation | The Swift groups are skipped. The aggregate **Tests** check still runs and verifies the skip. |
+| PR whose remaining changes after those exclusions are Swift files directly in `Tests/OmniWMTests/` or `Tests/OmniWMCatalogTests/` | **Tests (selected N)** runs the affected suites. The planner falls back to the full suite if it cannot safely determine coverage or selects more than half the suites. |
+| Other PRs, pushes that trigger CI and manual runs | Four shards run the full suite on macOS 27. |
+
+When Swift tests are selected, **Verify** builds and uploads one shared test bundle and separately compiles the opt-in live checks. The shards reuse that bundle with `swift test --skip-build`. If the plan includes `StatusMenuPanelTests` or `ShellSurfaceDesktopTests`, **Tests (unlocked desktop)** repeats five focus-sensitive cases on macOS 26. A locked desktop or a missing pass fails that job. The aggregate **Tests** check requires **Changes**, **Verify**, **Script ARC audit** and all selected groups to pass.
+
+#### Maintaining the test plan
+
+- `Scripts/ci_test_plan.py` uses timings in `Scripts/ci-suite-seconds.json`. When shard times drift, run `gh run view <run-id> --log | python3 Scripts/ci_test_plan.py seconds`. This updates measured suites and preserves timings for suites the run did not reach.
+- In the full plan, the last shard runs every suite the other shards did not select. Add suites that require Fish or Nushell to `SHELL_SUITES` so their shard installs both shells. See the [architecture notes](website/src/content/docs/developers/architecture.md) for the reduced glass-rendering grid.
+- **Cache dependencies** saves `.build/ci` on `main`. PRs only read that cache. `Scripts/restore-mtimes.py` restores source timestamps from Git and marks files changed since the cached commit for rebuilding. If Clang hits the precompiled-module write assertion after a restore, CI discards the restored Swift Build scratch directory and retries once.
+
+### Trying a Style
+
+A binary launched from the checkout’s `.build/` directory reads the local `styles/` folders. `make run` installs OmniWM Dev in `~/Applications/`, so it uses the regular catalog. In **Community**, install, update or replace the style, then choose **Use Style**. To publish your own style, follow the [style folder guide](https://github.com/OmniNull/OmniWM/tree/main/styles).
 
 ## Troubleshooting
 
@@ -219,8 +249,9 @@ Start with `make doctor` and the first error reported by the failing command.
 
 ## Pull Request Expectations
 
+- Start with a draft. Click **Ready for review** after your last planned push. During review, push only requested fixes or return the PR to draft first.
 - Keep changes focused. Explain the current problem and why your approach solves it; refactors need a concrete reason.
-- Include verification results, including any checks you could not run. Add screenshots, recordings, or CLI examples when useful.
+- Separate manual observations from automated results. List any checks you could not run and why. Add screenshots, recordings, or CLI examples when useful.
 - Update documentation when behavior, configuration, workflows, or interfaces change.
 - Create your change branch from `main` and target `main`. There is no permanent `develop` branch.
 - Contributor PRs are normally integrated with merge commits so their commit history and authorship remain intact. You do not need to squash or perfect your history before asking for review.
@@ -252,13 +283,21 @@ For canaries, configure **canary-signing** with no required reviewers and a sele
 
 The daily **OmniWM canary** workflow skips a build when the checked-out commit is already contained in a stable or canary tag, or when only documentation changed since the newest ancestor tag. For this check, documentation means root-level `.md` files and everything under `docs/` or `website/`; Markdown elsewhere still counts as an app change. Documentation-only commits are also omitted from canary release notes. The manual `force` option bypasses both skip checks.
 
-When a build is needed, the workflow requires the latest **OmniWM CI** push run on `main` to pass, including both **Verify** and **Tests**. It starts from the actual checkout rather than the scheduled event's commit, before dependency setup or importing Apple credentials. Documentation-only pushes don't start CI, so it uses the newest commit that has a run, looking from the checked-out commit down through documentation-only commits to the first app commit. A failed or unfinished run there, or no run at all, stops the canary; wait for CI to pass and rerun the workflow. The manual `force` option cannot bypass CI.
+When a build is needed, the workflow checks the latest **OmniWM CI** push run for the commit it checked out from `main`. Documentation-only pushes don't start CI, so the search continues through documentation-only commits to the first app commit and stops at the first commit with a run. The workflow waits up to 120 minutes for an unfinished run. A missing, failed, cancelled or timed-out run blocks the build.
+
+The macOS job checks out the same commit and verifies CI again before setting up dependencies or importing Apple credentials. Both **Verify** and **Tests** must pass. The manual `force` option cannot bypass CI.
 
 ### Maintainer CI Rollout
 
 The **Main branch protection** ruleset blocks branch deletion and force-pushes. Keep those protections and do not grant GitHub Actions an **Always** bypass. The release workflow uses a normal fast-forward push and rejects additional blocking rules before publication, even when its token could bypass them. Required checks or pull-request-only updates need a release flow that publishes an already-reviewed version commit; do not bypass those rules to keep the current flow working.
 
-Re-enable **OmniWM CI** and confirm **Verify** and **Tests** on hosted runners. For an existing PR, use **Actions → OmniWM CI → Run workflow** and enter its PR number to test its merge with the base branch. A manual run provides logs; it does not replace the PR's required check. Updating the PR branch triggers its normal PR checks. Approve first-time fork runs when needed.
+See [What runs on GitHub](#what-runs-on-github) for the paths and events that trigger **OmniWM CI** and **Website**.
+
+GitHub Actions schedules both workflows on Blacksmith. Mac jobs use 12-vCPU macOS 27 runners except for the unlocked desktop check, which uses a 12-vCPU macOS 26 runner. Only that test command loads the pinned Swift runtime because the system runtime on macOS 26 lacks a concurrency symbol the test bundle needs. Linux jobs use 4-vCPU Ubuntu 26.04 runners. To run these workflows in your own fork, configure Blacksmith there or change the runner labels in your fork.
+
+The **Main approval with BarutSRB-only bypass** and **Owner or three maintainers on other branches** rulesets require pull request approval. The **CI approval** status check has been removed from both rulesets.
+
+For an open, mergeable PR, use **Actions → OmniWM CI → Run workflow** and enter its PR number. All test groups run against the same resolved merge commit. Updating the PR branch triggers its normal PR checks.
 
 ## Trace Files
 

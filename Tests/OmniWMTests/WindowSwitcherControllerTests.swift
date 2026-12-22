@@ -5,6 +5,8 @@ import AppKit
 import ApplicationServices
 import Carbon
 @testable import OmniWM
+@testable import OmniWMCtl
+import OmniWMIPC
 import XCTest
 
 @MainActor
@@ -149,6 +151,22 @@ final class WindowSwitcherControllerTests: XCTestCase {
                 }
             }
         }
+    }
+
+    func testMinimizedCardSurvivesAnEarlierOrderOutWhileWithdrawnOnlyWindowsStayExcluded() throws {
+        let fixture = try makePresentationFixture(windowCount: 3)
+        defer { fixture.close() }
+        let handler = fixture.controller.axEventHandler
+        for token in fixture.tokens.dropFirst() {
+            XCTAssertTrue(handler.updateWindowNativeWithdrawalState(true, token: token, requestRefresh: false))
+        }
+        let minimized = fixture.tokens[1]
+        XCTAssertTrue(handler.updateWindowMinimizedState(true, token: minimized, requestRefresh: false))
+
+        fixture.switcher.handle(.begin(reverse: false, scope: .activeWorkspace))
+
+        XCTAssertEqual(try fixture.cardTokens(), Array(fixture.tokens.prefix(2)))
+        XCTAssertEqual(try fixture.selectedTokens(), [minimized])
     }
 
     func testSingleWindowScopeCanExpandToWindowsOnAnotherWorkspace() throws {
@@ -385,7 +403,7 @@ final class WindowSwitcherControllerTests: XCTestCase {
         await fixture.enableFocusNavigation()
         let router = IPCCommandRouter(controller: fixture.controller, sessionToken: "test")
 
-        XCTAssertEqual(router.handle(.windowSwitcher(direction: .previous, scope: nil)), .executed)
+        XCTAssertEqual(router.handle(.init(.windowSwitcher(direction: .previous, scope: nil))), .executed)
 
         XCTAssertFalse(fixture.switcher.isVisible)
         XCTAssertTrue(fixture.registry.visibleWindows().isEmpty)
@@ -407,7 +425,7 @@ final class WindowSwitcherControllerTests: XCTestCase {
         let router = IPCCommandRouter(controller: fixture.controller, sessionToken: "test")
         let input = { fixture.controller.hotkeys.windowSwitcherInput }
 
-        XCTAssertEqual(router.handle(.windowSwitcher(direction: .previous, scope: .allWorkspaces)), .executed)
+        XCTAssertEqual(router.handle(.init(.windowSwitcher(direction: .previous, scope: .allWorkspaces))), .executed)
         let generation = input().generation
         XCTAssertTrue(fixture.switcher.isVisible)
         let cards = try fixture.cardTokens()
@@ -415,7 +433,7 @@ final class WindowSwitcherControllerTests: XCTestCase {
         XCTAssertEqual(cards.first, fixture.tokens[0])
         XCTAssertEqual(try fixture.selectedTokens(), [cards[cards.count - 1]])
 
-        XCTAssertEqual(router.handle(.windowSwitcher(direction: .previous, scope: .activeWorkspace)), .executed)
+        XCTAssertEqual(router.handle(.init(.windowSwitcher(direction: .previous, scope: .activeWorkspace))), .executed)
         let target = cards[cards.count - 2]
         XCTAssertEqual(input().generation, generation)
         XCTAssertEqual(try fixture.cardTokens(), cards)
@@ -423,7 +441,8 @@ final class WindowSwitcherControllerTests: XCTestCase {
         XCTAssertEqual(fixture.controller.workspaceManager.nativeManagedFocusToken, fixture.tokens[0])
 
         let release = fixture.controller.hotkeys.windowSwitcherInput.handle(
-            type: .flagsChanged, keyCode: kVK_Control, flags: [.maskShift], isRepeat: false, canBegin: true
+            type: .flagsChanged, keyCode: kVK_Control, flags: [.maskShift], isRepeat: false, canBegin: false,
+            source: .external
         )
         fixture.switcher.handle(try XCTUnwrap(release.action), generation: generation)
 
@@ -440,7 +459,7 @@ final class WindowSwitcherControllerTests: XCTestCase {
         fixture.controller.settings.windowSwitcher.enabled = false
         let router = IPCCommandRouter(controller: fixture.controller, sessionToken: "test")
 
-        XCTAssertEqual(router.handle(.windowSwitcher(direction: .next, scope: nil)), .ignoredDisabled)
+        XCTAssertEqual(router.handle(.init(.windowSwitcher(direction: .next, scope: nil))), .ignoredDisabled)
 
         XCTAssertFalse(fixture.switcher.isVisible)
         XCTAssertEqual(fixture.focusTarget, fixture.tokens[0])
@@ -456,7 +475,7 @@ final class WindowSwitcherControllerTests: XCTestCase {
             await fixture.enableFocusNavigation()
             let router = IPCCommandRouter(controller: fixture.controller, sessionToken: "test")
 
-            XCTAssertEqual(router.handle(.windowSwitcher(direction: .next, scope: nil)), .executed)
+            XCTAssertEqual(router.handle(.init(.windowSwitcher(direction: .next, scope: nil))), .executed)
 
             let label = tapAvailable ? "released before the tap was armed" : "no tap"
             XCTAssertFalse(fixture.switcher.isVisible, label)
@@ -474,7 +493,7 @@ final class WindowSwitcherControllerTests: XCTestCase {
         let other = try addParallelWindow(to: fixture)
         await fixture.enableFocusNavigation()
         fixture.modifiers.flags = .maskControl
-        fixture.switcher.advanceFromAutomation(reverse: true, scope: .visibleWorkspaces)
+        _ = fixture.switcher.advanceFromAutomation(reverse: true, scope: .visibleWorkspaces)
         try await waitForSwitcher { builtIn.borrowed.count == 2 && external.borrowed == [other] }
         XCTAssertEqual(Set(fixture.registry.visibleSurfaceIDs()), Set(fixture.monitors.map { "window-switcher-\($0.displayId)" }))
         XCTAssertEqual(builtIn.borrowed, fixture.tokens)
@@ -507,7 +526,7 @@ final class WindowSwitcherControllerTests: XCTestCase {
         let other = try addParallelWindow(to: fixture)
         for unplug in [false, true] {
             fixture.modifiers.flags = .maskControl
-            fixture.switcher.advanceFromAutomation(reverse: true, scope: .visibleWorkspaces)
+            _ = fixture.switcher.advanceFromAutomation(reverse: true, scope: .visibleWorkspaces)
             try await waitForSwitcher { builtIn.borrowed.count == 2 && external.borrowed == [other] }
             if unplug {
                 let remainingMonitor = fixture.monitors[0]
@@ -517,7 +536,7 @@ final class WindowSwitcherControllerTests: XCTestCase {
                 XCTAssertTrue(builtIn.borrowed.isEmpty && external.borrowed.isEmpty)
             } else {
                 let input = fixture.controller.hotkeys.windowSwitcherInput.handle(
-                    type: .keyDown, keyCode: kVK_Escape, flags: .maskControl, isRepeat: false, canBegin: true
+                    type: .keyDown, keyCode: kVK_Escape, flags: .maskControl, isRepeat: false, canBegin: true, source: .external
                 )
                 fixture.switcher.handle(try XCTUnwrap(input.action))
             }
@@ -565,7 +584,7 @@ final class WindowSwitcherControllerTests: XCTestCase {
         let hotkeys = fixture.controller.hotkeys
         let generation = hotkeys.windowSwitcherInput.generation
         let release = hotkeys.windowSwitcherInput.handle(
-            type: .flagsChanged, keyCode: kVK_Control, flags: [], isRepeat: false, canBegin: true
+            type: .flagsChanged, keyCode: kVK_Control, flags: [], isRepeat: false, canBegin: true, source: .external
         )
         fixture.switcher.handle(try XCTUnwrap(release.action), generation: generation)
     }
@@ -593,6 +612,117 @@ final class WindowSwitcherControllerTests: XCTestCase {
         func waitForRestoration() async {
             while hasPendingRestoration && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
         }
+    }
+
+    func testModifierReleaseCommitsBeforeAQueuedCommandCanAdvanceTheOldSession() async throws {
+        let fixture = try makePresentationFixture(windowCount: 3)
+        defer { fixture.close() }
+        let controller = fixture.controller
+        let hiddenWorkspace = try XCTUnwrap(WindowAdmissionTestSupport.workspace(
+            named: "2", layoutType: .niri, controller: controller
+        ))
+        let hiddenWindow = WindowToken(pid: 81_002, windowId: 81_201)
+        _ = WindowAdmissionTestSupport.track(hiddenWindow, in: hiddenWorkspace, controller: controller)
+        await fixture.enableFocusNavigation()
+        controller.eventIntake.open(sink: controller.eventInterpreter)
+        defer { controller.eventIntake.close() }
+        fixture.modifiers.flags = .maskControl
+        let router = IPCCommandRouter(controller: controller, sessionToken: "test")
+        XCTAssertEqual(router.handle(.init(.windowSwitcher(direction: .next, scope: .activeWorkspace))), .executed)
+        let committed = try XCTUnwrap(fixture.selectedTokens().first)
+        let generation = controller.hotkeys.windowSwitcherInput.generation
+
+        let release = try XCTUnwrap(CGEvent(source: nil))
+        release.type = .flagsChanged
+        release.setIntegerValueField(.keyboardEventKeycode, value: Int64(kVK_Control))
+        release.flags = []
+        fixture.modifiers.flags = []
+        XCTAssertFalse(controller.hotkeys.handleWindowSwitcherEvent(
+            type: .flagsChanged,
+            event: release,
+            source: .external
+        ))
+        XCTAssertTrue(fixture.switcher.isVisible)
+
+        let next = IPCCommandIntake(perform: { controller in
+            XCTAssertFalse(controller.windowSwitcherController.isVisible)
+            fixture.modifiers.flags = .maskAlternate
+            return IPCCommandRouter(controller: controller, sessionToken: "test")
+                .handle(.init(.windowSwitcher(direction: .next, scope: .allWorkspaces)))
+        }, completion: { XCTAssertEqual($0, .executed) })
+        XCTAssertTrue(controller.eventIntake.enqueue(.ipcCommand(next)))
+        controller.eventIntake.drainNow()
+
+        XCTAssertTrue(fixture.switcher.isVisible)
+        XCTAssertNotEqual(controller.hotkeys.windowSwitcherInput.generation, generation)
+        XCTAssertEqual(Set(try fixture.cardTokens()), Set(fixture.tokens + [hiddenWindow]))
+        await WindowAdmissionTestSupport.drainLayoutRefreshes(controller)
+        XCTAssertEqual(fixture.focusTarget, committed)
+    }
+
+    func testOneShotCommandInAnEmptyWorkspaceReturnsNotFoundThroughIPC() async throws {
+        let fixture = try makePresentationFixture(windowCount: 1)
+        defer { fixture.close() }
+        let controller = fixture.controller
+        let window = fixture.tokens[0]
+        _ = controller.workspaceManager.removeWindow(pid: window.pid, windowId: window.windowId)
+        let focusBefore = fixture.focusTarget
+        let bridge = IPCApplicationBridge(
+            controller: controller, sessionToken: "test", authorizationToken: "test"
+        )
+        let response = await bridge.response(for: IPCRequest(
+            id: "test", command: .init(.windowSwitcher(direction: .next, scope: .activeWorkspace)),
+            authorizationToken: "test"
+        ))
+
+        XCTAssertFalse(response.ok)
+        XCTAssertEqual(response.code, .notFound)
+        XCTAssertNotEqual(CLIRenderer.exitCode(for: response), .success)
+        XCTAssertFalse(fixture.switcher.isVisible)
+        XCTAssertTrue(fixture.registry.visibleWindows().isEmpty)
+        XCTAssertEqual(fixture.focusTarget, focusBefore)
+    }
+
+    func testOneShotCommandWithOnlyTheFocusedWindowReturnsNoChange() throws {
+        let fixture = try makePresentationFixture(windowCount: 1)
+        defer { fixture.close() }
+        let router = IPCCommandRouter(controller: fixture.controller, sessionToken: "test")
+
+        XCTAssertEqual(router.handle(.init(.windowSwitcher(direction: .next, scope: .activeWorkspace))), .noChange)
+        XCTAssertFalse(fixture.switcher.isVisible)
+        XCTAssertEqual(fixture.focusTarget, fixture.tokens[0])
+    }
+
+    func testCommandWhileLockedReturnsIgnoredDisabled() throws {
+        let fixture = try makePresentationFixture(windowCount: 2)
+        defer { fixture.close() }
+        fixture.controller.isLockScreenActive = true
+        fixture.modifiers.flags = .maskControl
+        let router = IPCCommandRouter(controller: fixture.controller, sessionToken: "test")
+
+        XCTAssertEqual(router.handle(.init(.windowSwitcher(direction: .next, scope: nil))), .ignoredDisabled)
+        XCTAssertFalse(fixture.controller.hotkeys.windowSwitcherInput.isActive)
+        XCTAssertFalse(fixture.switcher.isVisible)
+        XCTAssertEqual(fixture.focusTarget, fixture.tokens[0])
+    }
+
+    func testCommandWhileTheCommandPaletteIsOpenReturnsNoChange() throws {
+        let fixture = try makePresentationFixture(windowCount: 2)
+        defer { fixture.close() }
+        let controller = fixture.controller
+        let palette = CommandPaletteFocusFixture()
+        defer { palette.cleanup() }
+        controller.commandPaletteController = palette.palette
+        palette.palette.show(wmController: controller, mode: .windows)
+        defer { palette.palette.dismiss(reason: .cancel) }
+        XCTAssertTrue(palette.palette.isVisible)
+        fixture.modifiers.flags = .maskAlternate
+        let router = IPCCommandRouter(controller: controller, sessionToken: "test")
+
+        XCTAssertEqual(router.handle(.init(.windowSwitcher(direction: .next, scope: nil))), .noChange)
+        XCTAssertFalse(controller.hotkeys.windowSwitcherInput.isActive)
+        XCTAssertFalse(fixture.switcher.isVisible)
+        XCTAssertEqual(fixture.focusTarget, fixture.tokens[0])
     }
 
     private final class ModifierState {

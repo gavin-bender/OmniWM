@@ -15,6 +15,7 @@ struct AppThemeCommandResult: Equatable, Sendable {
     }
 }
 
+
 struct AppThemeGhosttyApp: Equatable, Sendable {
     static let bundleIdentifier = "com.mitchellh.ghostty"
     static let signalReloadVersion = [1, 2]
@@ -50,8 +51,10 @@ struct AppThemeGhosttyApp: Equatable, Sendable {
         var info = stat()
         guard lstat(url.path, &info) == 0 else { return nil }
         let changed = info.st_ctimespec
-        return Date(timeIntervalSince1970: TimeInterval(changed.tv_sec) + TimeInterval(changed.tv_nsec) /
-            nanosecondsPerSecond)
+        return Date(
+            timeIntervalSince1970: TimeInterval(changed.tv_sec) + TimeInterval(changed.tv_nsec) /
+                nanosecondsPerSecond
+        )
     }
 
     static func running() -> [AppThemeGhosttyApp] {
@@ -77,8 +80,10 @@ struct AppThemeProcess: Equatable, Sendable {
     private static let microsecondsPerSecond: TimeInterval = 1_000_000
 
     var started: Date {
-        Date(timeIntervalSince1970: TimeInterval(startSeconds) + TimeInterval(startMicroseconds) / Self
-            .microsecondsPerSecond)
+        Date(
+            timeIntervalSince1970: TimeInterval(startSeconds) + TimeInterval(startMicroseconds) / Self
+                .microsecondsPerSecond
+        )
     }
 }
 
@@ -130,38 +135,19 @@ enum AppThemeProcesses {
 }
 
 struct AppThemeEnvironment: Sendable {
-    var run: @Sendable (_ executable: String, _ arguments: [String], _ timeout: TimeInterval) -> AppThemeCommandResult
+    var run: @Sendable (_ executable: String, _ arguments: [String], _ timeout: TimeInterval) -> AppThemeCommandResult = {
+        AppThemeProcessRunner.run($0, $1, timeout: $2)
+    }
+    var variables = ProcessInfo.processInfo.environment
     var ghosttyApps: @Sendable () -> [AppThemeGhosttyApp]
     var processes: @Sendable (_ name: String) -> [AppThemeProcess]
     var signal: @Sendable (_ process: AppThemeProcess, _ signal: Int32) -> Int32
-    var herdr: @Sendable (_ socket: String, _ method: String) -> AppThemeSocketReply
-    var variables: [String: String]
-    var executable: @Sendable (_ name: String) -> String?
-
-    var home: URL {
-        URL(fileURLWithPath: variables["HOME"] ?? NSHomeDirectory(), isDirectory: true)
-    }
-
-    static let searchFolders = ["~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "~/.cargo/bin"]
 
     static let live = AppThemeEnvironment(
-        run: { executable, arguments, timeout in
-            AppThemeProcessRunner.run(executable, arguments, timeout: timeout)
-        },
         ghosttyApps: { AppThemeGhosttyApp.running() },
         processes: { AppThemeProcesses.list(named: $0, realUserID: getuid()) },
         signal: { process, signal in
             AppThemeProcesses.signal(process, signal)
-        },
-        herdr: { socket, method in
-            AppThemeHerdrSocket.send(method, to: socket)
-        },
-        variables: ProcessInfo.processInfo.environment,
-        executable: { name in
-            let home = FileManager.default.homeDirectoryForCurrentUser.path
-            return searchFolders
-                .map { ($0.hasPrefix("~/") ? home + $0.dropFirst() : $0) + "/" + name }
-                .first { FileManager.default.isExecutableFile(atPath: $0) }
         }
     )
 }
@@ -173,11 +159,6 @@ enum AppThemeProcessRunner {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
-        var environment = ProcessInfo.processInfo.environment
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let extra = AppThemeEnvironment.searchFolders.map { $0.hasPrefix("~/") ? home + $0.dropFirst() : $0 }
-        environment["PATH"] = (extra + [environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"]).joined(separator: ":")
-        process.environment = environment
         process.standardInput = FileHandle.nullDevice
         let pipe = Pipe()
         process.standardOutput = pipe

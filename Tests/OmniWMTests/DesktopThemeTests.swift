@@ -4,7 +4,6 @@
 import AppKit
 import ImageIO
 @testable import OmniWM
-import TOML
 import XCTest
 
 @MainActor
@@ -16,15 +15,18 @@ final class DesktopThemeTests: XCTestCase {
         for (profile, file) in sources {
             let name = file.deletingPathExtension().lastPathComponent
             let context = "\(profile)/themes/\(file.lastPathComponent)"
-            let table = try TOMLDecoder().decode([String: TOMLNode].self, from: Data(contentsOf: file))
-            guard case let .table(stops)? = table["borderGradient"] else {
+            guard case let .record(table) = try ShellLuauDocument.load(at: file).value else {
+                XCTFail("Expected a theme table in \(file.lastPathComponent)")
+                continue
+            }
+            guard case let .record(stops)? = table["borderGradient"] else {
                 XCTFail("Missing border gradient for \(context)")
                 continue
             }
             XCTAssertNotNil(stops["light"], context)
             XCTAssertNotNil(stops["dark"], context)
             var problems: [String] = []
-            let theme = ShellTheme(toml: table, name: name, problems: &problems)
+            let theme = ShellTheme(values: table, name: name, problems: &problems)
             XCTAssertEqual(problems, [], context)
             let gradient = try XCTUnwrap(theme.borderGradient, context)
             let day = BorderConfig.resolvedGradient(gradient, isDark: false)
@@ -33,7 +35,7 @@ final class DesktopThemeTests: XCTestCase {
             XCTAssertNotEqual(night.start, night.end, context)
             if name == "umich" {
                 for appearance in ["light", "dark"] {
-                    guard case let .array(colors)? = stops[appearance] else {
+                    guard case let .list(colors)? = stops[appearance] else {
                         XCTFail("Missing \(appearance) UMich gradient stops")
                         continue
                     }
@@ -53,7 +55,7 @@ final class DesktopThemeTests: XCTestCase {
         let shell = try XCTUnwrap(ShellDefaults.bundled)
         let urls = try FileManager.default.contentsOfDirectory(
             at: shell.appendingPathComponent("themes"), includingPropertiesForKeys: nil
-        ).filter { $0.pathExtension == "toml" }
+        ).filter { $0.pathExtension == "luau" }
         let names = Set(urls.map { $0.deletingPathExtension().lastPathComponent })
         XCTAssertEqual(names, [
             "amoled", "catppuccin", "cozy", "dracula", "everforest", "flexoki", "gavino", "gruvbox", "hackers", "kanagawa",
@@ -119,8 +121,8 @@ final class DesktopThemeTests: XCTestCase {
         XCTAssertEqual(DesktopThemeCoordinator.Selection(ShellConfig.resolve(shellDirectory: directory))?.name, "nord")
         XCTAssertFalse(try ShellProfiles.selectTheme("nord", desktop: true, in: directory))
         let night = directory.appendingPathComponent("my night.jpg")
-        _ = try ShellProfiles.setTopLevel([
-            (ShellProfiles.key("themeWallpapers", of: "default") + ["nord", "dark"], ShellTOMLText.quoted(night.path))
+        _ = try ShellProfiles.setNodes([
+            (ShellProfiles.key("themeWallpapers", of: "default") + ["nord", "dark"], .string(night.path))
         ], in: directory)
         let config = ShellConfig.resolve(shellDirectory: directory)
         XCTAssertEqual(config.themeWallpapers.dark, night)
@@ -140,16 +142,16 @@ final class DesktopThemeTests: XCTestCase {
         let themes = style.appendingPathComponent("themes")
         try FileManager.default.createDirectory(at: themes, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        try "theme = \"custom\"\ndesktopTheme = \"custom\"".write(
-            to: style.appendingPathComponent("shell.toml"), atomically: true, encoding: .utf8
+        try #"return { theme = "custom", desktopTheme = "custom" }"#.write(
+            to: style.appendingPathComponent("shell.luau"), atomically: true, encoding: .utf8
         )
-        let palette = themes.appendingPathComponent("custom.toml")
-        try "[dark]\naccent = \"#123456\"".write(to: palette, atomically: true, encoding: .utf8)
+        let palette = themes.appendingPathComponent("custom.luau")
+        try ##"return { dark = { accent = "#123456" } }"##.write(to: palette, atomically: true, encoding: .utf8)
         var config = ShellConfig.resolve(shellDirectory: directory)
         XCTAssertEqual(config.themeName, "custom")
         XCTAssertNil(config.desktopThemeName)
         XCTAssertNil(config.themeWallpapers.dark)
-        try "wallpaperLight = \"day.jpg\"\nwallpaperDark = \"../outside.jpg\"".write(
+        try #"return { wallpaperLight = "day.jpg", wallpaperDark = "../outside.jpg" }"#.write(
             to: palette, atomically: true, encoding: .utf8
         )
         var problems: [String] = []
@@ -164,12 +166,14 @@ final class DesktopThemeTests: XCTestCase {
         let themes = directory.appendingPathComponent("default/themes")
         try FileManager.default.createDirectory(at: themes, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let palette = themes.appendingPathComponent("fjord.toml")
+        let palette = themes.appendingPathComponent("fjord.luau")
         try """
-        wallpaperLight = "fjord-day.jpg"
-        wallpaperDark = "fjord-night.jpg"
-        wallpaperArtist = "  Shared Studio  "
-        wallpaperArtistDark = "Night Artist"
+        return {
+            wallpaperLight = "fjord-day.jpg",
+            wallpaperDark = "fjord-night.jpg",
+            wallpaperArtist = "  Shared Studio  ",
+            wallpaperArtistDark = "Night Artist",
+        }
         """.write(to: palette, atomically: true, encoding: .utf8)
         _ = try ShellProfiles.selectTheme("fjord", desktop: true, in: directory)
         func wallpapers() throws -> DesktopThemeWallpapers {
@@ -182,14 +186,14 @@ final class DesktopThemeTests: XCTestCase {
         XCTAssertEqual(pair.artist(isDark: false), "Shared Studio")
         XCTAssertEqual(pair.artist(isDark: true), "Night Artist")
         let keys = ShellProfiles.key("themeWallpapers", of: "default") + ["fjord"]
-        let replacement = ShellTOMLText.quoted(directory.appendingPathComponent("my-wallpaper.jpg").path)
-        _ = try ShellProfiles.setTopLevel([(keys + ["dark"], replacement)], in: directory)
+        let replacement = SettingsLuauValue.string(directory.appendingPathComponent("my-wallpaper.jpg").path)
+        _ = try ShellProfiles.setNodes([(keys + ["dark"], replacement)], in: directory)
         pair = try wallpapers()
         XCTAssertEqual(pair.artist(isDark: false), "Shared Studio")
         XCTAssertNil(pair.artist(isDark: true))
-        _ = try ShellProfiles.setTopLevel([(keys + ["light"], replacement)], in: directory)
+        _ = try ShellProfiles.setNodes([(keys + ["light"], replacement)], in: directory)
         XCTAssertNil(try wallpapers().artist(isDark: false))
-        _ = try ShellProfiles.setTopLevel([(keys + ["dark"], nil)], in: directory)
+        _ = try ShellProfiles.setNodes([(keys + ["dark"], nil)], in: directory)
         XCTAssertEqual(try wallpapers().artist(isDark: true), "Night Artist")
     }
 
@@ -201,7 +205,7 @@ final class DesktopThemeTests: XCTestCase {
                 "wallpaperArtistLight": .string(" \n "),
                 "wallpaperArtistDark": .string("Night Artist")
             ],
-            source: URL(fileURLWithPath: "/themes/fjord.toml"), overrides: nil, problems: &problems
+            source: URL(fileURLWithPath: "/themes/fjord.luau"), overrides: nil, problems: &problems
         )
         XCTAssertNil(pair.artist(isDark: false))
         XCTAssertNil(pair.artist(isDark: true))
@@ -230,8 +234,8 @@ final class DesktopThemeTests: XCTestCase {
         }
 
         let keys = ShellProfiles.key("themeWallpapers", of: "default") + ["cozy", "dark"]
-        let path = ShellTOMLText.quoted(directory.appendingPathComponent("my-wallpaper.jpg").path)
-        _ = try ShellProfiles.setTopLevel([(keys, path)], in: directory)
+        let path = SettingsLuauValue.string(directory.appendingPathComponent("my-wallpaper.jpg").path)
+        _ = try ShellProfiles.setNodes([(keys, path)], in: directory)
         let customized = ShellConfig.resolve(shellDirectory: directory).themeWallpapers
         XCTAssertNil(customized.motion(isDark: true))
         XCTAssertEqual(customized.motion(isDark: false), wallpaper.motion(isDark: false))

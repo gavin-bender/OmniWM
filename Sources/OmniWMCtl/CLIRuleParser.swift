@@ -24,7 +24,7 @@ enum CLIRuleParser {
             guard arguments.count >= 2, UUID(uuidString: arguments[1]) != nil else {
                 throw CLIParseError.usage(CLIParser.usageText)
             }
-            let rule = try parseRuleDefinition(arguments: Array(arguments.dropFirst(2)))
+            let rule = try parseRuleDefinition(arguments: Array(arguments.dropFirst(2)), replacing: true)
             return IPCRequest(id: id, rule: .replace(id: arguments[1], rule: rule))
         case .remove:
             guard arguments.count == 2, UUID(uuidString: arguments[1]) != nil else {
@@ -47,28 +47,39 @@ enum CLIRuleParser {
         }
     }
 
-    private static func parseRuleDefinition(arguments: [String]) throws -> IPCRuleDefinition {
+    private static func parseRuleDefinition(
+        arguments: [String],
+        replacing: Bool = false
+    ) throws -> IPCRuleDefinition {
         var parsed = CLIRuleDefinitionArguments()
         var seenFlags: Set<String> = []
         var index = 0
 
         while index < arguments.count {
             let flag = arguments[index]
-            guard ruleDefinitionOptionFlags.contains(flag),
-                  seenFlags.insert(flag).inserted,
-                  index + 1 < arguments.count,
-                  !arguments[index + 1].hasPrefix("--")
-            else {
+            guard ruleDefinitionOptionFlags.contains(flag), seenFlags.insert(flag).inserted else {
                 throw CLIParseError.usage(CLIParser.usageText)
             }
+            index += 1
 
-            let value = arguments[index + 1]
-            try parsed.set(flag: flag, value: value)
-
-            index += 2
+            switch flag {
+            case "--assign-to-workspace-for-all-windows":
+                parsed.assignToWorkspaceForAllWindows = true
+                continue
+            case "--exempt-from-inactive-dimming":
+                parsed.exemptFromInactiveDimming = true
+                continue
+            default:
+                break
+            }
+            guard index < arguments.count, !arguments[index].hasPrefix("--") else {
+                throw CLIParseError.usage(CLIParser.usageText)
+            }
+            try parsed.set(flag: flag, value: arguments[index])
+            index += 1
         }
 
-        return try parsed.build()
+        return try parsed.build(replacing: replacing)
     }
 
     private static func parseRuleApplyTarget(arguments: [String]) throws -> IPCRuleApplyTarget {
@@ -97,6 +108,9 @@ enum CLIRuleParser {
 }
 
 private struct CLIRuleDefinitionArguments {
+    var assignToWorkspaceForAllWindows: Bool?
+    var exemptFromInactiveDimming: Bool?
+
     private var bundleId: String?
     private var appNameSubstring: String?
     private var titleSubstring: String?
@@ -108,6 +122,7 @@ private struct CLIRuleDefinitionArguments {
     private var initialContainerPrimarySpan: Double?
     private var minWidth: Double?
     private var minHeight: Double?
+    private var borderPlacement: IPCRuleBorderPlacement?
     private var scratchpad: Int?
 
     mutating func set(flag: String, value: String) throws {
@@ -137,6 +152,11 @@ private struct CLIRuleDefinitionArguments {
             minWidth = try CLIArgumentParser.parsePositiveDouble(value)
         case "--min-height":
             minHeight = try CLIArgumentParser.parsePositiveDouble(value)
+        case "--border-placement":
+            guard let parsedPlacement = IPCRuleBorderPlacement(rawValue: value) else {
+                throw CLIParseError.usage(CLIParser.usageText)
+            }
+            borderPlacement = parsedPlacement
         case "--scratchpad":
             scratchpad = try CLIArgumentParser.parseScratchpadIndex(value)
         default:
@@ -144,7 +164,7 @@ private struct CLIRuleDefinitionArguments {
         }
     }
 
-    func build() throws -> IPCRuleDefinition {
+    func build(replacing: Bool) throws -> IPCRuleDefinition {
         let definition = IPCRuleDefinition(
             bundleId: bundleId ?? "",
             appNameSubstring: appNameSubstring,
@@ -154,13 +174,16 @@ private struct CLIRuleDefinitionArguments {
             axSubrole: axSubrole,
             layout: layout,
             assignToWorkspace: assignToWorkspace,
+            assignToWorkspaceForAllWindows: assignToWorkspaceForAllWindows,
             initialContainerPrimarySpan: initialContainerPrimarySpan,
             minWidth: minWidth,
             minHeight: minHeight,
+            borderPlacement: borderPlacement,
+            exemptFromInactiveDimming: exemptFromInactiveDimming,
             scratchpad: scratchpad
         )
 
-        guard IPCRuleValidator.validate(definition).isValid else {
+        guard IPCRuleValidator.validate(definition, hasShortcutPassThrough: replacing).isValid else {
             throw CLIParseError.usage(CLIParser.usageText)
         }
 

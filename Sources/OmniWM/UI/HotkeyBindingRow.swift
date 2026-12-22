@@ -16,7 +16,9 @@ struct HotkeyBindingRow: View {
     let modeKeyFailure: KeyboardModeKeyFailure?
     let showsModeKey: Bool
     let pausedDuringSecureInput: Bool
-    var paletteShortcutNotes: [String] = []
+    var resolvedDefaultLabel: String?
+    var shortcutNotes: [String] = []
+    var scriptOverrides: [ConfigScriptShortcutOverride.Field] = []
     let isHyperActive: () -> Bool
     let onStartChordRecording: (String) -> Void
     let onChordCaptured: (String, HotkeyTrigger) -> Void
@@ -40,9 +42,11 @@ struct HotkeyBindingRow: View {
                 }
 
                 HotkeyBindingControl(
-                    binding: binding.binding,
-                    commandName: binding.command.localizedDisplayName,
+                    binding: displayedTrigger,
+                    resolvedDefaultLabel: resolvedDefaultLabel,
+                    commandName: binding.command.displayName,
                     isRecordingChord: recordingTarget == .chord(binding.id),
+                    isPresentationLocal: binding.command.isPresentationLocal,
                     isHyperActive: isHyperActive,
                     onStartChordRecording: {
                         onStartChordRecording(binding.id)
@@ -60,31 +64,34 @@ struct HotkeyBindingRow: View {
                         onSetSide(binding.id, side)
                     }
                 )
+                .settingsField(.hotkeys, row: binding.id, leaf: "binding")
 
                 if showsModeKey {
                     HotkeyModeKeyControl(
                         modeKey: binding.modeKey,
-                        commandName: binding.command.localizedDisplayName,
+                        commandName: binding.command.displayName,
                         isRecording: recordingTarget == .modeKey(binding.id),
                         onStart: { recordingTarget = .modeKey(binding.id) },
                         onCaptured: { onModeKeyCaptured(binding.id, $0) },
                         onCancel: onCancelRecording,
                         onClear: { onClearModeKey(binding.id) }
                     )
+                    .settingsField(.hotkeys, row: binding.id, leaf: "modeKey")
                 }
 
-                ResetIconButton(title: String(localized: "Reset \(binding.command.localizedDisplayName) to default")) {
+                ResetIconButton(title: "Reset \(binding.command.displayName) to default") {
                     recordingTarget = nil
                     onResetBindings(binding.id)
                 }
+                .settingsField(.hotkeys, row: binding.id)
             }
         } label: {
             VStack(alignment: .leading, spacing: 4) {
-                Text(binding.command.localizedDisplayName)
+                Text(binding.command.displayName)
                     .font(.body)
 
                 HStack(spacing: 6) {
-                    HotkeyScopeText(compatibility: binding.command.layoutCompatibility)
+                    HotkeyScopeText(scope: scope)
 
                     if pausedDuringSecureInput {
                         Label("Paused during Secure Input", systemImage: "lock.fill")
@@ -108,7 +115,13 @@ struct HotkeyBindingRow: View {
                     }
                 }
 
-                ForEach(paletteShortcutNotes, id: \.self) { note in
+                ForEach(scriptOverrideNotes, id: \.self) { note in
+                    Label(note, systemImage: "info.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                ForEach(shortcutNotes, id: \.self) { note in
                     Label(note, systemImage: "info.circle")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -123,60 +136,76 @@ struct HotkeyBindingRow: View {
         }
     }
 
+    private var displayedTrigger: HotkeyTrigger {
+        guard binding.binding == .presentationDefault,
+              let shortcut = ActionCatalog.spec(for: binding.command)?.defaultBinding
+        else { return binding.binding }
+        return .chord(shortcut)
+    }
+
+    private var scope: String {
+        binding.command.isPresentationLocal
+            ? binding.category.localizedDisplayName
+            : binding.command.layoutCompatibility.localizedDisplayName
+    }
+
     private var accessibilityValue: String {
         var parts = [
-            String(localized: "Shortcut \(HotkeySettingsDisplayModel.humanReadableString(for: binding.binding))"),
-            String(localized: "Scope \(binding.command.layoutCompatibility.localizedDisplayName)")
+            "Shortcut \(HotkeySettingsDisplayModel.humanReadableString(for: displayedTrigger))",
+            "Scope \(scope)"
         ]
         if pausedDuringSecureInput {
-            parts.append(String(localized: "Paused during Secure Input"))
+            parts.append("Paused during Secure Input")
         }
         if let failureReason {
             parts.append(failureMessage(for: failureReason))
         }
-        parts += paletteShortcutNotes
+        parts += scriptOverrideNotes
+        parts += shortcutNotes
         return parts.joined(separator: ", ")
     }
 
+    private var scriptOverrideNotes: [String] {
+        scriptOverrides.map {
+            switch $0 {
+            case .shortcut: "Shortcut overridden by init.luau"
+            case .modeKey: "Mode key overridden by init.luau"
+            }
+        }
+    }
+
     static var secureInputTip: String {
-        String(
-            localized: "Shortcuts marked “Paused during Secure Input” stop working while another app uses Secure Input. Add Control or Command to keep them working."
-        )
+        "Shortcuts marked “Paused during Secure Input” stop working while another app uses Secure Input. Add Control or Command to keep them working."
     }
 
     private func failureMessage(for reason: HotkeyRegistrationFailureReason) -> String {
         switch reason {
         case .duplicateBinding:
-            return String(
-                localized: "Failed to register: this key combination is already assigned to another OmniWM command"
-            )
+            return "Failed to register: this key combination is already assigned to another OmniWM command"
         case .systemReserved:
-            return String(localized: "Failed to register: this key combination may be reserved by the system")
-        case .requiresInputMonitoring:
-            if case .keyboardMode = binding.command {
-                return String(localized: "Prefix and Window mode need Input Monitoring permission to work")
-            }
-            return String(localized: "Left/Right-specific shortcuts need Input Monitoring permission to work")
+            return "Failed to register: this key combination may be reserved by the system"
+        case .eventTapUnavailable:
+            return "OmniWM could not capture input. If this continues, open Diagnostics to retry."
         }
     }
 
     static func modeKeyFailureMessage(_ failure: KeyboardModeKeyFailure) -> String {
         switch failure {
         case .duplicateKey:
-            String(localized: "Another command has the same mode key")
+            "Another command has the same mode key"
         case .overlapsShortcut:
-            String(localized: "A shortcut already uses this key")
+            "A shortcut already uses this key"
         case .unsupportedKey:
-            String(localized: "A mode key is a single key, optionally with Shift. Escape always leaves the mode.")
+            "A mode key is a single key, optionally with Shift. Escape always leaves the mode."
         }
     }
 }
 
 private struct HotkeyScopeText: View {
-    let compatibility: LayoutCompatibility
+    let scope: String
 
     var body: some View {
-        Text("Scope: \(compatibility.localizedDisplayName)")
+        Text("Scope: \(scope)")
             .font(.caption)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 7)
@@ -187,8 +216,10 @@ private struct HotkeyScopeText: View {
 
 private struct HotkeyBindingControl: View {
     let binding: HotkeyTrigger
+    let resolvedDefaultLabel: String?
     let commandName: String
     let isRecordingChord: Bool
+    let isPresentationLocal: Bool
     let isHyperActive: () -> Bool
     let onStartChordRecording: () -> Void
     let onCaptured: (HotkeyTrigger) -> Void
@@ -200,7 +231,9 @@ private struct HotkeyBindingControl: View {
         HStack(spacing: 8) {
             if isRecordingChord {
                 KeyRecorderView(
-                    accessibilityLabel: String(localized: "Recording hotkey for \(commandName)"),
+                    accessibilityLabel: "Recording hotkey for \(commandName)",
+                    allowsBareKeys: isPresentationLocal,
+                    allowsMouseButtons: !isPresentationLocal,
                     isHyperActive: isHyperActive,
                     onCapture: onCaptured,
                     onCancel: onCancel
@@ -219,9 +252,9 @@ private struct HotkeyBindingControl: View {
                     }
                     .buttonStyle(.bordered)
                     .help(
-                        String(localized: "Change hotkey for \(commandName). Current shortcut: \(humanReadableString)")
+                        "Change hotkey for \(commandName). Current shortcut: \(humanReadableString)"
                     )
-                    .accessibilityLabel(String(localized: "Change hotkey for \(commandName)"))
+                    .accessibilityLabel("Change hotkey for \(commandName)")
                     .accessibilityValue(humanReadableString)
                 }
 
@@ -229,15 +262,15 @@ private struct HotkeyBindingControl: View {
                     Button {
                         onRemove()
                     } label: {
-                        Label(String(localized: "Clear hotkey for \(commandName)"), systemImage: "xmark.circle")
+                        Label("Clear hotkey for \(commandName)", systemImage: "xmark.circle")
                             .labelStyle(.iconOnly)
                     }
                     .buttonStyle(.borderless)
                     .help("Clear this hotkey")
-                    .accessibilityLabel(String(localized: "Clear hotkey for \(commandName)"))
+                    .accessibilityLabel("Clear hotkey for \(commandName)")
                 }
 
-                if let chord = binding.chordBinding, chord.modifiers != 0 {
+                if !isPresentationLocal, let chord = binding.chordBinding, chord.modifiers != 0 {
                     Picker(
                         "Modifier side",
                         selection: Binding(get: { chord.side }, set: { onSetSide($0) })
@@ -250,7 +283,7 @@ private struct HotkeyBindingControl: View {
                     .pickerStyle(.menu)
                     .fixedSize()
                     .help("Restrict this shortcut to the left or right side of its modifier keys")
-                    .accessibilityLabel(String(localized: "Modifier side for \(commandName)"))
+                    .accessibilityLabel("Modifier side for \(commandName)")
                     .accessibilityValue(sideAccessibilityValue(chord.side))
                 }
             }
@@ -259,14 +292,16 @@ private struct HotkeyBindingControl: View {
 
     private func sideAccessibilityValue(_ side: ModifierSide) -> String {
         switch side {
-        case .either: String(localized: "Either side")
-        case .left: String(localized: "Left side")
-        case .right: String(localized: "Right side")
+        case .either: "Either side"
+        case .left: "Left side"
+        case .right: "Right side"
+        case .both: "Both sides"
         }
     }
 
     private var displayString: String {
-        HotkeySettingsDisplayModel.displayString(for: binding)
+        if let resolvedDefaultLabel, !resolvedDefaultLabel.isEmpty { return resolvedDefaultLabel }
+        return HotkeySettingsDisplayModel.displayString(for: binding)
     }
 
     private var humanReadableString: String {
@@ -287,7 +322,7 @@ private struct HotkeyModeKeyControl: View {
         HStack(spacing: 6) {
             if isRecording {
                 KeyRecorderView(
-                    accessibilityLabel: String(localized: "Recording mode key for \(commandName)"),
+                    accessibilityLabel: "Recording mode key for \(commandName)",
                     allowsBareKeys: true,
                     onCapture: onCaptured,
                     onCancel: onCancel
@@ -295,21 +330,21 @@ private struct HotkeyModeKeyControl: View {
                 .frame(minWidth: 120, minHeight: 34)
             } else {
                 Button(action: onStart) {
-                    Text(modeKey?.displayString ?? String(localized: "Mode Key"))
+                    Text(modeKey?.displayString ?? "Mode Key")
                         .foregroundStyle(modeKey == nil ? .secondary : .primary)
                         .lineLimit(1)
                         .frame(minWidth: 64, alignment: .center)
                 }
                 .buttonStyle(.bordered)
-                .help(String(localized: "Change mode key for \(commandName)"))
+                .help("Change mode key for \(commandName)")
 
                 if modeKey != nil {
                     Button(action: onClear) {
-                        Label(String(localized: "Clear mode key for \(commandName)"), systemImage: "xmark.circle")
+                        Label("Clear mode key for \(commandName)", systemImage: "xmark.circle")
                             .labelStyle(.iconOnly)
                     }
                     .buttonStyle(.borderless)
-                    .help(String(localized: "Clear mode key for \(commandName)"))
+                    .help("Clear mode key for \(commandName)")
                 }
             }
         }

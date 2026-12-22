@@ -15,30 +15,49 @@ This guide is for contributors who want to understand OmniWM's internals. It is 
 
 ### SwiftPM Targets
 
-OmniWM is built with Swift Package Manager (the pinned Swift 6.5-dev snapshot, strict concurrency, language mode v6). There are twelve production targets, one test target, and one binary target, with a clear dependency graph:
+OmniWM is built with Swift Package Manager (the pinned Swift 6.6-dev snapshot, strict concurrency, language mode v6). The diagram shows how the default targets depend on one another. The script ARC audit also enables `ScriptARCRunner` and `ScriptARCCounters` through `OMNIWM_SCRIPT_ARC_DIRECTORY`.
 
 ```
 OmniWMApp                          (@main entry point)
 └── OmniWM                         (main library)
-    ├── OmniWMIPC                  (shared IPC models — zero dependencies)
+    ├── OmniWMAutomation           (typed commands, command and window-action forms)
+    ├── OmniWMIPC                  (IPC models and wire format)
+    │   └── OmniWMAutomation
     ├── OmniWMLayerCorners         (Objective-C native border-layer bridge)
     ├── OmniWMLauncherSPI          (Objective-C launcher integration bridge)
+    ├── OmniWMWiFiSPI              (Objective-C saved Wi-Fi network join bridge)
     ├── OmniWMAudioTap             (C gain renderer for per-app volume taps)
     ├── OmniWMScriptHost           (C++ Luau shell host)
     │   └── OmniWMLuau             (vendored Luau VM and compiler, MIT)
     ├── OmniWMMaterialColor        (C++ Material Color Utilities bridge for wallpaper palettes)
     ├── OmniWMShellCore            (noncopyable shell layout and diff core)
-    ├── TOML                       (swift-toml — the only third-party package)
+    ├── OmniWMCatalog              (Community package formats and verification)
+    ├── OmniWMMetadata             (literal Luau metadata reader)
+    │   └── OmniWMScriptHost
+    ├── TOML                       (swift-toml, read only by the one-time TOML import)
     └── GhosttyKit                 (binary xcframework)
 
 OmniWMNowPlaying                   (dynamic library loaded by the Now Playing adapter)
 
 OmniWMCtl                          (omniwmctl CLI)
+├── OmniWMAutomation
 └── OmniWMIPC
 
+OmniWMCatalogTool                  (omniwm-catalog CLI)
+├── OmniWMCatalog
+└── OmniWMMetadata
+
+OmniWMCatalogTests                 (Community catalog tests)
+├── OmniWM
+├── OmniWMCatalog
+└── OmniWMCatalogTool
+
 OmniWMTests                        (test target)
+├── LauncherCaptureFixture
 ├── OmniWM
 ├── OmniWMAudioTap
+├── OmniWMAutomation
+├── OmniWMCatalog
 ├── OmniWMCtl
 ├── OmniWMLayerCorners
 ├── OmniWMMaterialColor
@@ -48,19 +67,27 @@ OmniWMTests                        (test target)
 
 | Target | Purpose | Dependencies |
 |--------|---------|--------------|
-| `OmniWMIPC` | Shared IPC data models and wire format | None |
+| `GhosttyKit` | Binary framework for the Quake Terminal | None |
+| `OmniWMAutomation` | Typed commands, argument values, command and window-action forms, and workspace addressing | None |
+| `OmniWMIPC` | Shared IPC data models and wire format | OmniWMAutomation |
 | `OmniWMLayerCorners` | Objective-C bridge for native CALayer corner radii and rim properties | None |
 | `OmniWMLauncherSPI` | Objective-C bridge for launcher integration | None |
+| `OmniWMWiFiSPI` | Objective-C bridge that joins a saved personal Wi-Fi network without reading its password | None |
 | `OmniWMAudioTap` | C gain renderer for per-app volume process taps | None |
 | `OmniWMNowPlaying` | Objective-C dynamic library the Now Playing adapter loads to read and control media | None |
 | `OmniWMLuau` | Vendored Luau VM and compiler (MIT) | None |
 | `OmniWMScriptHost` | C++ Luau shell host: VM containment, CPU and memory budgets, the `ui` prelude, rendering and the wire format | OmniWMLuau |
+| `OmniWMMetadata` | Reads literal Luau manifests, form schemas and palettes | OmniWMScriptHost |
 | `OmniWMMaterialColor` | C++ Material Color Utilities bridge for wallpaper palettes | None |
 | `OmniWMShellCore` | Noncopyable layout and diff core for shell widget trees | None |
-| `OmniWMCtl` | CLI tool (`omniwmctl`) | OmniWMIPC |
-| `OmniWM` | Core window manager library | OmniWMIPC, OmniWMLayerCorners, OmniWMLauncherSPI, OmniWMAudioTap, OmniWMMaterialColor, OmniWMScriptHost, OmniWMShellCore, GhosttyKit, TOML, system frameworks |
+| `OmniWMCtl` | CLI tool (`omniwmctl`) | OmniWMAutomation, OmniWMIPC |
+| `OmniWMCatalog` | Community index, package formats and payload verification | None |
+| `OmniWMCatalogTool` | Builds, discovers and recovers Community catalogs (`omniwm-catalog`) | OmniWMCatalog, OmniWMMetadata |
+| `OmniWMCatalogTests` | Catalog integration and tooling tests | OmniWM, OmniWMCatalog, OmniWMCatalogTool |
+| `LauncherCaptureFixture` | Executable fixture for launcher tests | None |
+| `OmniWM` | Core window manager library | OmniWMAutomation, OmniWMIPC, OmniWMLayerCorners, OmniWMLauncherSPI, OmniWMWiFiSPI, OmniWMAudioTap, OmniWMMaterialColor, OmniWMScriptHost, OmniWMShellCore, GhosttyKit, OmniWMCatalog, OmniWMMetadata, TOML (swift-toml), system frameworks |
 | `OmniWMApp` | Executable wrapper with SwiftUI scene | OmniWM |
-| `OmniWMTests` | Test target (fixtures copied as a resource bundle) | OmniWM, OmniWMAudioTap, OmniWMCtl, OmniWMLayerCorners, OmniWMMaterialColor, OmniWMScriptHost, OmniWMShellCore |
+| `OmniWMTests` | Test target (fixtures copied as a resource bundle) | OmniWM, OmniWMAudioTap, OmniWMAutomation, OmniWMCatalog, LauncherCaptureFixture, OmniWMCtl, OmniWMLayerCorners, OmniWMMaterialColor, OmniWMScriptHost, OmniWMShellCore |
 
 ### Source Directory Map
 
@@ -94,11 +121,13 @@ Sources/
 │   │   │   ├── Niri/                Orientation-aware scrolling-container engine
 │   │   │   └── Dwindle/             Binary-partition layout engine
 │   │   ├── Animation/               Springs, cubic easing, deceleration, viewport motion, policy
-│   │   ├── Config/                  SettingsStore, TOML codec, runtime state, per-monitor settings
+│   │   ├── Config/                  SettingsStore, Luau document reader and writer, runtime state, per-monitor settings
 │   │   ├── Rules/                   Window rule engine and structural lookup tables
 │   │   ├── Input/                   Action catalog, bindings, Carbon hotkeys
 │   │   ├── Multitouch/              Raw multitouch frame source + gesture bindings
 │   │   ├── Monitor/                 Display detection, OutputId, restore assignments
+│   │   ├── AppTheming/              Palette-based theme generation and file updates
+│   │   ├── WindowSwitcher/          Window switcher state and navigation
 │   │   ├── Overview/                Expose-style workspace overview
 │   │   ├── Launcher/                App/file discovery, shell environments and saved-entry execution
 │   │   ├── Clipboard/               Clipboard history service/store/models
@@ -112,10 +141,14 @@ Sources/
 │   ├── QuakeTerminal/               Drop-down terminal, Ghostty, Kitty and foot integration
 │   └── UI/                          SwiftUI/AppKit settings, bars, palette, status, stats
 ├── OmniWMApp/                       @main entry + settings redirect
+├── OmniWMCatalog/                   Community package formats and verification
+├── OmniWMMetadata/                  Literal Luau manifests, forms and palettes
 ├── OmniWMCtl/                       CLI parser, IPC client, renderer, completion
+├── OmniWMAutomation/                Typed commands, argument values, command and window-action forms
 ├── OmniWMIPC/                       models, wire format, socket path, automation manifest
 ├── OmniWMLayerCorners/              Objective-C native border-layer bridge (1 .m + 1 header)
 ├── OmniWMLauncherSPI/               Objective-C launcher integration bridge
+├── OmniWMWiFiSPI/                   Objective-C saved Wi-Fi network join bridge
 ├── OmniWMAudioTap/                  C per-app volume gain renderer
 ├── OmniWMNowPlaying/                Objective-C Now Playing library
 ├── OmniWMLuau/                      Vendored Luau VM and compiler
@@ -126,9 +159,10 @@ Sources/
 
 ### External Dependencies
 
-OmniWM uses a single third-party Swift package, vendored Luau and Material Color Utilities sources, and system frameworks:
+OmniWM uses vendored Luau and Material Color Utilities sources, the local GhosttyKit framework, one Swift package, and system frameworks:
 
-- **`swift-toml`** — the only third-party Swift package; used by `Core/Config/SettingsTOMLCodec.swift` and `SettingsTOMLMigration.swift` to decode, encode, and migrate `settings.toml`.
+- **swift-toml**: pinned to the revision the TOML builds used (it bundles the C++ toml++ library). Only the one-time conversion of `settings.toml` and `shell/shell.toml` to Luau in `Core/Config/TOMLImport/` imports it.
+
 - **Key system frameworks**: AppKit/SwiftUI, Accessibility/ApplicationServices, Carbon/CoreHID, Core Graphics/Core Text/QuartzCore/ScreenCaptureKit, IOKit (including `hidsystem` and `pwr_mgt`), ServiceManagement, and os. The Luau shell's `ui.shader` compiles and draws Metal fragment shaders (`Core/Shell/ShellShader.swift`, `ShellShaderDrawer.swift`); MetalKit is link-time only, and the Ghostty surface reaches Metal through a `CAMetalLayer`.
 - **SkyLight**: a private Apple framework for low-latency window-server access, linked via `-framework SkyLight` and additionally `dlopen`/`dlsym`-loaded for SLS* symbols.
 - **CFPreferences**: Hidden Bar reads and updates the native per-app visibility data in the Control Center group preferences. The API is public; the stored data format is private to macOS.
@@ -143,15 +177,14 @@ make build                   # Ghostty preflight + arm64 Debug build
 make run                     # Build, sign, install, and switch to OmniWM Dev
 make format                  # Rewrite formatting with SwiftFormat
 make lint                    # Run SwiftLint
-make verify                  # format-check + lint + localization + arm64 Debug build
+make verify                  # format-check + lint + arm64 Debug build
 make check                   # Alias for `make verify`
-swift test                   # Default suite; live/private integration and measurement tests are opt-in
 ./Scripts/package-app.sh release true   # Checks, build, sign, notarize
 ```
 
 `make build` first runs `Scripts/ghostty-preflight.sh`, which fails the build unless the GhosttyKit archive named in
 `Scripts/build-metadata.env` exists, is arm64-only, and matches the pinned SHA-256. `make format`/`make lint` pin exact
-tool versions (SwiftFormat 0.64.4, SwiftLint 0.65.1) and fail fast on any other version. SwiftFormat's `fileHeader`
+tool versions (SwiftFormat 0.64.8, SwiftLint 0.65.1) and fail fast on any other version. SwiftFormat's `fileHeader`
 rule also inserts and enforces the two-line SPDX/GPL-2.0-only header that every Swift source and test file under
 `Sources/` and `Tests/` must carry; `Package.swift` is the exception, because its `swift-tools-version` directive
 must stay on line one.
@@ -159,7 +192,9 @@ must stay on line one.
 Live, private API and measurement tests compile only when `OMNIWM_LIVE_CHECKS` is set, so the default suite never skips them. CI compiles them without running them. Run the ones you need with a filter:
 
 ```sh
-OMNIWM_LIVE_CHECKS=1 swift test --arch arm64 --filter TabRailWindowServerLiveTests
+ghostty_library_dir="$(./Scripts/ghostty-preflight.sh print-library-dir)" &&
+  LIBRARY_PATH="$ghostty_library_dir${LIBRARY_PATH:+:$LIBRARY_PATH}" \
+  OMNIWM_LIVE_CHECKS=1 "${SWIFTLY_HOME_DIR:-$HOME/.swiftly}/bin/swift" test --arch arm64 --filter TabRailWindowServerLiveTests
 ```
 
 They cover private SkyLight integration, the native border compositor, Finder Quick Look placement (with a Quick Look window open), surface presentation measurements, live Overview previews, read-only WindowServer metadata, AX write metric latency, shell render speed, installed applications and shells, native Terminal and iTerm2 Launcher sessions, and rendered Settings captures. A few need an input and fail without it: `OMNIWM_TEST_NIX_APP` for the Nix app case, `OMNI_PROBE_OUT` for `ShellGlassProbeTests`, and `OMNIWM_STEP_RENDERS` or `OMNIWM_STEP_DASHBOARD_RENDERS` for the render exports.
@@ -168,7 +203,7 @@ The three slowest glass renderer sweeps (composition, premultiplication and rim 
 
 `make test-skylight-live` runs the focused SkyLight transaction test.
 
-Documentation-only changes use the [website checks](/developers/website/) without an app build or Swift tests. App runtime changes also require the full serial suite, and concurrency changes require the parallel suite; see [Verification](/developers/contributing/#verification).
+Documentation-only changes use the [website checks](/developers/website/) without an app build or Swift tests. For app runtime changes, run the [serial suite with the pinned tools and Ghostty library path](/developers/contributing/#6-verify-and-open-a-pull-request). For concurrency changes also run `make test-shards`, which runs serial XCTest shards concurrently. See [Verification](/developers/contributing/#verification).
 
 Use `make run` for normal development launches. It installs `~/Applications/OmniWM Dev.app` and opens it through
 LaunchServices with the fixed `com.barut.OmniWM.dev` identity and separate settings, state, and permissions.
@@ -178,7 +213,7 @@ optional local signing, and switching between copies. `swift run OmniWM` starts 
 Hidden Bar uses macOS per-app menu-bar visibility preferences. OmniWM keeps its native status item and a leading
 workspace-bar button available. Left-click either for OmniWM controls; right-click or Option-click to reveal hidden
 icons. The workspace-bar button follows the bar's orientation and opens controls on that display. When the workspace
-bar is visible, hidden icons reveal through the `hidden-bar` shell widget. Icons are captured from the native menu-hosting window, including MenuBarAgent-hosted items. Selecting an icon acquires its native menu and renders it through `hidden-bar-menu` beneath the icon while the strip stays open; items without a menu retain native activation. The native item is temporarily exposed during menu acquisition and interaction.
+bar is visible, hidden icons appear in the `hidden-bar` shell widget. Icons come from the native menu-hosting window, including MenuBarAgent-hosted items. The app’s Hidden Bar setting determines how a left click opens it. OmniWM temporarily reveals the selected item, reads its menu and renders it in `hidden-bar-menu` beneath the icon. A missing menu releases the reveal and shows a disabled **Unavailable** row. Native left clicks and right clicks go directly to the item.
 
 ---
 
@@ -226,22 +261,16 @@ snapshot are outside scope.
    `XDG_STATE_HOME` overrides, falling back to `~/.config/omniwm` and `~/.local/state/omniwm`. The fixed Dev bundle
    identity `com.barut.OmniWM.dev` selects `omniwm-dev` beneath the same base directories.
 2. **`RuntimeStateStore`** — JSON store for non-settings runtime state (`runtime-state.json`).
-3. **`SettingsStore`** — `@MainActor @Observable`, loaded from `settings.toml` in the resolved config directory.
-   `UserDefaults` is not used for settings; TOML is the single source of truth. `SettingsTOMLCodec` first reads the
-   raw TOML tree, version-gates it, applies each required schema migration in memory, then strictly decodes the current
-   canonical schema. A successful known-version upgrade secures the exact original bytes in a write-once pre-version
-   backup and atomically rewrites only the final canonical file; valid migrations never use invalid-file recovery
-   slots. An unsupported future version remains untouched and blocks settings writes. Structured configuration notices
-   cover startup, live reload, and save-time races through one
-   `SettingsStore` transition path, so diagnostics update only when the notice actually changes.
-4. **`HiddenBarController`** — per-app native menu-bar visibility and the hidden-icons panel.
-5. **`WMController`** — central coordinator (see [4.1](#41-wmcontroller--the-coordinator)); passed the clipboard-history directory.
-6. **`AppCLIManager`** and **`UpdateCoordinator`** — CLI exposure plus GitHub release polling/popup.
-7. **`FatalCapture.install` / `consumePending`** — configure the diagnostic context used by the explicit `fatal()` /
+3. **`TOMLImportLaunch`** converts a TOML-era `settings.toml` and `shell/shell.toml` to Luau once, when no Luau file exists yet, then creates the settings store. A failed settings conversion leaves the TOML file for the next launch and blocks settings writes until then.
+4. **`SettingsStore`** owns main-actor settings. `SettingsLuauDocument` evaluates `settings.luau` and its local helper files before bootstrap, including the language choice. `SettingsFilePersistence` observes those files. Valid external edits update the running settings. A failed reload keeps the last working values and reports the error. A Settings window edit patches the source in place, with confirmation before replacing a formula.
+5. **`HiddenBarController`** — per-app native menu-bar visibility and the hidden-icons panel.
+6. **`WMController`** — central coordinator (see [4.1](#41-wmcontroller--the-coordinator)); passed the clipboard-history directory.
+7. **`AppCLIManager`** and **`UpdateCoordinator`** — CLI exposure plus GitHub release polling/popup.
+8. **`FatalCapture.install` / `consumePending`** — configure the diagnostic context used by the explicit `fatal()` /
    `fatalOffMain()` shims and hand the newest pending `omniwm-crash-*.log` from the previous run to `WMController`.
-8. **`StatusBarController`** — menu-bar UI and manual update checks.
-9. **`IPCServer`** — started only if `ipcEnabled` is set.
-10. **Automatic update checks** — started after the rest of the core bootstrap succeeds.
+9. **`StatusBarController`** — menu-bar UI and manual update checks.
+10. **`IPCServer`** — started only if `ipcEnabled` is set.
+11. **Automatic update checks** — started after the rest of the core bootstrap succeeds.
 11. **Launch, Welcome and monitor-setup presentation** — starts monitor-readiness observation and plays
     `LaunchOverlayController` on the primary display the first time each version launches with animations enabled.
     When the overlay finishes or is skipped, `presentWelcomeIfNeeded` shows the first-run Welcome window and sets
@@ -399,7 +428,7 @@ Some apps (Ghostty, browsers) destroy and recreate windows during internal opera
 
 **Workspace placement:**
 
-`PlacementResolver` applies continuity before fresh placement: automatic readmission keeps the existing workspace, structural replacements keep their original workspace and identity, and unique persisted boot-restore matches retain restore authority. A valid workspace rule is the initial default only while that running app instance has no tracked window; explicit rule application can still move existing windows. Later tiled and parentless floating live creates use a pending managed-focus destination and the interaction workspace captured when the create event arrived before mode-specific native-Space, focus, and frame fallbacks. Finder Quick Look is the narrow exception: native-Space and same-process tiled-window spawn placement remain ahead of interaction so its macOS focus churn cannot redirect the preview. Contextless startup and full-rescan discovery remain conservative and frame-distributed.
+`PlacementResolver` applies continuity before fresh placement: automatic readmission keeps the existing workspace, structural replacements keep their original workspace and identity, and unique persisted restore matches retain restore authority. While `restoreReopenedAppWindows` is on, `PersistedRestoreCatalogStore` keeps the restore entry of each window OmniWM stops tracking, with its Niri column width and without a column slot or Dwindle tree placement. When its process terminates, entries closed within the preceding five seconds become claimable for two minutes while OmniWM runs and replace that bundle's older departed entries. When a departing window had reserved a boot entry with the same kind and title, that boot entry stops participating in semantic matches. Exact identity matches can still use it. Departures included in a saved catalog can still restore as boot entries after an OmniWM restart or reboot, even after the original two minutes have passed. With that setting on, a window's first hydration evaluation may also claim the sole boot or departed entry of its kind from another process even when the title differs, unless another running process of the same app tracks a window of that kind; later events only use identity and title matches. A window that the first-sighting fallback placed is not hydrated again; a window placed by a title match stays open to a later title match, as before. A claim made under a different title leaves the entry reserved for a window that later opens with the saved title. An identity match, from the same process and window when only OmniWM restarted, restores the exact column and tile slot. So does a boot entry matched by title after a reboot, unless the saved Niri column now holds a window that was not restored into it. Every other claim returns the window to its workspace and Niri column width as its own column; whenever the first-sighting fallback supplies the claim, of a departed entry or of a boot entry that identity and title could not match alone, Dwindle also uses normal insertion. A Dwindle tree rebuild for a restored arrival never tabs it with a window already in the tree that has left its saved tree path, or never had one; that arrival is inserted normally instead. A valid workspace rule is the initial default only while that running app instance has no tracked window; explicit rule application can still move existing windows. Later tiled and parentless floating live creates use a pending managed-focus destination and the interaction workspace captured when the create event arrived before mode-specific native-Space, focus, and frame fallbacks. Finder Quick Look is the narrow exception: native-Space and same-process tiled-window spawn placement remain ahead of interaction so its macOS focus churn cannot redirect the preview. Contextless startup and full-rescan discovery remain conservative and frame-distributed.
 
 ### 3.4 Stage 2 — WorldStore, the Single Writer
 
@@ -517,7 +546,8 @@ There is one deliberate exception to "all mutation goes through commit": **per-f
 
 **Exceptions, all explicitly bounded:**
 
-- **Per-app AX threads.** `AppAXContext` runs a dedicated `NSThread` + `CFRunLoop` per application for enumeration, frame batches, observer state, and queued retry raises. State pinned to the thread is wrapped in `ThreadGuardedValue` and checked against a `@TaskLocal appThreadToken`. `Thread.runInLoop` dispatches work to that thread and returns its result asynchronously, with a default 2-second deadline. This does not cover every AX operation: synchronous focus/control paths, including raises outside primary Niri navigation, still run on the main actor.
+- **Per-app AX threads.** `AppAXContext` runs a dedicated `NSThread` + `CFRunLoop` per application for enumeration, frame batches and observer state. State pinned to the thread is wrapped in `ThreadGuardedValue` and checked against a `@TaskLocal appThreadToken`. `Thread.runInLoop` dispatches work to that thread and returns its result asynchronously, with a default 2-second deadline. Retry raises check the window binding on that thread and call AX on a separate serial queue for the app so a slow raise leaves the frame thread free. Synchronous focus and control paths still run on the main actor.
+- **Pending frame writes.** On the main actor, `AppAXFrameMailbox` reuses pending slots by window ID. A newer request can replace a pending write while the app’s AX thread works on its own snapshot. The mailbox stores up to two results inline, uses an array for larger batches and delivers each submission’s results in request order.
 - **The intake buffer.** `EventIntake` holds its buffer in a `nonisolated OSAllocatedUnfairLock`, so `EventIntake.post(...)` is callable from any transport thread; the drain re-enters the main actor via `CFRunLoopPerformBlock` + `MainActor.assumeIsolated`.
 - **IPC actors.** `IPCApplicationBridge`, `IPCConnection`, `IPCEventBroker`, and `IPCConnectionRegistry` are Swift actors; they hop to `@MainActor` for any window-management work.
 - **Clipboard store.** `ClipboardHistoryStore` is a Swift actor; pasteboard reads happen on a utility `DispatchQueue`.
@@ -640,9 +670,9 @@ NiriRoot (per workspace)
 
 **Layout computation** lives in `NiriLayout.swift` (`calculateLayout(...) -> [WindowToken: CGRect]`). Monitor orientation selects the primary scroll axis and secondary window-distribution axis before frame calculation. **Constraint solving** is `NiriAxisSolver` in `NiriConstraintSolver.swift` — a pure 1-D solver distributing span across weighted windows while honoring min/max/fixed constraints, memoized in the engine's axis-solve cache.
 
-**File organization.** The core engine is split across `NiriLayoutEngine.swift` and focused `NiriLayoutEngine+*.swift` extensions, with navigation in `NiriNavigation.swift`, the node tree in `NiriNode.swift`, viewport math in `ViewportState.swift` and its extensions, and overlays for interactive move/resize, drag ghost, and swap targets. Tabbed Niri columns and grouped Dwindle tiles share the surface-layer `TabRailManager`.
+**File organization.** The core engine is split across `NiriLayoutEngine.swift` and focused `NiriLayoutEngine+*.swift` extensions, with navigation in `NiriNavigation.swift`, the node tree in `NiriNode.swift`, viewport math in `ViewportState.swift` and its extensions, and live moves in the `NiriLayoutEngine+Live*.swift` extensions. Tabbed Niri columns and grouped Dwindle tiles share the surface-layer `TabRailManager`.
 
-**Interactive move/resize.** Desktop moves start when one configured non-Shift modifier chord, with or without Shift, is held at mouse-down. The chord defaults to Option, and Off leaves modified drags entirely to applications. Mouse moves in both layouts choose swap or insertion from the drop position through `WindowMoveGeometry`: the central 40% of the target swaps and the nearest edge inserts on that side. Niri maps primary-axis edges to a new column and cross-axis edges to the target column's stack, and re-evaluates the release position before applying the change. Niri uses these drop targets for trackpad moves and native title-bar drags on the same display. A direct touchscreen title-bar drag moves the window past the touched column on the strip. If the finger stays over the source window or a gap, dragging at least 64 points along the strip moves it one column in that direction. Dragging a Niri window corner with the primary button or one finger directly on the touchscreen starts an interactive resize. A mouse release on another display is classified by `MouseEventHandler.classifyMoveLocation`, planned and validated by `WMController.crossDisplayDropPlan` (target slot, destination constraints), and committed as one `cross_display_drop` world event through both engines' cross-workspace transfer helpers. `DragGhostController` captures a ScreenCaptureKit thumbnail shown as a translucent ghost and `SwapTargetOverlay` highlights the drop target. Edge-dragging resizes the container on the primary axis and the selected window on the secondary axis. Each interaction captures its orientation at begin and keeps that axis ownership through update and completion.
+**Interactive move/resize.** Niri trackpad moves use the title-bar drag’s live column rearrangement and settlement. The gesture carries the actual window at a virtual point clamped to the starting display and records one Undo step for a layout change. A native drag can also cross displays through the existing transfer owners. Edge-dragging resizes the container on the primary axis and the selected window on the secondary axis. OmniWM also supports direct touchscreen dragging and corner resizing.
 
 ### 4.4 Dwindle Layout Engine (BSP)
 
@@ -679,7 +709,7 @@ enum DwindleNodeKind {
 
 Each leaf owns one stable tile containing an ordered member list and one active member. Singleton-to-neighbor joins preserve the destination tile identity; extraction removes only the active member while preserving the remaining group identity and per-member fullscreen state. `DwindleLayoutEngine` owns these tree/tile mutations, while `DwindleLayoutHandler` owns hidden-member reveal, rollback, and verified focus completion. Group rails are derived through `WorldView` and applied by the shared `TabRailManager`. Overview caches every eligible group member for search and projects one preview into the canonical group content frame; tab controls change only the preview until dismissal activates the selected member through the existing Dwindle handler.
 
-`DwindleLayoutEngine.calculateLayout(for:screen:) -> [WindowToken: CGRect]`. **Smart split** (`planSplit`) chooses orientation from the available rectangle's slope vs. aspect; **preselection** lets the user direct where the next window inserts. The engine also supports resize/balance/whole-tile swap/toggle-orientation/toggle-fullscreen, grouped-member reorder, and geometric-neighbor navigation. Modifier-drag chooses swapping or insertion from the current drop position within the same workspace, without requiring Shift. A target is a tile with an optional direction, an outer workspace edge, or an internal split boundary. The central 40% of a tile's width and height selects swapping and previews the whole tile; the surrounding regions select directional insertion and preview half the tile. The controller supplies the current working frame, so workspace-edge targets respect display insets and take precedence in an edge band capped at 24 points or 10% of the frame's shorter side, after at least 10 points of pointer travel. Release re-evaluates the target and records the resulting operation before requesting relayout. Insertion detaches the source tile, collapses its old split, and either splits the target leaf or wraps the remaining tree in a new root split. Both use a 50:50 ratio subject to the existing minimum-size projection. Edge insertion preserves the remaining tree's internal split ratios and seeds affected tiles from their presented frames for animation continuity. Group membership, constraints, and preselection are preserved. Cross-display drops move whole tiles unless `gestures.dwindleGroupDragAcrossDisplays` is `window`; a group entering Niri becomes one tabbed column. Multi-finger moves remain swap-only. Internal-boundary hit testing walks the presented visible tree once, checks child dividers before their enclosing split within a band capped at 12 points per side, and requires at least 10 points of pointer travel. Each branch must retain a visible tile besides the source. On release, the source is detached and inserted before the second branch through a new equal split, preserving the original divider ratio and both retained subtrees' internal ratios. If source removal promotes the target split, insertion resolves through its surviving parent. Previewing leaves the tree untouched; removing a window from the workspace or invalidating the target cancels the interaction. Like Niri it is a plain `final class`, AX-free, mutation-gated by `WorldStore`.
+`DwindleLayoutEngine.calculateLayout(for:screen:) -> [WindowToken: CGRect]`. **Smart split** (`planSplit`) chooses orientation from the available rectangle's slope vs. aspect; **preselection** lets the user direct where the next window inserts. The engine also supports resize/balance/whole-tile swap/toggle-orientation/toggle-fullscreen, grouped-member reorder, and geometric-neighbor navigation. A live drag can target a tile, an outer workspace edge, or an internal split boundary. The middle of a tile selects swapping and the surrounding regions select directional insertion. The controller supplies the current working frame, so workspace-edge targets respect display insets and take precedence in an edge band capped at 24 points or 10% of the frame's shorter side, after at least 10 points of pointer travel. Each accepted placement rearranges the tree and requests relayout while the drag continues. Insertion detaches the source tile, collapses its old split, and either splits the target leaf or wraps the remaining tree in a new root split. Both use a 50:50 ratio subject to the existing minimum-size projection. Edge insertion preserves the remaining tree's internal split ratios and seeds affected tiles from their presented frames for animation continuity. Group membership, constraints, and preselection are preserved. Cross-display drops move whole tiles unless `gestures.dwindleGroupDragAcrossDisplays` is `window`; a group entering Niri becomes one tabbed column. The trackpad carries the whole tile. Its frame follows the fingers within the accepted region. Lift settles from the last carried frame and records one Undo step for a changed layout. After at least 10 points of travel, internal-boundary hit testing checks child dividers before their enclosing split within a band capped at 12 points per side. Each branch must retain a visible tile besides the source. On a divider insertion, the source is detached and inserted before the second branch through a new equal split, preserving the original divider ratio and both retained subtrees' internal ratios. If source removal promotes the target split, insertion resolves through its surviving parent. Removing the dragged window or invalidating its target cancels the interaction. Like Niri it is a plain `final class`, AX-free, mutation-gated by `WorldStore`.
 
 ### 4.5 Focus Lifecycle
 
@@ -703,8 +733,9 @@ Focus management is split across several objects (there is no single coordinator
        activateApp + focusSpecificWindow + raiseWindow sequence;
      - focus-follows-mouse uses the focus-only applicator without an explicit
        public app activation or AX raise unless focus.raiseOnMouseFocus is enabled.
-   Primary-axis Niri retry raises run on the app AX worker, then re-enter focus
-   verification only while the exact request and window identity remain current.
+   A primary-axis Niri retry raise waits for the submitted focus, checks the
+   window binding on the AX thread and runs on the app's serial raise queue.
+   It re-enters focus verification only while the request and identity remain current.
 5. macOS emits an AX focused-window-changed echo → posted into EventIntake.
 6. FactResolver gathers the focused-window fact off-main, re-enters the intake.
 7. AXEventHandler.handleActivationFactsResolved:
@@ -724,7 +755,7 @@ Managed origins merge with `keyboardOrProgrammatic > pointerHover > focusFollows
 
 Focus-follows-mouse has two effects. The generated default is `focus.raiseOnMouseFocus = false`; in that mode OmniWM omits `NSRunningApplication.activate`, `kAXRaiseAction`, and explicit SkyLight ordering. The private specific-window primitive still establishes keyboard routing through `_SLPSSetFrontProcessWithOptions`, so focus without raise is a best-effort ordering contract: macOS or the client may activate or reorder itself. With `raiseOnMouseFocus = true`, OmniWM uses the existing full-fronting sequence, except that a tiled target overlapped from the front by a visible managed floating window takes the focus-only path; `WMController.shouldRaiseManagedFocus` rechecks the live WindowServer order at each retry, same-app handoff, and retried system-modal confirmation. Both effects pass through the same hidden-app, lock-screen, and focus-policy gates.
 
-Focus-only switching between key windows inside one application requires a staged private handoff. OmniWM deactivates the source key window, schedules the target activation phase on the existing `DeadlineWheel` after a fixed 40 ms internal gap, and begins the normal 100 ms confirmation interval only after that phase runs. A handoff started by a confirmation retry retains retry-origin fact verification after activation, while the 40 ms phase itself does not consume retry budget. The gap is neither a pointer dwell preference nor a blocking sleep. If focus-follows-mouse is disabled or the pointer target becomes stale during the gap, OmniWM restores the source only while the handoff still owns focus; an external, modal, or lock-screen takeover is abandoned without restoration to avoid stealing focus. Cancellation retires the deadline and pending world request. Disabling focus-follows-mouse cancels only when the merged origin remains exactly `focusFollowsMouse`, while a stronger merged origin continues.
+Focus-only switching between key windows inside one application requires a staged private handoff. OmniWM deactivates the source key window, schedules target activation on the `DeadlineWheel` after 20 ms on `main`, and starts the normal 100 ms confirmation interval after that phase runs. A confirmation retry preserves its fact verification after activation. The handoff delay itself uses no retry budget. If focus-follows-mouse is disabled or the pointer target becomes stale during the gap, OmniWM restores the source only while the handoff still owns focus. An external, modal, or lock-screen takeover cancels the handoff without restoring focus. Cancellation retires the deadline and pending world request. Disabling focus-follows-mouse cancels only when the merged origin remains exactly `focusFollowsMouse`, while a stronger merged origin continues.
 
 `FocusPolicyEngine` (`Core/Reconcile/`) is a separate concern: time-bounded `FocusPolicyLease`s that suppress focus-follows-mouse during menus and app-switch transitions, scheduled on the same `DeadlineWheel`.
 
@@ -872,7 +903,7 @@ IPCClient ──── Unix socket ────► IPCConnection (actor, per cli
 
 **Directory:** `Sources/OmniWM/Core/Ax/`
 
-**Per-app threading.** `AXManager` keeps an `AppAXContext` per process. Each context spins a dedicated `NSThread`/`CFRunLoop` for enumeration, frame batches, queued retry raises, and AX observers (window destroy/miniaturize + focused-window-changed). Per-thread state is pinned with `ThreadGuardedValue` against a `@TaskLocal appThreadToken`. Synchronous focus/control operations remain a separate main-actor boundary; the workers do not own every AX call.
+**Per-app threading.** `AXManager` keeps an `AppAXContext` per process. Each context spins a dedicated `NSThread`/`CFRunLoop` for enumeration, frame batches and AX observers (window destroy/miniaturize + focused-window-changed). Per-thread state is pinned with `ThreadGuardedValue` against a `@TaskLocal appThreadToken`. Each context runs retry raises on its own serial queue after checking the binding on the AX thread. Synchronous focus and control operations remain on the main actor.
 
 **Frame application.** `AXManager.applyFramesParallel` (still the live entry point — "parallel" refers to the per-app *thread* fan-out, not GCD) coalesces requests per pid and dispatches one `setFramesBatch` to each app's thread. The verification and retry bookkeeping lives in **`AXFrameApplicationLedger`**:
 
@@ -912,17 +943,17 @@ When management is suspended, `NativeFullscreenPlaceholderManager` retains one n
 
 `SurfaceDerivation.derive(world:)` is a pure transform `WorldView → DesiredSurfaceScene`. The border-eligibility gate in `deriveBorder` starts from `borderFocusToken`, resolves that projection back to a live managed entry, and retains the existing visibility, suppression, system-modal, layout-fullscreen, and native-fullscreen-transition checks. Unrelated fullscreen records no longer suppress borders or focus recovery on other workspaces.
 
-**The focus border** is a derived surface applied by `BorderSurfaceApplier`. `BorderWindow` drives one persistent `BorderLayerPanel`: a transparent, nonactivating `NSPanel` with disabled implicit animations. Solid borders use a native Core Animation rim with independent corner radii. The panel keeps AppKit's window identity for Spaces and Mission Control, hosts its layers in its own `CAContext`, and is placed only through WindowServer, so AppKit's frame adjustments and move handling are switched off for it. It orders directly above the exact target through the WindowManagement action AppKit itself uses, staying below the target until a corner sample exists or sampling gives up, and below an edge picture. Target-level metadata is queried asynchronously and accepted only when both PID and WID match; until then, the border uses that same target's cached level or level 0. A failed lookup permits one later border-only retry.
+**The focus border** is a derived surface applied by `BorderSurfaceApplier`. `BorderWindow` drives one persistent `BorderLayerPanel`: a transparent, nonactivating `NSPanel` with disabled implicit animations. On macOS 27 and later, solid borders use a native Core Animation rim with independent corner radii. On macOS 26, where the rim does not follow the window's corners, and whenever the private rim API is missing, they are drawn with the gradient border's ring mask in the plain border color. The panel keeps AppKit's window identity for Spaces and Mission Control, hosts its layers in its own `CAContext`, and is placed only through WindowServer, so AppKit's frame adjustments and move handling are switched off for it. It orders directly above the exact target through the WindowManagement action AppKit itself uses, staying below the target until a corner sample exists or sampling gives up, and below an edge picture. Target-level metadata is queried asynchronously and accepted only when both PID and WID match; until then, the border uses that same target's cached level or level 0. A failed lookup permits one later border-only retry.
 
 The target frame is rounded once to physical pixels. Border width expands the exterior ring and sets minimum layout clearance. Corner sampling is deferred until the workspace has no viewport motion and the target has no pending AX frame write; animation ticks reuse cached or default radii. `targetFrameOnScreen` records the rounded target while `frameOnScreen` reports the expanded overlay surface. The surface is registered with `SurfaceCoordinator` and excluded from the screenshot window picker through `IgnoreForScreencaptureWindowSelection`; full-screen captures and screen recording still include it.
 
-Optional gradients replace the visible solid rim with an even-odd ring mask. An all-square target retains square outer corners; other targets expand each sampled radius by the border width. Optional glow uses retained, rounded stroked bands beneath the border and inherits its solid color or gradient endpoints unless an explicit glow color is set. Glow padding expands only the overlay surface. `MouseEventHandler` tests the target frame expanded by border width, excluding the target interior, so glow does not enlarge the resize hit zone. A shared effect container carries the fractional offset inside the integral panel; translation repositions it without rebuilding paths.
+Optional gradients replace the visible solid rim with an even-odd ring mask, the same mask a solid border uses when the rim is not. An all-square target retains square outer corners; other targets expand each sampled radius by the border width. Optional glow uses retained, rounded stroked bands beneath the border and inherits its solid color or gradient endpoints unless an explicit glow color is set. Glow padding expands only the overlay surface. `MouseEventHandler` tests the target frame expanded by border width, excluding the target interior, so glow does not enlarge the resize hit zone. A shared effect container carries the fractional offset inside the integral panel; translation repositions it without rebuilding paths.
 
 `BorderSettings` owns optional gradient, glow, and dark-color values. Each absent dark endpoint inherits its corresponding light color independently, and the settings UI can reset optional overrides. `WMController` caches the resolved effective appearance at initialization, after an appearance setting is applied, and on effective-appearance notifications. `WorldView` passes that value into `BorderConfig`; animation ticks perform no AppKit appearance lookup. Style-only settings changes schedule border-only reconciliation.
 
 **`SurfaceCoordinator`** (a `.shared` singleton) is the registry of OmniWM-owned surfaces, backed by `SurfaceScene`. Beyond "exclude from tiling" it answers hit-testing (`containsInteractive`), ScreenCaptureKit capture-eligibility (`isCaptureEligible`), and focus-recovery suppression (`hasFrontmostSuppressingWindow`). The vocabulary lives in `SurfaceScene.swift`: `SurfaceKind` (`border`, `parkingEdgeMask`, `workspaceBar`, `overview`, `nativeFullscreenPlaceholder`, `tabRail`, `dragGhost`, `utility`, `quake`, `launchOverlay`, `secureInputIndicator`, `hiddenBarPanel`), `HitTestPolicy`, `CapturePolicy`, and `SurfacePolicy` (which bundles them plus `suppressesManagedFocusRecovery`). `OwnedWindowRegistry` (in `App/`) is now a thin facade over `SurfaceCoordinator.shared`.
 
-Owned surfaces stay outside window management: the AX admission path refuses any window in the registry (`.ownedWindow`). The one exception is the Settings window. `ShellAppWindowManager.showSettingsWindow` admits it as a hosted `.main` window with `admitsFloating`, so it enters the world as a managed floating window on the active workspace, under OmniWM's own bundle identifier. It stays registered as an owned surface, but with `suppressesManagedFocusRecovery` turned off, and own-process activations while it is the focus target are left to `ShellAppWindowManager.windowDidBecomeKey`. If Settings opens before services start, it stays unmanaged until `startServices` admits it on the workspace that was active when it was shown, switching to that workspace when Settings is the key window. Every other OmniWM window (palette, Welcome, Sponsors, updates, panels) remains unmanaged.
+Owned surfaces stay outside window management: the AX admission path refuses any window in the registry (`.ownedWindow`). The one exception is the Settings window. `ShellAppWindowManager.showSettingsWindow` admits it as a hosted `.main` window on the active workspace under OmniWM's own bundle identifier. Settings floats by default. With `general.tileSettingsWindow` enabled, admission skips floating placement and geometry registration. It stays registered as an owned surface, but with `suppressesManagedFocusRecovery` turned off, and own-process activations while it is the focus target are left to `ShellAppWindowManager.windowDidBecomeKey`. If Settings opens before services start, it stays unmanaged until `startServices` admits it on the workspace that was active when it was shown, switching to that workspace when Settings is the key window. Every other OmniWM window (palette, Welcome, Sponsors, updates, panels) remains unmanaged.
 
 ### 4.12 Animation System
 
@@ -997,7 +1028,7 @@ LauncherExecution.run(entry)
 Command text uses the selected shell's syntax. Script/executable arguments remain separate array elements.
 The built-in route requires the Ghostty Quake provider; external Terminal/iTerm2 control may require Automation
 permission. These user-started native commands are outside OmniShell widget HTTP consent and provider trust.
-Saved entries/defaults belong to `[launcher]` in `settings.toml`; see the [settings reference](/config/settings-reference/#launcher).
+Saved entries/defaults belong to `launcher` in `settings.luau`; see the [settings reference](/config/settings-reference/#launcher).
 
 ### 4.16 OmniShell
 
@@ -1024,7 +1055,7 @@ main-actor AppKit host. Native animation and gesture tracking do not require a L
 Source replacement retires the affected package or component generation, cancels its services and rejects late
 completions. Durable data lives in `ShellStore` and `ShellResourceStore`, outside the editable configuration.
 
-Declarations and approval have separate owners. A root/bar `settings.toml` or component manifest declares hosts;
+Declarations and approval have separate owners. A root/bar `settings.luau` or component manifest declares hosts;
 `ShellNetworkPermissions` applies user decisions and managed policy to HTTP requests and redirects.
 `ShellWidgetHost+Permissions` collects package approval requests and prunes them against current declarations.
 `ShellPermissionPrompts` observes that host, queues native prompts and passes choices to `ShellPermissionSettings`
@@ -1071,7 +1102,7 @@ EventInterpreter.handleIntakeEvent → CommandHandler.handleHotkeyInvocation
     v
 WMController.performWindowFronting                        [STAGE 3 — effector]
     │  activateApp + focusSpecificWindow; primary Niri navigation omits initial AXRaise
-    │  retry raises run on the app AX worker before exact-request verification
+    │  the app AX worker checks the binding before a retry raise on its own queue
     v
 macOS emits AX focused-window-changed echo
     │  AppAXContext observer → EventIntake.post(.axFocusedWindowChanged)
@@ -1148,6 +1179,8 @@ ExternalCommandResult → IPCResponse { ok: true } → NDJSON → client
 CLIRenderer displays the result
 ```
 
+`OmniWMAutomation` owns the command forms and typed commands, the window-action names and forms, and workspace addressing. The Flex parser builds commands from it directly, Core lowers them to hotkey actions, and the `init.luau` definitions are generated from its forms. `OmniWMIPC` wraps the same values in the request envelope and owns the wire keys, the CLI descriptions and the JSON form of a workspace target.
+
 ---
 
 ## 6. Common Contribution Patterns
@@ -1171,7 +1204,7 @@ CLIRenderer displays the result
 1. Add the property to its `Core/Config/` domain owner, such as `FocusSettings` or `NiriSettings`, with defaults, `onChange`, and export/apply mapping. `SettingsStore` owns these domains and connects their changes to `scheduleSave()`; add a direct store property only for settings owned there.
 2. Wire runtime behavior in `WMController.applyPersistedSettings()` or the consuming handler.
 3. Add UI under `Sources/OmniWM/UI/`.
-4. Thread it through the relevant `SettingsExport.swift` / `SettingsExport+*.swift` model and `CanonicalTOMLConfig.swift` mapping. `SettingsTOMLCodec` handles encoding/decoding, while `SettingsFilePersistence` owns file access, observation, save scheduling, and configuration notices. Verify that the setting survives a TOML round trip. Operational/runtime state (updater status, restore catalog, palette mode, Quake custom frame, issue draft/walkthrough, and monitor-setup status) belongs in `RuntimeStateStore` (`runtime-state.json`), not the TOML.
+4. Map it in the settings export, file model, controls and generated settings definitions. Verify loading and saving through `SettingsLuauDocument`. `SettingsFilePersistence` owns file access, observation and save notices. Operational state, including updater status, restore catalogs, palette mode and the Quake custom frame, belongs in `RuntimeStateStore` (`runtime-state.json`).
 
 ### 6.4 Modifying Layout Behavior
 

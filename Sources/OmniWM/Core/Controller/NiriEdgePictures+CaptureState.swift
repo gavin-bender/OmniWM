@@ -21,9 +21,12 @@ extension WMController {
                 niriEngine?.edgePicturesAvailable = granted
             }
             let workspaces = Set(workspaceManager.monitors.compactMap { monitor -> WorkspaceDescriptor.ID? in
-                guard settings.monitors.effectiveOrientation(for: monitor) == .vertical,
-                      let workspaceId = workspaceManager.activeWorkspaceOrFirst(on: monitor.id)?.id,
-                      workspaceManager.activeLayoutKind(for: workspaceId) == .niri else { return nil }
+                guard settings.monitors.effectiveOrientation(for: monitor) == .vertical
+                    || settings.niri.showSharedEdgePreviews
+                else { return nil }
+                guard let workspaceId = workspaceManager.activeWorkspaceOrFirst(on: monitor.id)?.id,
+                      workspaceManager.activeLayoutKind(for: workspaceId) == .niri
+                else { return nil }
                 return workspaceId
             })
             guard !workspaces.isEmpty else { return }

@@ -39,7 +39,7 @@ struct AppearanceSettingsPage: View {
             }
             .id("Icon style")
             SettingsCaption(
-                localized: "Tinted uses the selected desktop theme’s accent. Untinted uses light icons in Light mode and dark icons in Dark mode."
+                "Tinted uses the selected desktop theme’s accent. Untinted uses light icons in Light mode and dark icons in Dark mode."
             )
             if settings.appTheming.values.systemColors.icons,
                case let .failed(message) = controller.desktopThemeSystemColors.results[.icons]
@@ -80,20 +80,37 @@ struct AppearanceSettingsPage: View {
                 controller.surfaceReconciler.noteWorldChanged()
             }
             Section("Appearance") {
+                Picker("Tab Rails", selection: Binding(
+                    get: { settings.tabRailMode },
+                    set: { controller.setTabRailMode($0) }
+                )) {
+                    Text("Beside Windows").tag(TabRailMode.reserved)
+                    Text("Over Windows").tag(TabRailMode.overlay)
+                    Text("Hidden").tag(TabRailMode.hidden)
+                }
+                .id("Tab Rails")
+                .settingsField(.appearanceTabRailMode)
+                SettingsCaption(
+                    "Over Windows and Hidden give grouped windows the rail’s width. Applies to Niri and Dwindle."
+                )
+
                 Toggle("Show app icons in tab rails", isOn: Binding(
                     get: { settings.tabRailAppIcons },
                     set: { controller.setTabRailAppIcons($0) }
                 ))
                 .id("Show app icons in tab rails")
-                SettingsCaption(localized: "Replaces compact markers with app icons. Applies to Niri and Dwindle.")
+                .disabled(settings.tabRailMode == .hidden)
+                .settingsField(.appearanceTabRailAppIcons)
+                SettingsCaption("Replaces compact markers with app icons. Applies to Niri and Dwindle.")
 
                 Toggle("Enable Animations", isOn: animationsEnabled)
                     .id("Enable Animations")
                     .disabled(controller.motionPolicy.systemReducesMotion)
+                    .settingsField(.generalAnimationsEnabled)
                 SettingsCaption(
                     controller.motionPolicy.systemReducesMotion
-                        ? String(localized: "Off while macOS Reduce Motion is on.")
-                        : String(localized: "Turns OmniWM-authored animations on or off live without relaunching.")
+                        ? "Off while macOS Reduce Motion is on."
+                        : "Turns OmniWM-authored animations on or off live without relaunching."
                 )
 
                 Picker("Screen capture", selection: $settings.previewCaptureMode) {
@@ -102,7 +119,7 @@ struct AppearanceSettingsPage: View {
                     Text("Live capture").tag(PreviewCaptureMode.continuous)
                 }
                 .id("Screen capture")
-                SettingsCaption(localized: "Relaunch to apply. Wallpaper only samples the main wallpaper at launch and on palette scheme changes with existing permission. Never also skips that sample. Both use live parked windows where available and icons elsewhere. Live capture restores all screen-based previews.")
+                SettingsCaption("Relaunch to apply. Wallpaper only samples the main wallpaper at launch and on palette scheme changes with existing permission. Never also skips that sample. Both use live parked windows where available and icons elsewhere. Live capture restores all screen-based previews.")
 
                 Toggle("Capture-Free Workspace Swipes", isOn: Binding(
                     get: { settings.usesLiveWorkspaceSwipes },
@@ -111,40 +128,50 @@ struct AppearanceSettingsPage: View {
                     .id("Capture-Free Workspace Swipes")
                     .disabled(PreviewCaptureMode.requiresLiveSwipes)
                 SettingsCaption(
-                    localized: "Drag to move live windows. Quick or repeated swipes switch on release. With a compatible yabai-sb Dock service, vertical swipes and horizontal column drags use the compositor."
+                    "Drag to move live windows. Quick or repeated swipes switch on release. With a compatible yabai-sb Dock service, vertical swipes and horizontal column drags use the compositor."
                 )
 
                 Toggle("Slide Workspace Switches", isOn: $settings.slideWorkspaceSwitches)
                     .id("Slide Workspace Switches")
                     .disabled(!controller.motionPolicy.animationsEnabled)
+                    .settingsField(.generalSlideWorkspaceSwitches)
                 SettingsCaption(
-                    localized: "Animate workspace shortcuts using the same transition as a swipe. Enable Capture-Free Workspace Swipes to move live windows without Screen Recording."
+                    "Animate workspace shortcuts using the same transition as a swipe. Enable Capture-Free Workspace Swipes to move live windows without Screen Recording."
                 )
 
                 Toggle("Slide switches from menu bar clicks", isOn: $settings.slideWorkspaceSwitchesFromMenuBar)
                     .id("Slide switches from menu bar clicks")
                     .disabled(!controller.motionPolicy.animationsEnabled)
                 SettingsCaption(
-                    localized: "Animate workspace switches when you click a workspace or app icon in the menu bar."
+                    "Animate workspace switches when you click a workspace or app icon in the menu bar."
                 )
 
+                Picker("Slide Direction", selection: $settings.workspaceSlideDirection) {
+                    ForEach(WorkspaceSlideDirection.allCases) { direction in
+                        Text(direction.displayName).tag(direction)
+                    }
+                }
+                .id("Slide Direction")
+                .disabled(!controller.motionPolicy.animationsEnabled || !settings.slideWorkspaceSwitches)
+                .settingsField(.generalWorkspaceSlideDirection)
+                SettingsCaption("Applies to the switches above. Trackpad swipes follow your fingers.")
+
                 SettingsSliderRow(
-                    label: String(localized: "Tiling Animation Speed"),
+                    field: .init(.generalAnimationSpeed),
+                    label: "Tiling Animation Speed",
                     value: Binding(
                         get: { controller.motionPolicy.animationSpeed },
                         set: { controller.setAnimationSpeed($0) }
                     ),
                     range: AnimationSpeed.range,
                     step: 0.25,
-                    valueText: String(
-                        localized: "\(controller.motionPolicy.animationSpeed.formatted(.number.precision(.fractionLength(0 ... 2))))×"
-                    ),
+                    valueText: "\(controller.motionPolicy.animationSpeed.formatted(.number.precision(.fractionLength(0 ... 2))))×",
                     resetAction: { controller.setAnimationSpeed(SettingsExport.defaults().animationSpeed) }
                 )
                 .id("Tiling Animation Speed")
                 .disabled(!controller.motionPolicy.animationsEnabled)
                 SettingsCaption(
-                    localized: "1× is the default. Higher values make window and workspace transitions faster."
+                    "1× is the default. Higher values make window and workspace transitions faster."
                 )
 
                 AppWindowCornerSettings(preferences: windowCornerPreferences)

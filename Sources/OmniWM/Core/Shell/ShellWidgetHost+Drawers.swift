@@ -3,7 +3,6 @@
 
 import AppKit
 import Foundation
-import OmniWMIPC
 import OmniWMScriptHost
 
 extension ShellWidgetHost {
@@ -18,49 +17,10 @@ extension ShellWidgetHost {
             .sorted()
     }
 
-    var widgetReport: IPCShellWidgetsQueryResult {
-        IPCShellWidgetsQueryResult(
-            profile: config.profile,
-            widgets: widgets.values.sorted { $0.name < $1.name }.map { state in
-                let failure = state.lastFailure ?? state.fallback
-                return IPCShellWidget(
-                    name: state.name,
-                    source: state.sourceURL.path,
-                    state: state.lastFailure != nil ? "failed" : state.package == nil ? "loading"
-                        : state.fallback != nil ? "fallback" : "loaded",
-                    error: failure?.message,
-                    placements: placements(of: state)
-                )
-            },
-            problems: configProblems
-        )
-    }
-
-    private func placements(of state: WidgetState) -> [String] {
-        [
-            config.barLane(of: state.name)?.rawValue,
-            config.hiddenBarWidget == state.name ? "hidden bar" : nil,
-            config.systemStatsWidget == state.name ? "system stats" : nil,
-            allowsIsland && config.island?.root == state.name ? "island" : nil
-        ].compactMap(\.self) + drawers.filter { $0.widgets.contains(state.name) }.map { "drawer \($0.id)" }
-    }
-
-    func publishToggleNames(forceWidgetReport: Bool = false) {
-        let names = toggleNames
-        if names != publishedToggleNames {
-            publishedToggleNames = names
-            onToggleNamesChange?()
-        }
-        let report = widgetReport
-        if report != publishedReport || forceWidgetReport {
-            publishedReport = report
-            onWidgetsChange?()
-        }
-    }
-
     func trigger(_ widget: String, name: String, value: String?) -> Bool {
-        guard let state = widgets[widget], state.package != nil, state.declaration.hasTrigger else { return false }
-        state.mailbox?.yield(.trigger(name: name, value: value))
+        guard let state = widgets[widget], state.package != nil, state.declaration.hasTrigger,
+              let mailbox = state.mailbox, case .enqueued = mailbox.yield(.trigger(name: name, value: value))
+        else { return false }
         return true
     }
 
@@ -82,10 +42,10 @@ extension ShellWidgetHost {
         return ShellEdgeHover.Open(drawer: spec, region: drawer.holdRegion)
     }
 
-    func toggle(_ name: String, on monitor: Monitor.ID) -> Bool {
+    func toggle(_ name: String, on monitor: Monitor.ID, from click: () -> ShellPopoutOrigin? = { nil }) -> Bool {
         if toggleDrawer(name, on: monitor) { return true }
         guard config.island?.root == name, widgets[name]?.declaration.hasPopout == false else {
-            return togglePopout(of: name, on: monitor)
+            return togglePopout(of: name, on: monitor, from: click)
         }
         return toggleIsland(on: monitor)
     }
@@ -100,7 +60,7 @@ extension ShellWidgetHost {
         closeDrawer()
         if spec.island { return openIslandDrawer(id, on: monitor) }
         let members = spec.widgets.compactMap { name -> (state: WidgetState, key: ShellBarKey)? in
-            guard let state = widgets[name], state.package != nil else { return nil }
+            guard let state = widgets[name], state.package != nil, !state.isBarComponent else { return nil }
             let key = state.instances.keys.first { $0.monitor == monitor && bars[$0] != nil } ?? ShellBarKey(
                 monitor: monitor
             )
@@ -141,6 +101,7 @@ extension ShellWidgetHost {
     private func connectDrawer(_ drawer: ShellEdgeDrawer, members: [(state: WidgetState, key: ShellBarKey)]) {
         for (section, member) in zip(drawer.sections, members) {
             section.surface.assetFolders = member.state.assetPackages
+            section.surface.allowsFlexCommands = true
             connectResourceDrop(
                 section.surface,
                 key: ShellTreeKey(bar: member.key, view: .popout),
@@ -183,7 +144,10 @@ extension ShellWidgetHost {
             onPopoutChange()
         }
         guard let drawer else { return }
-        for section in drawer.sections { releaseShellFocus(from: section.surface, restore: true) }
+        for section in drawer.sections {
+            releaseShellFocus(from: section.surface, restore: true)
+            section.surface.cancelInput()
+        }
         self.drawer = nil
         finishClosingDrawer()
         let finished = drawer.close(animated: animated) { [weak self, weak drawer] in
@@ -209,6 +173,76 @@ extension ShellWidgetHost {
         onPopoutChange()
     }
 
+    func runRequests(of delivery: ShellWidgetDelivery, for state: WidgetState) {
+        for request in delivery.requests {
+            if request.kind == .flexCommand {
+                if delivery.failure == nil {
+                    deliverFlexCommand(request, for: state, generation: delivery.generation)
+                }
+                continue
+            }
+            guard let action = ShellAction(request.text) else {
+                report(state, ShellScriptFailure(
+                    kind: .runtime,
+                    message: "omniwm.run command is not an omniwmctl, shell or volume command"
+                ))
+                continue
+            }
+            let forWindowManager = if case .wm = action { true } else { false }
+            guard let origin = commandOrigin(for: request, state: state, forWindowManager: forWindowManager) else {
+                logCommandFailure(
+                    "omniwm.run \"\(request.text)\" failed: source_surface_unavailable",
+                    widget: state.name
+                )
+                continue
+            }
+            run(action, origin: origin, for: state)
+        }
+    }
+
+    func deliverFlexCommandsAfterRenderFailure(_ delivery: borrowing ShellWidgetDelivery, for state: WidgetState) {
+        for request in delivery.requests where request.kind == .flexCommand {
+            deliverFlexCommand(request, for: state, generation: delivery.generation)
+        }
+    }
+
+    private func commandOrigin(
+        for request: borrowing ShellWidgetScriptRequest, state: WidgetState, forWindowManager: Bool
+    ) -> ShellCommandOrigin? {
+        guard let source = request.source else {
+            return ShellCommandOrigin(
+                monitor: Monitor.ID(displayId: NSScreen.main?.displayId ?? CGMainDisplayID()),
+                widget: state.name, command: request.text
+            )
+        }
+        guard let key = source.instance.bar else { return nil }
+        var origin = ShellCommandOrigin(
+            monitor: key.monitor, widget: state.name, command: request.text, island: key.placement == .island
+        )
+        if let treeKey = source.treeKey, source.surfaceID != 0 {
+            let sourceID = source.surfaceID
+            guard let surface = interactionSurface(key: treeKey, for: state), surface.sourceID == sourceID
+            else { return nil }
+            if forWindowManager {
+                let generation = state.generation
+                origin.isCurrent = { [weak self, weak state, weak surface] in
+                    guard let self, let state, let surface else { return false }
+                    return widgets[state.name] === state && state.generation == generation
+                        && interactionSurface(key: treeKey, for: state) === surface
+                }
+            }
+        }
+        return origin
+    }
+
+    private func deliverFlexCommand(
+        _ request: borrowing ShellWidgetScriptRequest, for state: WidgetState, generation: Int
+    ) {
+        guard state.package?.generation == generation else { return }
+        let refusal = isPaused ? "OmniShell is paused" : (onFlexCommand?(request.text) ?? .unavailable).refusalReason
+        if let refusal { logCommandFailure("Flex command '\(request.text)': \(refusal)", widget: state.name) }
+    }
+
     func logCommandFailure(_ message: String, widget: String) {
         widgets[widget]?.mailbox?.yield(.log(message))
     }
@@ -217,6 +251,7 @@ extension ShellWidgetHost {
         closeHiddenBarMenu()
         guard let popout else { return }
         releaseShellFocus(from: popout.surface, restore: true)
+        popout.surface.cancelInput()
         self.popout = nil
         finishClosing()
         let finished = popout.close(animated: animated) { [weak self, weak popout] in

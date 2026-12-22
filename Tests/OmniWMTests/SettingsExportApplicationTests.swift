@@ -18,7 +18,7 @@ final class SettingsExportApplicationTests: XCTestCase {
         )
         XCTAssertEqual(settings.animationSpeed, 1)
         settings.animationSpeed = 2
-        let saved = try SettingsTOMLCodec.decode(Data(contentsOf: settings.settingsFileURL))
+        let saved = try SettingsLuauDocument(Data(contentsOf: settings.settingsFileURL)).export
         XCTAssertEqual(saved.animationSpeed, 2)
         for speed in [0.25, 1, 4, Double.infinity] {
             var values = saved
@@ -40,7 +40,7 @@ final class SettingsExportApplicationTests: XCTestCase {
 
         settings.tabRailAppIcons = true
 
-        let saved = try SettingsTOMLCodec.decode(Data(contentsOf: settings.settingsFileURL))
+        let saved = try SettingsLuauDocument(Data(contentsOf: settings.settingsFileURL)).export
         XCTAssertTrue(saved.tabRailAppIcons)
         XCTAssertTrue(settings.toExport().tabRailAppIcons)
 
@@ -51,6 +51,31 @@ final class SettingsExportApplicationTests: XCTestCase {
 
             XCTAssertEqual(settings.tabRailAppIcons, enabled)
             XCTAssertEqual(settings.toExport().tabRailAppIcons, enabled)
+        }
+    }
+
+    func testTabRailModePersistsAndImportsEveryMode() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let settings = SettingsStore(
+            persistence: SettingsFilePersistence(directory: directory, startWatching: false, deferSaves: false),
+            runtimeState: RuntimeStateStore(directory: directory, deferSaves: false)
+        )
+        XCTAssertEqual(settings.tabRailMode, .reserved)
+
+        settings.tabRailMode = .overlay
+
+        let saved = try SettingsLuauDocument(Data(contentsOf: settings.settingsFileURL)).export
+        XCTAssertEqual(saved.tabRailMode, .overlay)
+        XCTAssertEqual(settings.toExport().tabRailMode, .overlay)
+
+        for mode in TabRailMode.allCases {
+            var values = saved
+            values.tabRailMode = mode
+            settings.applyExport(values)
+
+            XCTAssertEqual(settings.tabRailMode, mode)
+            XCTAssertEqual(settings.toExport().tabRailMode, mode)
         }
     }
 

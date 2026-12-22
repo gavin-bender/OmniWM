@@ -53,8 +53,7 @@ struct CommandPaletteEnvironment {
     var runningApplication: (pid_t) -> NSRunningApplication? = { NSRunningApplication(processIdentifier: $0) }
     var ownBundleIdentifier: () -> String? = { Bundle.main.bundleIdentifier }
     var ownProcessIdentifier: () -> pid_t = { NSRunningApplication.current.processIdentifier }
-    var paletteShortcuts: () -> PaletteShortcuts = { PaletteShortcuts.current() }
-    var observeKeyboardLayout: ((@MainActor () -> Void)?) -> Void = { KeyboardLayoutObserver.shared.observe($0) }
+    var presentationShortcuts: (WMController) -> PresentationShortcuts = { $0.presentationShortcuts() }
     var fetchMenuItems: (pid_t) -> [MenuItemModel] = { MenuAnywhereFetcher().fetchMenuItemsSync(for: $0) }
     var applicationActivationNotifications: NotificationCenter = NSWorkspace.shared.notificationCenter
     var performCommand: (WMController, HotkeyCommand) -> ExternalCommandResult = { controller, command in
@@ -64,9 +63,9 @@ struct CommandPaletteEnvironment {
     var presentCommandFailure: (String) -> Void = { message in
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = String(localized: "Command Palette")
+        alert.messageText = "Command Palette"
         alert.informativeText = message
-        alert.addButton(withTitle: String(localized: "OK"))
+        alert.addButton(withTitle: "OK")
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
     }
@@ -273,14 +272,12 @@ struct CommandPaletteEnvironment {
     var confirmClearClipboardHistory: () -> Bool = {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = String(localized: "Clear Clipboard History?")
+        alert.messageText = "Clear Clipboard History?"
         alert
             .informativeText =
-            String(
-                localized: "This removes unpinned clipboard history. Pinned items and the current system clipboard are unchanged."
-            )
-        alert.addButton(withTitle: String(localized: "Clear"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
+            "This removes unpinned clipboard history. Pinned items and the current system clipboard are unchanged."
+        alert.addButton(withTitle: "Clear")
+        alert.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)
         return alert.runModal() == .alertFirstButtonReturn
     }

@@ -4,23 +4,34 @@
 import Foundation
 
 extension NiriLayoutHandler {
-    func columnSummary(for workspaceId: WorkspaceDescriptor.ID) -> NiriColumnSummary? {
+    func columnSummary(
+        for workspaceId: WorkspaceDescriptor.ID, usesLiveBackingScale: Bool = true
+    ) -> NiriColumnSummary? {
         guard let controller,
               let engine = controller.niriEngine,
               controller.workspaceManager.activeLayoutKind(for: workspaceId) == .niri
         else { return nil }
         let geometry = controller.workspaceManager.monitor(for: workspaceId).map { monitor in
-            let interaction = controller.niriInteractionGeometry(for: monitor, workspaceId: workspaceId)
-            return NiriSizingGeometry(
-                workingFrame: interaction.workingFrame,
-                gaps: interaction.innerGap,
-                orientation: resolvedOrientation(for: workspaceId, monitor: monitor, engine: engine)
-            )
+            controller.columnSizingGeometry(on: monitor, workspaceId: workspaceId, usesLiveBackingScale: usesLiveBackingScale)
         }
         return engine.columnSummary(
             in: workspaceId,
             state: controller.workspaceManager.niriViewportState(for: workspaceId),
             geometry: geometry
+        )
+    }
+}
+
+extension WMController {
+    func columnSizingGeometry(on monitor: Monitor, workspaceId: WorkspaceDescriptor.ID? = nil, usesLiveBackingScale: Bool = true) -> NiriSizingGeometry {
+        let scale = usesLiveBackingScale ? backingScaleFactor(for: monitor)
+            : layoutRefreshController.layoutState.backingScaleByDisplay?[monitor.displayId]
+            ?? monitor.backingScale
+        let interaction = niriInteractionGeometry(for: monitor, scale: scale, workspaceId: workspaceId)
+        return NiriSizingGeometry(
+            workingFrame: interaction.workingFrame,
+            gaps: interaction.innerGap,
+            orientation: settings.monitors.effectiveOrientation(for: monitor)
         )
     }
 }

@@ -8,27 +8,6 @@ import UniformTypeIdentifiers
 @MainActor
 enum WorkspaceBarIconOverrideEdits {
     @discardableResult
-    static func applySelection(
-        _ selectedURL: URL?,
-        bundleID: String,
-        settings: SettingsStore,
-        refresh: (Bool) -> Void
-    ) -> Bool {
-        guard let selectedURL,
-              let bundleID = WorkspaceBarAppCandidates.normalizedBundleID(bundleID)
-        else {
-            return false
-        }
-
-        return applySource(
-            .file(selectedURL.standardizedFileURL.path),
-            bundleID: bundleID,
-            settings: settings,
-            refresh: refresh
-        )
-    }
-
-    @discardableResult
     static func applySource(
         _ source: WorkspaceBarIconOverrideSource,
         bundleID: String,
@@ -87,13 +66,13 @@ struct WorkspaceBarIconOverridesSection: View {
 
     var body: some View {
         Section("App Icon Overrides — All Monitors") {
-            SettingsCaption(localized: "Shared by all styles")
+            SettingsCaption("Shared by all styles")
             SettingsCaption(
-                localized: "Choose an icon packaged inside an app, or select an image file. Runtime-generated Dock icons may not be available. Other OmniWM surfaces keep the standard icon."
+                "Choose an icon packaged inside an app, or select an image file. Runtime-generated Dock icons may not be available. Other OmniWM surfaces keep the standard icon."
             )
 
             if candidates.isEmpty {
-                SettingsCaption(localized: "No managed apps with bundle IDs are currently available.")
+                SettingsCaption("No managed apps with bundle IDs are currently available.")
             } else {
                 ForEach(candidates) { candidate in
                     WorkspaceBarIconOverrideRow(
@@ -112,6 +91,7 @@ struct WorkspaceBarIconOverridesSection: View {
                             removeOverride(for: candidate.bundleID)
                         }
                     )
+                    .settingsField(.workspaceBarIconOverrides, member: candidate.bundleID)
                 }
             }
 
@@ -126,6 +106,7 @@ struct WorkspaceBarIconOverridesSection: View {
                     WorkspaceBarAppCandidates.normalizedBundleID(newBundleID) == nil
                 )
             }
+            .settingsField(.workspaceBarIconOverrides)
         }
         .sheet(item: $iconPickerRequest) { request in
             WorkspaceBarAppIconPicker(
@@ -264,7 +245,7 @@ private struct WorkspaceBarIconOverrideRow: View {
             Spacer()
 
             HStack(spacing: 6) {
-                Button(hasOverride ? String(localized: "Replace…") : String(localized: "Choose…"), action: choose)
+                Button(hasOverride ? "Replace…" : "Choose…", action: choose)
                 if hasOverride {
                     Button("Remove", action: remove)
                 }

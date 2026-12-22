@@ -24,6 +24,7 @@ final class KeyboardModeIndicatorController {
     private var surfaces: [Monitor.ID: Surface] = [:]
     private(set) var kind = KeyboardModeKind.normal
     private(set) var guideMonitorId: Monitor.ID?
+    var commandLabels: [KeyboardModeLabelKey: String] = [:]
 
     init(ownedWindowRegistry: OwnedWindowRegistry = .shared) {
         self.ownedWindowRegistry = ownedWindowRegistry
@@ -35,6 +36,7 @@ final class KeyboardModeIndicatorController {
 
     func show(
         kind: KeyboardModeKind,
+        name: String? = nil,
         guide: [KeyboardModeGuideEntry],
         monitors: [Monitor],
         interactionMonitorId: Monitor.ID?
@@ -54,6 +56,7 @@ final class KeyboardModeIndicatorController {
             let (panel, hostingView) = surfaces[monitor.id] ?? makeSurface(for: monitor.id)
             hostingView.rootView = KeyboardModeIndicatorView(
                 kind: kind,
+                name: name,
                 guide: monitor.id == guideMonitorId ? guide : [],
                 maxWidth: monitor.visibleFrame.width - 2 * Self.sideInset
             )
@@ -118,7 +121,12 @@ final class KeyboardModeIndicatorController {
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
 
-        let hostingView = NSHostingView(rootView: KeyboardModeIndicatorView(kind: kind, guide: [], maxWidth: 0))
+        let hostingView = NSHostingView(rootView: KeyboardModeIndicatorView(
+            kind: kind,
+            name: nil,
+            guide: [],
+            maxWidth: 0
+        ))
         panel.contentView = hostingView
         ownedWindowRegistry.register(
             panel,
@@ -155,6 +163,7 @@ struct KeyboardModeIndicatorView: View {
     private static let columnSpacing: CGFloat = 16
 
     let kind: KeyboardModeKind
+    let name: String?
     let guide: [KeyboardModeGuideEntry]
     let maxWidth: CGFloat
 
@@ -183,12 +192,13 @@ struct KeyboardModeIndicatorView: View {
         .fixedSize()
     }
 
-    private var title: LocalizedStringKey {
+    private var title: String {
         switch kind {
         case .paused: "Shortcuts paused"
         case .prefix: "Prefix · Escape cancels"
         case .normal,
              .window: "Window mode · Escape exits"
+        case .named: "\(name ?? "Key mode") · Escape exits"
         }
     }
 

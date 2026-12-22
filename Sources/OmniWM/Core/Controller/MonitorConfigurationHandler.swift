@@ -78,7 +78,11 @@ struct MonitorConfigurationHandler {
         }
 
         let topologyChanged = controller.workspaceManager.monitors != currentMonitors
-        if topologyChanged { controller.windowSwitcherControllerStorage?.dismiss() }
+        if topologyChanged {
+            controller.windowSwitcherControllerStorage?.dismiss()
+            controller.workspaceManager.borderBoundsObservation.invalidate()
+            controller.axEventHandler.frameObservations.parkedWindowGeometryRevision &+= 1
+        }
         controller.workspaceManager.applyMonitorConfigurationChange(currentMonitors)
         controller.resetMouseWarpTransientState()
         controller.syncMouseWarpPolicy(for: controller.workspaceManager.monitors)

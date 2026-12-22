@@ -25,6 +25,7 @@ func axFrameMatches(
 }
 
 enum AXFrameWriteOrder {
+    case positionWithMatchingSize
     case sizeThenPosition
     case positionThenSize
 }
@@ -123,6 +124,7 @@ struct AXFrameApplicationRequest: Equatable, Sendable {
     let currentFrameHint: CGRect?
     let components: AXFrameComponents
     var verify = true
+    let verifyBeforeWrite: Bool
     let traceRequestId: UInt64
 
     init(
@@ -134,6 +136,7 @@ struct AXFrameApplicationRequest: Equatable, Sendable {
         currentFrameHint: CGRect?,
         components: AXFrameComponents = .all,
         verify: Bool = true,
+        verifyBeforeWrite: Bool = false,
         traceRequestId: UInt64 = 0
     ) {
         self.requestId = requestId
@@ -144,6 +147,7 @@ struct AXFrameApplicationRequest: Equatable, Sendable {
         self.currentFrameHint = currentFrameHint
         self.components = components
         self.verify = verify
+        self.verifyBeforeWrite = verifyBeforeWrite
         self.traceRequestId = traceRequestId
     }
 
@@ -156,6 +160,7 @@ struct AXFrameApplicationRequest: Equatable, Sendable {
             && lhs.currentFrameHint == rhs.currentFrameHint
             && lhs.components == rhs.components
             && lhs.verify == rhs.verify
+            && lhs.verifyBeforeWrite == rhs.verifyBeforeWrite
     }
 }
 
@@ -169,6 +174,7 @@ struct AXFrameApplyResult: Equatable, Sendable {
     let writeResult: AXFrameWriteResult
     let didAttemptWrite: Bool
     let traceRequestId: UInt64
+    var widthPresetGeneration: WidthPresetGeneration
 
     init(
         requestId: AXFrameRequestId = 0,
@@ -179,7 +185,8 @@ struct AXFrameApplyResult: Equatable, Sendable {
         currentFrameHint: CGRect?,
         writeResult: AXFrameWriteResult,
         didAttemptWrite: Bool = false,
-        traceRequestId: UInt64 = 0
+        traceRequestId: UInt64 = 0,
+        widthPresetGeneration: WidthPresetGeneration = .none
     ) {
         self.requestId = requestId
         self.pid = pid
@@ -190,6 +197,7 @@ struct AXFrameApplyResult: Equatable, Sendable {
         self.writeResult = writeResult
         self.didAttemptWrite = didAttemptWrite
         self.traceRequestId = traceRequestId
+        self.widthPresetGeneration = widthPresetGeneration
     }
 
     var confirmedFrame: CGRect? {
@@ -215,7 +223,8 @@ struct AXFrameApplyResult: Equatable, Sendable {
             currentFrameHint: currentFrameHint,
             writeResult: writeResult,
             didAttemptWrite: didAttemptWrite,
-            traceRequestId: traceRequestId
+            traceRequestId: traceRequestId,
+            widthPresetGeneration: widthPresetGeneration
         )
     }
 
@@ -228,5 +237,6 @@ struct AXFrameApplyResult: Equatable, Sendable {
             && lhs.currentFrameHint == rhs.currentFrameHint
             && lhs.writeResult == rhs.writeResult
             && lhs.didAttemptWrite == rhs.didAttemptWrite
+            && lhs.widthPresetGeneration == rhs.widthPresetGeneration
     }
 }

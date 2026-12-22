@@ -185,6 +185,67 @@ final class DwindleGroupFocusIntegrationTests: XCTestCase {
         XCTAssertEqual(regrouped.activeToken, fixture.activeToken)
     }
 
+    func testMoveWithoutNeighborPlacesStackedTileAtWorkspaceEdgeOnce() throws {
+        let fixture = try makeFixture { _, _ in }
+        let lower = addSpatialNeighborBelowGroup(to: fixture)
+        let screen = fixture.controller.workspaceManager.monitor(for: fixture.workspaceId)?.visibleFrame
+            ?? CGRect(x: 0, y: 0, width: 1200, height: 800)
+        fixture.controller.workspaceManager.withEngineMutationScope {
+            fixture.engine.setSelectedNode(
+                fixture.engine.findNode(for: lower, in: fixture.workspaceId),
+                in: fixture.workspaceId
+            )
+        }
+        let blocker = try blockLayoutRefresh(fixture.controller, workspaceId: fixture.workspaceId)
+        defer { unblockLayoutRefresh(fixture.controller, blocker: blocker) }
+
+        XCTAssertEqual(
+            fixture.controller.dwindleLayoutHandler.moveWindow(direction: .right),
+            .movedWithinWorkspace
+        )
+        fixture.controller.workspaceManager.withEngineMutationScope {
+            _ = fixture.engine.calculateLayout(for: fixture.workspaceId, screen: screen)
+        }
+
+        XCTAssertEqual(fixture.engine.tileCount(in: fixture.workspaceId), 2)
+        XCTAssertEqual(fixture.engine.activeToken(in: fixture.workspaceId), lower)
+        XCTAssertEqual(
+            fixture.engine.findGeometricNeighbor(from: lower, direction: .left, in: fixture.workspaceId),
+            fixture.activeToken
+        )
+        XCTAssertNil(fixture.engine.findGeometricNeighbor(from: lower, direction: .up, in: fixture.workspaceId))
+        XCTAssertEqual(
+            fixture.controller.dwindleLayoutHandler.moveWindow(direction: .right),
+            .atWorkspaceEdge
+        )
+    }
+
+    func testMoveTowardWorkspaceEdgeLeavesTileThatDoesNotTouchThatEdge() throws {
+        let fixture = try makeFixture { _, _ in }
+        let lower = addSpatialNeighborBelowGroup(to: fixture)
+        _ = addSpatialNeighborAboveGroup(to: fixture)
+        let screen = fixture.controller.workspaceManager.monitor(for: fixture.workspaceId)?.visibleFrame
+            ?? CGRect(x: 0, y: 0, width: 1200, height: 800)
+        var moved = true
+        fixture.controller.workspaceManager.withEngineMutationScope {
+            XCTAssertTrue(
+                fixture.engine.moveLeafTile(of: lower, towardWorkspaceEdge: .right, in: fixture.workspaceId)
+            )
+            _ = fixture.engine.calculateLayout(for: fixture.workspaceId, screen: screen)
+            moved = fixture.engine.moveLeafTile(
+                of: fixture.activeToken,
+                towardWorkspaceEdge: .right,
+                in: fixture.workspaceId
+            )
+        }
+
+        XCTAssertFalse(moved)
+        XCTAssertEqual(
+            fixture.engine.findGeometricNeighbor(from: fixture.activeToken, direction: .right, in: fixture.workspaceId),
+            lower
+        )
+    }
+
     func testMoveExtractsProjectedVisibleMemberWhileGroupedPeerIsAppHidden() throws {
         let fixture = try makeFixture { _, _ in }
         fixture.controller.workspaceManager.setAppHidden(
@@ -534,6 +595,41 @@ final class DwindleGroupFocusIntegrationTests: XCTestCase {
         )
     }
 
+    func testOverlayChecksWaitForGroupRevealAndNativeFocus() throws {
+        let fixture = try makeFixture { _, _ in }
+        let controller = fixture.controller
+        controller.settings.tabRailMode = .overlay
+        let workspace = controller.workspaceManager
+        let reconciler = controller.surfaceReconciler
+        let blocker = try blockLayoutRefresh(controller, workspaceId: fixture.workspaceId)
+        defer {
+            reconciler.cleanup()
+            unblockLayoutRefresh(controller, blocker: blocker)
+        }
+        XCTAssertTrue(workspace.setManagedFocus(fixture.activeToken, in: fixture.workspaceId))
+        let handler = controller.dwindleLayoutHandler
+        let info = try XCTUnwrap(handler.desiredTabRailInfos().first { $0.workspaceId == fixture.workspaceId })
+        handler.selectGroupMember(info: info, visualIndex: 0, expectedToken: fixture.inactiveToken)
+        let pending = try startGroupRevealTransaction(fixture)
+        let refresh = try XCTUnwrap(controller.layoutRefreshController.layoutState.pendingRefresh)
+        let postLayout = try XCTUnwrap(refresh.postLayoutActions.first)
+        postLayout.runIfCurrent(using: workspace)
+        XCTAssertNil(controller.intentLedger.activeManagedRequest)
+        XCTAssertNil(reconciler.overlayOrderCheckTask)
+
+        handler.groupReveals.completePendingGroupRevealTransaction(
+            with: frameResult(token: fixture.inactiveToken, frame: pending.frame),
+            transactionId: pending.transactionId
+        )
+        let request = try XCTUnwrap(controller.intentLedger.activeManagedRequest)
+        XCTAssertEqual(request.token, fixture.inactiveToken)
+        XCTAssertNil(reconciler.overlayOrderCheckTask)
+        XCTAssertTrue(workspace.confirmManagedFocus(
+            request.token, in: fixture.workspaceId, activateWorkspaceOnMonitor: false, requestId: request.requestId
+        ))
+        XCTAssertNotNil(reconciler.overlayOrderCheckTask)
+    }
+
     func testDwindleTabRailRejectsStaleOwner() throws {
         let fixture = try makeFixture { _, _ in }
         let info = TabRailInfo(
@@ -651,7 +747,8 @@ final class DwindleGroupFocusIntegrationTests: XCTestCase {
                 engine: fixture.engine,
                 workspaceId: fixture.workspaceId,
                 monitor: monitorSnapshot,
-                targetTime: targetTime
+                targetTime: targetTime,
+                mode: fixture.controller.settings.tabRailModeUntracked
             ).first
         )
         let left = contentFrame.minX - tileFrame.minX
@@ -1262,8 +1359,7 @@ final class DwindleGroupFocusIntegrationTests: XCTestCase {
     private func makeController(
         onFront: @escaping (pid_t, UInt32) -> Void
     ) -> WMController {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("OmniWMDwindleGroupFocusTests-\(UUID().uuidString)", isDirectory: true)
+        let root = TestTemporaryDirectory.make(prefix: "OmniWMDwindleGroupFocusTests")
         let settings = SettingsStore(
             persistence: SettingsFilePersistence(
                 directory: root.appendingPathComponent("config", isDirectory: true),
@@ -1426,6 +1522,12 @@ final class DwindleGroupFocusIntegrationTests: XCTestCase {
             fixture.engine.activateWindowOutcome(fixture.inactiveToken, in: fixture.workspaceId)
         }
         XCTAssertEqual(activation, .activated)
+        return try startGroupRevealTransaction(fixture)
+    }
+
+    private func startGroupRevealTransaction(
+        _ fixture: Fixture
+    ) throws -> (transactionId: UInt64, frame: CGRect) {
         let monitor = try XCTUnwrap(
             fixture.controller.workspaceManager.monitor(for: fixture.workspaceId)
         )

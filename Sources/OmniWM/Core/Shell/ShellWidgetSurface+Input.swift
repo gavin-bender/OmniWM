@@ -65,7 +65,7 @@ extension ShellWidgetSurface {
         gesturePointer = point
         if updateGesture(at: point, timestamp: timestamp, event: pressCapture?.event ?? ShellEvent()) { return }
         if let capture = pressCapture, capture.content.hasPressEffect, layout.core.contains(capture.handle) {
-            let inside = pressContains(capture.handle, point)
+            let inside = visibleBounds?.contains(point) != false && pressContains(capture.handle, point)
             if inside != pressInside { setPressed(capture.handle, inside: inside) }
         }
         guard let start = dragStart, layout.core.contains(start.handle) else { return }
@@ -256,13 +256,17 @@ extension ShellWidgetSurface {
               layout.core.content(of: container).scrolls,
               let item = layout.handle(forKey: key)
         else { return }
+        reveal(item, within: container)
+    }
+
+    func reveal(_ item: ElementHandle, within container: ElementHandle, margin: Float = 0) {
         let vertical = layout.core.layoutStyle(of: container).axis == .column
         let viewport = layout.core.absoluteFrame(of: container)
         let target = layout.core.absoluteFrame(of: item)
         let start = vertical ? viewport.y : viewport.x
         let length = vertical ? viewport.height : viewport.width
-        let itemStart = vertical ? target.y : target.x
-        let itemEnd = itemStart + (vertical ? target.height : target.width)
+        let itemStart = (vertical ? target.y : target.x) - margin
+        let itemEnd = itemStart + (vertical ? target.height : target.width) + margin * 2
         let delta = itemStart < start ? itemStart - start : max(itemEnd - (start + length), 0)
         guard delta != 0, let offset = layout.scroll(container, by: delta) else { return }
         submitScroll(container, offset: offset, vertical: vertical)
@@ -296,9 +300,29 @@ extension ShellWidgetSurface {
         layoutTextInputs()
         updateTooltip(at: pointer)
         onMove?()
+        onScroll?()
+    }
+
+    func releaseFromMouse(visiblePoint: CGPoint, at point: CGPoint?, event: ShellEvent, timestamp: TimeInterval) {
+        release(
+            at: point ?? visiblePoint, event: event, timestamp: timestamp, nativeMouse: true,
+            visible: point != nil && visibleBounds?.contains(visiblePoint) != false
+        )
     }
 
     func release(at point: CGPoint, event: ShellEvent = ShellEvent(), timestamp: TimeInterval = CACurrentMediaTime()) {
+        release(
+            at: point,
+            event: event,
+            timestamp: timestamp,
+            nativeMouse: false,
+            visible: visibleBounds?.contains(point) != false
+        )
+    }
+
+    private func release(
+        at point: CGPoint, event: ShellEvent, timestamp: TimeInterval, nativeMouse: Bool, visible: Bool
+    ) {
         if pointerGesture?.source == .pointer,
            finishGesture(at: point, timestamp: timestamp, event: event) { return }
         if sliding.slot >= 0, event.button == .left {
@@ -307,15 +331,18 @@ extension ShellWidgetSurface {
             finishPress(at: point, event: event, cancelled: false)
             return
         }
-        let target = element(at: point) { event.acts(on: $0) }
+        let target = visible ? element(at: point) { event.acts(on: $0) } : .none
         let capture = pressCapture
-        let inside = capture.map { layout.core.contains($0.handle) && pressContains($0.handle, point) } ?? false
+        let inside = visible &&
+            (capture.map { layout.core.contains($0.handle) && pressContains($0.handle, point) } ?? false)
         let wasPressed = pressed
         finishPress(at: point, event: event, cancelled: !inside || pressedButton != event.button)
         guard target.slot >= 0, target == wasPressed, pressedButton == event.button else { return }
         let content = layout.core.content(of: target)
         let local = layoutPoint(point, in: target, presentation: presentation)
         var event = event
+        event.grantsFlexCommand = nativeMouse && allowsFlexCommands
+        event.mouseClick = nativeMouse
         event.x = Double(local.x)
         event.y = Double(local.y)
         onAction?(ShellClick(
@@ -388,34 +415,11 @@ extension ShellWidgetSurface {
         guard target != previewed || frame != previewFrame else { return }
         previewed = target
         previewFrame = frame
-        onPreview?(target.slot >= 0
-            ? ShellPreviewEvent(target: layout.core.content(of: target).target, anchor: anchor(of: target))
-            : ShellPreviewEvent(target: 0, anchor: nil))
-    }
-
-    private func updateTooltip(at point: CGPoint?) {
-        let target = element(at: point) { $0.help != 0 }
-        guard target != tooltipTarget else { return }
-        hideTooltip()
-        tooltipTarget = target
-        guard target.slot >= 0, let point else { return }
-        let text = layout.core.content(of: target).help
-        let location = view.window.map { $0.convertPoint(toScreen: view.convert(point, to: nil)) } ?? point
-        let timer = DispatchWorkItem { [weak self] in
-            guard let self, tooltipTarget == target, layout.core.contains(target) else { return }
-            onTooltip?(ShellTooltipEvent(text: text, location: location))
-        }
-        tooltipTimer = timer
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.tooltipDelay, execute: timer)
-    }
-
-    func hideTooltip() {
-        tooltipTimer?.cancel()
-        tooltipTimer = nil
-        if tooltipTarget.slot >= 0 {
-            tooltipTarget = .none
-            onTooltip?(nil)
-        }
+        onPreview?(
+            target.slot >= 0
+                ? ShellPreviewEvent(target: layout.core.content(of: target).target, anchor: anchor(of: target))
+                : ShellPreviewEvent(target: 0, anchor: nil)
+        )
     }
 
     static func scrollOrigin(_ offset: Float, vertical: Bool) -> CGPoint {
@@ -423,11 +427,6 @@ extension ShellWidgetSurface {
     }
 
     static let dragThreshold: CGFloat = 6
-
-    private static var tooltipDelay: TimeInterval {
-        let milliseconds = UserDefaults.standard.double(forKey: "NSInitialToolTipDelay")
-        return milliseconds > 0 ? milliseconds / 1000 : 1
-    }
 
     func element(at point: CGPoint?, matching predicate: (Content) -> Bool) -> ElementHandle {
         guard let point else { return .none }

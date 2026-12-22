@@ -2,6 +2,7 @@
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
 import Foundation
+import OmniWMAutomation
 import OmniWMIPC
 import XCTest
 
@@ -40,7 +41,8 @@ final class IPCCommandWireShapeTests: XCTestCase {
         case .workspaceNumber,
              .columnIndex,
              .windowIndex,
-             .scratchpadIndex:
+             .scratchpadIndex,
+             .visibleContainerCount:
             .integer(2)
         case .layout:
             .layout(.niri)
@@ -56,6 +58,12 @@ final class IPCCommandWireShapeTests: XCTestCase {
             .resizeOperation(.grow)
         case .sizeChange:
             .sizeChange(.setProportion(0.5))
+        case .switchState:
+            .switchState(false)
+        case .dimmingDirection:
+            .dimmingDirection(.light)
+        case .dimmingStrength:
+            .dimmingStrength(IPCInactiveDimmingStrength.range.upperBound)
         }
     }
 
@@ -74,8 +82,10 @@ final class IPCCommandWireShapeTests: XCTestCase {
         #"{"arguments":{"columnIndex":2},"name":"focus-column"}"#,
         #"{"name":"focus-column-first"}"#,
         #"{"name":"focus-column-last"}"#,
-        #"{"name":"center-column"}"#,
         #"{"name":"center-visible-columns"}"#,
+        #"{"name":"align-column-left"}"#,
+        #"{"name":"align-column-center"}"#,
+        #"{"name":"align-column-right"}"#,
         #"{"arguments":{"direction":"left"},"name":"move"}"#,
         #"{"name":"move-window-down"}"#,
         #"{"name":"move-window-up"}"#,
@@ -120,6 +130,10 @@ final class IPCCommandWireShapeTests: XCTestCase {
         #"{"arguments":{"change":{"kind":"set-proportion","value":0.5}},"name":"set-container-primary-span"}"#,
         #"{"arguments":{"change":{"kind":"set-proportion","value":0.5}},"name":"set-window-primary-span"}"#,
         #"{"arguments":{"change":{"kind":"set-proportion","value":0.5}},"name":"set-window-secondary-span"}"#,
+        #"{"arguments":{"visibleContainerCount":2},"name":"set-visible-containers"}"#,
+        #"{"name":"set-center-focused-column-never"}"#,
+        #"{"name":"set-center-focused-column-always"}"#,
+        #"{"name":"set-center-focused-column-on-overflow"}"#,
         #"{"arguments":{"direction":"left"},"name":"swap-workspace-with-monitor"}"#,
         #"{"name":"balance-sizes"}"#,
         #"{"name":"move-to-root"}"#,
@@ -127,6 +141,7 @@ final class IPCCommandWireShapeTests: XCTestCase {
         #"{"name":"swap-split"}"#,
         #"{"arguments":{"axis":"horizontal","operation":"grow"},"name":"resize"}"#,
         #"{"arguments":{"operation":"grow"},"name":"resize-focused"}"#,
+        #"{"arguments":{"direction":"left"},"name":"resize-direction"}"#,
         #"{"arguments":{"direction":"left"},"name":"preselect"}"#,
         #"{"name":"preselect-clear"}"#,
         #"{"name":"open-command-palette"}"#,
@@ -137,6 +152,10 @@ final class IPCCommandWireShapeTests: XCTestCase {
         #"{"name":"rescue-offscreen-windows"}"#,
         #"{"name":"toggle-workspace-layout"}"#,
         #"{"arguments":{"layout":"niri"},"name":"set-workspace-layout"}"#,
+        #"{"name":"toggle-inactive-dimming"}"#,
+        #"{"arguments":{"enabled":false},"name":"set-inactive-dimming"}"#,
+        #"{"arguments":{"direction":"light"},"name":"set-inactive-dimming-direction"}"#,
+        #"{"arguments":{"strength":1},"name":"set-inactive-dimming-strength"}"#,
         #"{"name":"toggle-fullscreen"}"#,
         #"{"name":"toggle-native-fullscreen"}"#,
         #"{"name":"toggle-overview"}"#,
@@ -147,6 +166,7 @@ final class IPCCommandWireShapeTests: XCTestCase {
         #"{"name":"hide-top-bar"}"#,
         #"{"name":"toggle-top-bar"}"#,
         #"{"name":"cycle-top-bar"}"#,
+        #"{"name":"toggle-immersive-mode"}"#,
         #"{"name":"volume-up"}"#,
         #"{"name":"volume-down"}"#,
         #"{"name":"volume-mute"}"#,
@@ -162,6 +182,7 @@ final class IPCCommandWireShapeTests: XCTestCase {
         #"{"arguments":{"scratchpadIndex":2},"name":"scratchpad-assign"}"#,
         #"{"arguments":{"scratchpadIndex":2},"name":"scratchpad-toggle"}"#,
         #"{"name":"open-menu-anywhere"}"#,
+        #"{"name":"open-settings"}"#,
         #"{"arguments":{"appId":"example"},"name":"app-open"}"#,
         #"{"arguments":{"appId":"example"},"name":"app-new-window"}"#
     ]

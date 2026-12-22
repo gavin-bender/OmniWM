@@ -4,6 +4,31 @@
 import Foundation
 
 extension NiriContainer {
+    func cachedPrimarySpan(orientation: Monitor.Orientation) -> CGFloat {
+        orientation == .horizontal ? cachedWidth : cachedHeight
+    }
+
+    func setCachedPrimarySpan(_ span: CGFloat, orientation: Monitor.Orientation) {
+        if orientation == .horizontal { cachedWidth = span } else { cachedHeight = span }
+    }
+
+    func invalidateCachedPrimarySpan(orientation: Monitor.Orientation) {
+        switch orientation {
+        case .horizontal:
+            cachedWidth = 0
+            widthAnimation = nil
+            targetWidth = nil
+        case .vertical:
+            cachedHeight = 0
+            heightAnimation = nil
+            targetHeight = nil
+        }
+    }
+
+    func hasPrimarySpanAnimation(orientation: Monitor.Orientation) -> Bool {
+        orientation == .horizontal ? hasWidthAnimationRunning : hasHeightAnimationRunning
+    }
+
     func applyWindowWidth(
         _ window: NiriWindow,
         projectedWindows: [NiriWindow],

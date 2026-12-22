@@ -125,14 +125,14 @@ final class HotkeyChordTests: XCTestCase {
         XCTAssertEqual(restored[1].binding, literalBound.binding)
     }
 
-    func testTOMLDecodeAppliesHyperCompositionBeforeHotkeys() throws {
+    func testLuauDecodeAppliesHyperCompositionBeforeHotkeys() throws {
         defer { KeySymbolMapper.setHyperKeyModifiers(.default) }
-        let toml = try canonicalTOML(
+        let source = try canonicalLuau(
             hyperKeyModifiers: "Control+Option+Command",
             bindings: [(id: "focus.left", binding: "Hyper+H"), (id: "focus.right", binding: "Hyper+Shift+H")]
         )
 
-        let export = try SettingsTOMLCodec.decode(toml)
+        let export = try SettingsLuauFixture.decode(source)
 
         XCTAssertEqual(export.hyperKeyModifiers.humanReadableString, "Control+Option+Command")
         let left = try XCTUnwrap(export.hotkeyBindings.first { $0.id == "focus.left" })
@@ -150,28 +150,28 @@ final class HotkeyChordTests: XCTestCase {
         )
     }
 
-    func testFailedTOMLDecodeRestoresHyperComposition() throws {
+    func testFailedLuauDecodeRestoresHyperComposition() throws {
         defer { KeySymbolMapper.setHyperKeyModifiers(.default) }
-        let toml = try canonicalTOML(
+        let source = try canonicalLuau(
             hyperKeyModifiers: "Control+Option+Command",
             bindings: [(id: "focus.left", binding: "NotAKey+1")]
         )
 
-        XCTAssertThrowsError(try SettingsTOMLCodec.decode(toml))
+        XCTAssertThrowsError(try SettingsLuauFixture.decode(source))
         XCTAssertEqual(KeySymbolMapper.hyperModifiers, HyperKeyModifiers.default.carbonMask)
     }
 
-    func testSuccessfulTOMLDecodeLeavesActiveHyperCompositionUnchanged() throws {
+    func testSuccessfulLuauDecodeLeavesActiveHyperCompositionUnchanged() throws {
         defer { KeySymbolMapper.setHyperKeyModifiers(.default) }
         let threeModifiers = try XCTUnwrap(HyperKeyModifiers.fromHumanReadable("Control+Option+Command"))
         KeySymbolMapper.setHyperKeyModifiers(threeModifiers)
 
-        let toml = try canonicalTOML(
+        let source = try canonicalLuau(
             hyperKeyModifiers: "Control+Option+Shift+Command",
             bindings: [(id: "focus.left", binding: "Hyper+H")]
         )
 
-        let export = try SettingsTOMLCodec.decode(toml)
+        let export = try SettingsLuauFixture.decode(source)
 
         XCTAssertEqual(export.hyperKeyModifiers, .default)
         let left = try XCTUnwrap(export.hotkeyBindings.first { $0.id == "focus.left" })
@@ -185,25 +185,25 @@ final class HotkeyChordTests: XCTestCase {
         XCTAssertEqual(KeySymbolMapper.hyperModifiers, threeModifiers.carbonMask)
     }
 
-    func testTOMLEncodingUsesExportHyperCompositionAndRestoresActiveComposition() throws {
+    func testLuauEncodingUsesExportHyperCompositionAndRestoresActiveComposition() throws {
         defer { KeySymbolMapper.setHyperKeyModifiers(.default) }
-        let source = try canonicalTOML(
+        let source = try canonicalLuau(
             hyperKeyModifiers: "Control+Option+Command",
             bindings: [(id: "focus.left", binding: "Hyper+H"), (id: "move.left", binding: "Hyper+Shift+H")]
         )
-        let export = try SettingsTOMLCodec.decode(source)
+        let export = try SettingsLuauFixture.decode(source)
         let encodings = [
-            try SettingsTOMLCodec.encode(export),
-            try SettingsTOMLCodec.encode(export, preservingUnknownKeysFrom: source)
+            try SettingsLuauDocument.initialSource(export),
+            try SettingsLuauFixture.editing(source, to: export)
         ]
 
         for encoded in encodings {
-            let toml = String(decoding: encoded, as: UTF8.self)
-            XCTAssertFalse(toml.contains("leaderKey"))
-            XCTAssertFalse(toml.contains("sequenceTimeoutMilliseconds"))
-            XCTAssertTrue(toml.contains("binding = \"Hyper+H\"\nid = \"focus.left\""))
-            XCTAssertTrue(toml.contains("binding = \"Hyper+Shift+H\"\nid = \"move.left\""))
-            XCTAssertEqual(try SettingsTOMLCodec.decode(encoded), export)
+            let source = String(decoding: encoded, as: UTF8.self)
+            XCTAssertFalse(source.contains("leaderKey"))
+            XCTAssertFalse(source.contains("sequenceTimeoutMilliseconds"))
+            XCTAssertTrue(source.contains("binding = \"Hyper+H\""))
+            XCTAssertTrue(source.contains("binding = \"Hyper+Shift+H\""))
+            XCTAssertEqual(try SettingsLuauFixture.decode(encoded), export)
             XCTAssertEqual(KeySymbolMapper.hyperModifiers, HyperKeyModifiers.default.carbonMask)
         }
     }
@@ -520,8 +520,10 @@ final class HotkeyChordTests: XCTestCase {
     func testCapsLockHyperRemapperPreservesOriginalMappingsThroughApplyAndRestore() {
         let existing = HIDKeyboardModifierMapping(source: 0x70000006E, destination: 0x70000006E)
         for original in [[], [existing]] {
-            let store = UserKeyMappingStoreStub(value: original.isEmpty ? nil : CapsLockHyperMapping
-                .propertyValue(for: original))
+            let store = UserKeyMappingStoreStub(
+                value: original.isEmpty ? nil : CapsLockHyperMapping
+                    .propertyValue(for: original)
+            )
             let remapper = store.makeRemapper()
             XCTAssertTrue(remapper.apply())
             XCTAssertEqual(store.mappings, original + [CapsLockHyperMapping.omniMapping])
@@ -752,6 +754,36 @@ final class HotkeyChordTests: XCTestCase {
         )
     }
 
+    func testAChordNamingBothShiftKeysNeedsBothDown() throws {
+        let rightHyper = "Right Control+Right Option+Right Shift+Right Command"
+        let both = try XCTUnwrap(KeySymbolMapper.fromHumanReadable(rightHyper + "+Left Shift+H"))
+        let rightOnly = try XCTUnwrap(KeySymbolMapper.fromHumanReadable(rightHyper + "+H"))
+        func flags(left: UInt32, right: UInt32) -> UInt64 {
+            ModifierFlagMask.all.reduce(0) { result, mask in
+                result
+                    | (left & mask.carbon != 0 ? mask.independent | mask.left : 0)
+                    | (right & mask.carbon != 0 ? mask.independent | mask.right : 0)
+            }
+        }
+        let keyCode = UInt32(kVK_ANSI_H)
+        let shift = UInt32(shiftKey)
+        let rightHyperDown = flags(left: 0, right: rightOnly.modifiers)
+        let withLeftShift = rightHyperDown | flags(left: shift, right: 0)
+
+        XCTAssertEqual(both.sidedModifiers.side(for: shift), .both)
+        XCTAssertTrue(CommandHotkeyTapMatcher.matches(both, keyCode: keyCode, rawFlags: withLeftShift))
+        XCTAssertEqual(
+            CommandHotkeyTapMatcher.rejectionReason(both, keyCode: keyCode, rawFlags: rightHyperDown),
+            "needs L\(KeySymbolMapper.modifierSymbols(shift))"
+        )
+        XCTAssertTrue(CommandHotkeyTapMatcher.matches(rightOnly, keyCode: keyCode, rawFlags: rightHyperDown))
+        XCTAssertFalse(CommandHotkeyTapMatcher.matches(rightOnly, keyCode: keyCode, rawFlags: withLeftShift))
+        XCTAssertFalse(both.conflicts(with: rightOnly))
+        XCTAssertEqual(KeySymbolMapper.fromHumanReadable(both.humanReadableString), both)
+        XCTAssertTrue(both.humanReadableString.contains("Left Shift"))
+        XCTAssertTrue(both.humanReadableString.contains("Right Shift"))
+    }
+
     func testRejectionReasonAgreesWithMatchesAcrossCases() {
         let either = KeyBinding(keyCode: UInt32(kVK_ANSI_1), modifiers: UInt32(optionKey))
         let bindings = [either, either.settingSide(.left), either.settingSide(.right)]
@@ -843,24 +875,17 @@ final class HotkeyChordTests: XCTestCase {
         XCTAssertEqual(decoded.side, .right)
     }
 
-    private func canonicalTOML(
+    private func canonicalLuau(
         hyperKeyModifiers: String,
         bindings: [(id: String, binding: String)]
     ) throws -> Data {
-        var toml = String(decoding: try SettingsTOMLCodec.encode(.defaults()), as: UTF8.self)
-        toml = toml.replacingOccurrences(
-            of: "hyperKeyModifiers = \"[^\"]*\"",
-            with: "hyperKeyModifiers = \"\(hyperKeyModifiers)\"",
-            options: .regularExpression
-        )
-        for entry in bindings {
-            toml = toml.replacingOccurrences(
-                of: "binding = \"[^\"]*\"\nid = \"\(entry.id)\"",
-                with: "binding = \"\(entry.binding)\"\nid = \"\(entry.id)\"",
-                options: .regularExpression
-            )
+        let rows = bindings.map { entry in
+            SettingsLuauValue.record(["id": .string(entry.id), "binding": .string(entry.binding)])
         }
-        return Data(toml.utf8)
+        return SettingsLuauFixture.source([
+            "general": .record(["hyperKeyModifiers": .string(hyperKeyModifiers)]),
+            "hotkeys": .list(rows)
+        ])
     }
 }
 

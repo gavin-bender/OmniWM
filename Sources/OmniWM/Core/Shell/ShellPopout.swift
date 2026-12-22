@@ -57,6 +57,12 @@ struct ShellAnchorSource {
     let element: ElementHandle
 }
 
+struct ShellPopoutOrigin {
+    let key: ShellBarKey
+    let anchor: ShellAnchor
+    let source: ShellAnchorSource
+}
+
 @MainActor
 final class ShellPopout {
     private enum Chrome {
@@ -67,6 +73,7 @@ final class ShellPopout {
     let widget: String
     let key: ShellBarKey
     let surface: ShellWidgetSurface
+    let opener: ShellBarKey?
     private let chrome: Chrome
     private let anchor: ShellAnchor
     private let source: ShellAnchorSource?
@@ -77,6 +84,8 @@ final class ShellPopout {
     private let dismissal = PanelDismissalMonitor()
     private weak var companion: ShellPopout?
     private var opened = false
+    private var closing = false
+    private var placedAnchor: CGRect?
     private var onClosed: (@MainActor () -> Void)?
     private var geometry: ShellPopoutGeometry?
     private var pointerMonitors: [Any] = []
@@ -86,6 +95,7 @@ final class ShellPopout {
         key: ShellBarKey,
         anchor: ShellAnchor,
         source: ShellAnchorSource? = nil,
+        opener: ShellBarKey? = nil,
         edge: PopupAttachment.Edge? = nil,
         screen: NSScreen,
         resources: ShellResources,
@@ -99,6 +109,7 @@ final class ShellPopout {
         self.key = key
         self.anchor = anchor
         self.source = source
+        self.opener = opener
         self.edge = edge
         self.screen = screen
         self.resources = resources
@@ -241,6 +252,8 @@ final class ShellPopout {
     }
 
     private func place(_ panel: ShellPopoutPanel, size: CGSize, morph: ShellAnimation?) {
+        let anchor = currentAnchor
+        placedAnchor = anchor.frame
         let gap = surface.attaches ? 0 : PopupAttachment.gap
         let attachment = fitsAroundAnchor
             ? Self.fittedAttachment(anchor: anchor, size: size, visibleFrame: screen.visibleFrame, gap: gap)
@@ -309,6 +322,7 @@ final class ShellPopout {
 
     @discardableResult
     func close(animated: Bool = true, onClosed: @escaping @MainActor () -> Void = {}) -> Bool {
+        closing = true
         surface.blurDeclaredFocus()
         onKeyboardFocus?(false)
         surface.cancelInput()
@@ -377,6 +391,23 @@ final class ShellPopout {
 }
 
 extension ShellPopout {
+    var openingKey: ShellBarKey {
+        opener ?? key
+    }
+
+    var currentAnchor: ShellAnchor {
+        source.flatMap { $0.surface?.liveAnchor(of: $0.element) } ?? anchor
+    }
+
+    func refreshAnchor() {
+        guard case let .popover(panel) = chrome, !closing, panel.isVisible, let placedAnchor,
+              currentAnchor.frame != placedAnchor
+        else {
+            return
+        }
+        place(panel, size: surface.naturalSize, morph: nil)
+    }
+
     static func attachment(anchor: ShellAnchor, edge: PopupAttachment.Edge?, screen: CGRect) -> PopupAttachment {
         guard let edge, let container = anchor.container else {
             return PopupAttachment(sourceFrame: anchor.frame, edge: anchor.frame.midY > screen.midY ? .below : .above)
@@ -418,5 +449,11 @@ extension ShellPopout {
 
     private static func level(above anchor: ShellAnchor) -> NSWindow.Level {
         NSWindow.Level(rawValue: max(anchor.level.rawValue + 1, NSWindow.Level.popUpMenu.rawValue))
+    }
+}
+
+extension ShellPopout {
+    func allowInteraction(with window: NSWindow) -> () -> Void {
+        dismissal.allowInteraction(with: window)
     }
 }

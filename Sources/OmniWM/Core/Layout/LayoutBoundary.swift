@@ -3,6 +3,7 @@
 
 import AppKit
 import Foundation
+import Synchronization
 
 struct LayoutWindowSnapshot {
     let token: WindowToken
@@ -105,6 +106,10 @@ struct NiriWorkspaceSnapshot {
     let isActiveWorkspace: Bool
     let quietArrivalTokens: Set<WindowToken>
     var edgePictures: NiriEdgePictureState = .none
+
+    var showsSharedEdgePreviews: Bool {
+        monitor.orientation == .horizontal && edgePictures.isAvailable
+    }
 }
 
 struct DwindleWorkspaceSnapshot {
@@ -170,25 +175,60 @@ struct FrameMutationComponents: OptionSet, Equatable, Hashable, Sendable {
     static let all: Self = [.position, .size]
 }
 
+struct WidthPresetGeneration: Equatable, Sendable {
+    private static let sequence = Atomic<UInt64>(0)
+    static let none = Self(value: 0)
+
+    private let value: UInt64
+
+    static func next() -> Self {
+        let value = sequence.wrappingAdd(1, ordering: .relaxed).newValue
+        precondition(value != 0)
+        return Self(value: value)
+    }
+}
+
 struct LayoutFrameChange {
     let token: WindowToken
     let frame: CGRect
+    var settledColumnAxis: Monitor.Orientation?
+    var isForwardNavigationSample = false
     let components: FrameMutationComponents
     let forceApply: Bool
     let allowsTerminalRecovery: Bool
+    let allowsPostConfirmationReversion: Bool
+    let widthPresetGeneration: WidthPresetGeneration
 
     init(
         token: WindowToken,
         frame: CGRect,
         components: FrameMutationComponents = .all,
         forceApply: Bool,
-        allowsTerminalRecovery: Bool = false
+        allowsTerminalRecovery: Bool = false,
+        allowsPostConfirmationReversion: Bool = false,
+        widthPresetGeneration: WidthPresetGeneration = .none
     ) {
         self.token = token
         self.frame = frame
         self.components = components
         self.forceApply = forceApply
         self.allowsTerminalRecovery = allowsTerminalRecovery
+        self.allowsPostConfirmationReversion = allowsPostConfirmationReversion
+        self.widthPresetGeneration = widthPresetGeneration
+    }
+
+    var applicationFrame: CGRect {
+        guard let settledColumnAxis else { return frame }
+        var target = frame
+        switch settledColumnAxis {
+        case .horizontal:
+            target.origin.x = floor(frame.minX + 0.5)
+            target.size.width = floor(frame.maxX + 0.5) - target.minX
+        case .vertical:
+            target.origin.y = floor(frame.minY + 0.5)
+            target.size.height = floor(frame.maxY + 0.5) - target.minY
+        }
+        return target
     }
 
     func writing(_ frame: CGRect, components: FrameMutationComponents) -> Self {
@@ -197,7 +237,9 @@ struct LayoutFrameChange {
             frame: frame,
             components: components,
             forceApply: forceApply,
-            allowsTerminalRecovery: allowsTerminalRecovery
+            allowsTerminalRecovery: allowsTerminalRecovery,
+            allowsPostConfirmationReversion: allowsPostConfirmationReversion && components == .all,
+            widthPresetGeneration: widthPresetGeneration
         )
     }
 }
@@ -241,6 +283,8 @@ struct WorkspaceLayoutDiff {
     var deferredHides: [LayoutDeferredHide] = []
     var edgeHiddenFrames: [WindowToken: CGRect] = [:]
     var hasHorizontalEdgeConflict = false
+    var showsSharedEdgePreviews = false
+    var parksFullWidthNeighbors = false
     var picturePreparation: NiriPicturePreparation?
     var nativeFullscreenSlots: [WindowToken: NativeFullscreenSlotProjection] = [:]
     var tabRailGeometryCommands: [TabRailGeometryCommand] = []
@@ -284,24 +328,48 @@ struct WorkspaceLayoutPlan {
     var dwindleAnimationTargetDisposition: DwindleAnimationTargetDisposition?
     var isAnimationTick = false
     var isInteractiveResize = false
+    var isInteractiveMove = false
     var isActiveWorkspace = true
     var isSlideInFlight = false
 }
 
 struct RefreshPostLayoutAction {
+    struct KeyboardFocusTarget {
+        let workspaceId: WorkspaceDescriptor.ID
+        let token: WindowToken
+        let monitorId: Monitor.ID
+        let flight: ObjectIdentifier
+        let focusIntent: IntentID?
+
+        init?(
+            workspaceId: WorkspaceDescriptor.ID, token: WindowToken?, monitorId: Monitor.ID?,
+            flight: ObjectIdentifier?, focusIntent: IntentID?
+        ) {
+            guard let flight, let token, let monitorId else { return nil }
+            self.workspaceId = workspaceId
+            self.token = token
+            self.monitorId = monitorId
+            self.flight = flight
+            self.focusIntent = focusIntent
+        }
+    }
+
     let workspaceSeqs: [WorkspaceDescriptor.ID: UInt64]
     let domains: InvalidationDomain
+    let keyboardFocusTarget: KeyboardFocusTarget?
     private let action: @MainActor () -> Void
     private let invalidatedAction: (@MainActor () -> Void)?
 
     init(
         workspaceSeqs: [WorkspaceDescriptor.ID: UInt64] = [:],
         domains: InvalidationDomain = [.workspace, .layout, .focus, .fullscreen],
+        keyboardFocusTarget: KeyboardFocusTarget? = nil,
         action: @escaping @MainActor () -> Void,
         invalidatedAction: (@MainActor () -> Void)? = nil
     ) {
         self.workspaceSeqs = workspaceSeqs
         self.domains = domains
+        self.keyboardFocusTarget = keyboardFocusTarget
         self.action = action
         self.invalidatedAction = invalidatedAction
     }
@@ -359,17 +427,34 @@ struct RefreshPostLayoutAction {
         return RefreshPostLayoutAction(
             workspaceSeqs: seqs,
             domains: domains,
+            keyboardFocusTarget: keyboardFocusTarget,
             action: action,
             invalidatedAction: invalidatedAction
         )
     }
 
     @MainActor
-    func runIfCurrent(using workspaceManager: WorkspaceManager) {
+    func runIfCurrent(using workspaceManager: WorkspaceManager, keyboardFocusController: WMController? = nil) {
         guard isCurrent(using: workspaceManager) else {
-            invalidatedAction?()
+            let generation = FrameEffectTraceContext.captureSessionGeneration
+            if generation == 0 {
+                invalidatedAction?()
+            } else {
+                WorkspacePostLayoutTrace.runRejection(
+                    generation: generation, workspaceSeqs: workspaceSeqs, domains: domains,
+                    manager: workspaceManager, invalidatedAction: invalidatedAction
+                )
+            }
             return
         }
+        if let target = keyboardFocusTarget, let keyboardFocusController {
+            keyboardFocusController.focusWindow(target.token, isFocusRestoration: true)
+        }
+        action()
+    }
+
+    @MainActor
+    func submitPlacement() {
         action()
     }
 }

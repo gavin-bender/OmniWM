@@ -299,7 +299,7 @@ local function card(ctx, g, place)
         body[#body + 1] = grip(c, place, state.mediaCardHeld == true or state.mediaCardHot == true)
     end
     body[#body + 1] = kit.closeButton(c, { key = "media-card-close", x = 279 * cu, y = 21 * cu,
-        onClick = "media stop", help = omniwm.l10n("Close") })
+        onClick = "media stop", help = "Close" })
     if #bursts > 0 then body[#body + 1] = sparks(c, g, place, bursts) end
     return ui.stack({
         key = "media-card", align = "topLeading", dx = place.x, dy = place.y, w = place.w, h = place.h,

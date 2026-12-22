@@ -903,6 +903,7 @@ final class FloatingCreatePlacementTests: XCTestCase {
         let structural = resolvePlacement(
             fixture,
             workspaceName: "1",
+            assignToWorkspaceForAllWindows: true,
             pid: pid,
             structuralReplacementWorkspaceId: fixture.secondaryWorkspace,
             placementMode: .tiling,
@@ -914,6 +915,7 @@ final class FloatingCreatePlacementTests: XCTestCase {
         let parent = resolvePlacement(
             fixture,
             workspaceName: "1",
+            assignToWorkspaceForAllWindows: true,
             pid: pid,
             parentWindowId: 580,
             inheritTrackedParentWorkspace: true,
@@ -944,6 +946,7 @@ final class FloatingCreatePlacementTests: XCTestCase {
         let automatic = resolvePlacement(
             fixture,
             workspaceName: "6",
+            assignToWorkspaceForAllWindows: true,
             pid: pid,
             placementMode: .tiling,
             origin: .discovery,
@@ -1264,7 +1267,7 @@ final class FloatingCreatePlacementTests: XCTestCase {
             )
         )
 
-        let workspaceId = fixture.controller.resolvedWorkspaceId(
+        let workspaceId = fixture.controller.resolvedWorkspacePlacement(
             for: evaluation,
             axRef: nil,
             existingEntry: nil,
@@ -1276,7 +1279,7 @@ final class FloatingCreatePlacementTests: XCTestCase {
                 reevaluation: .automatic
             ),
             appKitFrame: capturedFrame
-        )
+        ).workspaceId
 
         XCTAssertEqual(workspaceId, fixture.secondaryWorkspace)
     }
@@ -1336,6 +1339,7 @@ final class FloatingCreatePlacementTests: XCTestCase {
     private func resolvePlacement(
         _ fixture: TwoMonitorFixture,
         workspaceName: String? = nil,
+        assignToWorkspaceForAllWindows: Bool = false,
         pid: pid_t,
         parentWindowId: UInt32? = nil,
         inheritTrackedParentWorkspace: Bool = false,
@@ -1360,6 +1364,7 @@ final class FloatingCreatePlacementTests: XCTestCase {
             ),
             rules: WorkspacePlacementRules(
                 workspaceName: workspaceName,
+                assignToWorkspaceForAllWindows: assignToWorkspaceForAllWindows,
                 inheritTrackedParentWorkspace: inheritTrackedParentWorkspace,
                 structuralReplacementWorkspaceId: structuralReplacementWorkspaceId,
                 allowsFloatingSpawnPlacement: allowsFloatingSpawnPlacement
@@ -1503,8 +1508,7 @@ final class FloatingCreatePlacementTests: XCTestCase {
     }
 
     private func makeSettings() -> SettingsStore {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("OmniWMFloatingPlacementTests-\(UUID().uuidString)", isDirectory: true)
+        let root = TestTemporaryDirectory.make(prefix: "OmniWMFloatingPlacementTests")
         return SettingsStore(
             persistence: SettingsFilePersistence(
                 directory: root.appendingPathComponent("config", isDirectory: true),

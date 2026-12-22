@@ -6,21 +6,52 @@ import Foundation
 import QuartzCore
 
 class NiriContainer: NiriNode {
-    var displayMode: ColumnDisplay = .normal
+    struct WidthPresetRecheck {
+        let workspaceId: WorkspaceDescriptor.ID
+        let generation = WidthPresetGeneration.next()
+        var plannedWindows: Set<WindowToken> = []
+    }
 
-    private(set) var activeTileIdx: Int = 0
+    var displayMode: ColumnDisplay = .normal {
+        didSet { if oldValue != displayMode { widthPresetRecheck = nil } }
+    }
 
-    var width: ProportionalSize = .default
+    private(set) var activeTileIdx: Int = 0 {
+        didSet { if isTabbed, oldValue != activeTileIdx { widthPresetRecheck = nil } }
+    }
+
+    var width: ProportionalSize = .default {
+        didSet { if oldValue != width { widthPresetRecheck = nil } }
+    }
 
     var cachedWidth: CGFloat = 0
 
-    var presetWidthIdx: Int?
+    var presetWidthIdx: Int? {
+        didSet { if oldValue != presetWidthIdx { widthPresetRecheck = nil } }
+    }
 
-    var isFullWidth: Bool = false
+    var isFullWidth: Bool = false {
+        didSet { if isFullWidth { widthPresetRecheck = nil } }
+    }
+
+    final var widthPresetRecheck: WidthPresetRecheck?
 
     var savedWidth: ProportionalSize?
 
     var hasManualSingleWindowWidthOverride: Bool = false
+    var isLiveDropSpace = false
+    struct LiveSlotSpan: Equatable {
+        let span: CGFloat
+        let orientation: Monitor.Orientation
+    }
+
+    var liveSlotSpan: LiveSlotSpan?
+    var isLiveHomeSpot = false
+    var growsTowardLeadingEdge = false
+    var centreCycle: ColumnCentreCycle?
+    var spanBeforeFull: ColumnSpanBeforeFull?
+    var edgePeekCap: CGFloat?
+    var stripEndPeekRoom: StripEndPeekRoom?
 
     var height: ProportionalSize = .default
 
@@ -32,10 +63,24 @@ class NiriContainer: NiriNode {
 
     var hasManualSingleWindowHeightOverride: Bool = false
 
-    var moveAnimation: MoveAnimation?
-    private var moveAnimationOrientation: Monitor.Orientation?
+    struct ColumnMove {
+        let animation: SpringAnimation.UnitDecay
+        let fromOffset: CGFloat
+        let orientation: Monitor.Orientation
+
+        func speed(at time: TimeInterval) -> CGFloat {
+            fromOffset * animation.velocity(at: time)
+        }
+
+        func transferTiming(since start: TimeInterval) -> SpringAnimation.UnitDecay? {
+            animation.startTime >= start ? animation : nil
+        }
+    }
+
+    private(set) var moveAnimation: ColumnMove?
 
     var widthAnimation: SpringAnimation?
+    var isParked = false
     var targetWidth: CGFloat?
     var heightAnimation: SpringAnimation?
     var targetHeight: CGFloat?
@@ -54,7 +99,7 @@ class NiriContainer: NiriNode {
     private var _cachedWindowNodes: [NiriWindow]?
 
     private(set) var axisSolveRevision: UInt64 = 0
-    var axisSolveMemo: (key: NiriAxisSolveKey, outputs: [NiriAxisSolver.Output])?
+    final var axisSolveMemo: NiriAxisSolveMemo?
 
     override init() {
         super.init()
@@ -63,6 +108,7 @@ class NiriContainer: NiriNode {
     override func invalidateChildrenCache() {
         axisSolveRevision &+= 1
         _cachedWindowNodes = nil
+        widthPresetRecheck = nil
         super.invalidateChildrenCache()
     }
 
@@ -78,36 +124,46 @@ class NiriContainer: NiriNode {
         contentInset: CGFloat = 0,
         applyingPackingHints: Bool = true
     ) -> CGFloat {
-        let bounds = orientation == .horizontal ? widthBounds(contentInset: contentInset) : heightBounds()
-        var result: CGFloat = switch spec {
-        case let .proportion(proportion):
-            (availableSpace - gaps) * proportion - gaps
-        case let .fixed(size):
-            size
+        if isLiveHomeSpot, orientation == .horizontal, case let .fixed(size) = spec {
+            return size
         }
+        let bounds = orientation == .horizontal ? widthBounds(contentInset: contentInset) : heightBounds()
+        var result = spec.rawPixels(availableSpan: availableSpace, gaps: gaps)
         let effectiveMaxConstraint = bounds.max.map { max($0, bounds.min) }
-        if result < bounds.min { result = bounds.min }
-        if applyingPackingHints {
-            result = packedPrimarySpan(
-                result,
+        let packedWindows = applyingPackingHints ? windowNodes : []
+        func packedWithinMaximum(_ span: CGFloat) -> CGFloat {
+            let packed = Self.packedPrimarySpan(
+                span,
+                windows: packedWindows,
                 orientation: orientation,
                 limit: availableSpace - gaps * 2,
                 contentInset: contentInset
             )
+            guard let effectiveMaxConstraint, packed > effectiveMaxConstraint else { return packed }
+            return effectiveMaxConstraint
         }
-        if let effectiveMaxConstraint, result > effectiveMaxConstraint { result = effectiveMaxConstraint }
+        if result < bounds.min { result = bounds.min }
+        result = packedWithinMaximum(result)
+        if let edgePeekCap {
+            let stripEndCap = stripEndPeekRoom?.cappedSpan(result) ?? edgePeekCap
+            let capped = max(min(edgePeekCap, stripEndCap), bounds.min)
+            if capped < result {
+                result = min(result, packedWithinMaximum(capped))
+            }
+        }
         return result
     }
 
-    func packedPrimarySpan(
+    static func packedPrimarySpan(
         _ span: CGFloat,
+        windows: borrowing [NiriWindow],
         orientation: Monitor.Orientation,
         limit: CGFloat,
-        contentInset: CGFloat = 0
+        contentInset: CGFloat
     ) -> CGFloat {
-        Self.packedPrimarySpan(
+        packedPrimarySpan(
             span,
-            windows: windowNodes,
+            windows: windows.span,
             orientation: orientation,
             limit: limit,
             contentInset: contentInset
@@ -116,15 +172,17 @@ class NiriContainer: NiriNode {
 
     static func packedPrimarySpan(
         _ span: CGFloat,
-        windows: [NiriWindow],
+        windows: borrowing Span<NiriWindow>,
         orientation: Monitor.Orientation,
         limit: CGFloat,
         contentInset: CGFloat
     ) -> CGFloat {
-        windows.reduce(span) { packed, window in
-            guard let hint = window.packingHints.primary(for: orientation) else { return packed }
-            return max(packed, hint.packed(span - contentInset, limit: limit - contentInset) + contentInset)
+        var packed = span
+        for index in windows.indices {
+            guard let hint = windows[index].packingHints.primary(for: orientation) else { continue }
+            packed = max(packed, hint.packed(span - contentInset, limit: limit - contentInset) + contentInset)
         }
+        return packed
     }
 
     func invalidateCachedPrimarySpans() {
@@ -139,10 +197,13 @@ class NiriContainer: NiriNode {
     func widthBounds(contentInset: CGFloat = 0) -> (min: CGFloat, max: CGFloat?) {
         var minWidth: CGFloat = 1
         var maxWidth: CGFloat?
+        guard !isLiveHomeSpot else { return (minWidth + contentInset, nil) }
 
         for window in windowNodes {
             let constraints = window.constraints.normalized()
-            minWidth = max(minWidth, constraints.minSize.width)
+            if window.deferredMinimumOrientation != .horizontal {
+                minWidth = max(minWidth, constraints.minSize.width)
+            }
             if constraints.hasMaxWidth {
                 let candidateMax = constraints.maxSize.width
                 maxWidth = min(maxWidth ?? candidateMax, candidateMax)
@@ -158,10 +219,13 @@ class NiriContainer: NiriNode {
     func heightBounds() -> (min: CGFloat, max: CGFloat?) {
         var minHeight: CGFloat = 1
         var maxHeight: CGFloat?
+        guard !isLiveHomeSpot else { return (minHeight, nil) }
 
         for window in windowNodes {
             let constraints = window.constraints.normalized()
-            minHeight = max(minHeight, constraints.minSize.height)
+            if window.deferredMinimumOrientation != .vertical {
+                minHeight = max(minHeight, constraints.minSize.height)
+            }
             if constraints.hasMaxHeight {
                 let candidateMax = constraints.maxSize.height
                 maxHeight = min(maxHeight ?? candidateMax, candidateMax)
@@ -190,6 +254,10 @@ class NiriContainer: NiriNode {
         gaps: CGFloat,
         contentInset: CGFloat = 0
     ) {
+        if let liveSlotSpan, liveSlotSpan.orientation == .horizontal {
+            cachedWidth = liveSlotSpan.span
+            return
+        }
         cachedWidth = resolvedWidthPixels(
             isFullWidth ? .proportion(1) : width,
             availableSpan: workingAreaWidth,
@@ -199,24 +267,15 @@ class NiriContainer: NiriNode {
     }
 
     func resolveAndCacheHeight(workingAreaHeight: CGFloat, gaps: CGFloat) {
+        if let liveSlotSpan, liveSlotSpan.orientation == .vertical {
+            cachedHeight = liveSlotSpan.span
+            return
+        }
         cachedHeight = resolvedHeightPixels(
             isFullHeight ? .proportion(1) : height,
             availableSpan: workingAreaHeight,
             gaps: gaps
         )
-    }
-
-    func invalidateCachedPrimarySpan(orientation: Monitor.Orientation) {
-        switch orientation {
-        case .horizontal:
-            cachedWidth = 0
-            widthAnimation = nil
-            targetWidth = nil
-        case .vertical:
-            cachedHeight = 0
-            heightAnimation = nil
-            targetHeight = nil
-        }
     }
 
     override var size: CGFloat {
@@ -276,6 +335,19 @@ class NiriContainer: NiriNode {
 }
 
 extension NiriContainer {
+    func shownWindow(excluding excludedTokens: Set<WindowToken>) -> NiriWindow? {
+        if let active = activeWindow, !excludedTokens.contains(active.token) {
+            return active
+        }
+        return windowNodes.first { !excludedTokens.contains($0.token) }
+    }
+
+    var traceWindowIds: String {
+        windowNodes.map { String($0.token.windowId) }.joined(separator: "+")
+    }
+}
+
+extension NiriContainer {
     func animateMoveFrom(
         displacement: CGPoint,
         clock: AnimationClock?,
@@ -283,68 +355,45 @@ extension NiriContainer {
         displayRefreshRate: Double = 60.0,
         animated: Bool
     ) {
-        guard animated else {
+        guard animated, displacement != .zero, config.isFiniteAndConvergent,
+              displayRefreshRate.isFinite, displayRefreshRate > 0
+        else {
             moveAnimation = nil
-            moveAnimationOrientation = nil
             return
         }
 
-        let orientation: Monitor.Orientation
-        let displacementValue: CGFloat
-        if displacement.x != 0 {
-            orientation = .horizontal
-            displacementValue = displacement.x
-        } else if displacement.y != 0 {
-            orientation = .vertical
-            displacementValue = displacement.y
-        } else {
-            moveAnimation = nil
-            moveAnimationOrientation = nil
-            return
-        }
-
+        let horizontal = displacement.x != 0
+        let orientation: Monitor.Orientation = horizontal ? .horizontal : .vertical
         let now = clock?.now() ?? CACurrentMediaTime()
-        let currentOffset = renderOffset(at: now)
-        let currentValue = switch orientation {
-        case .horizontal: currentOffset.x
-        case .vertical: currentOffset.y
-        }
-        let currentVelocity = moveAnimationOrientation == orientation
-            ? moveAnimation?.currentVelocity(at: now) ?? 0
+        let velocity = moveAnimation?.orientation == orientation
+            ? moveAnimation?.animation.velocity(at: now) ?? 0
             : 0
-        let animation = SpringAnimation(
-            from: 1,
-            to: 0,
-            initialVelocity: currentVelocity,
-            startTime: now,
-            config: config,
-            displayRefreshRate: displayRefreshRate
+        shift(
+            by: horizontal ? displacement.x : displacement.y,
+            orientation: orientation,
+            timing: .init(startTime: now, config: config, initialVelocity: velocity)
         )
-        moveAnimation = MoveAnimation(
-            animation: animation,
-            fromOffset: displacementValue + currentValue
-        )
-        moveAnimationOrientation = orientation
+    }
+
+    func shift(by displacement: CGFloat, orientation: Monitor.Orientation, timing: SpringAnimation.UnitDecay) {
+        let current = renderOffset(at: timing.startTime)
+        let offset = orientation == .horizontal ? current.x : current.y
+        moveAnimation = ColumnMove(animation: timing, fromOffset: displacement + offset, orientation: orientation)
     }
 
     func renderOffset(at time: TimeInterval = CACurrentMediaTime()) -> CGPoint {
-        guard let animation = moveAnimation,
-              let orientation = moveAnimationOrientation
-        else {
-            return .zero
-        }
-        let value = animation.currentOffset(at: time)
-        return switch orientation {
+        guard let moveAnimation else { return .zero }
+        let value = moveAnimation.fromOffset * moveAnimation.animation.value(at: time)
+        return switch moveAnimation.orientation {
         case .horizontal: CGPoint(x: value, y: 0)
         case .vertical: CGPoint(x: 0, y: value)
         }
     }
 
     func tickMoveAnimation(at time: TimeInterval) -> Bool {
-        guard let anim = moveAnimation else { return false }
-        if anim.isComplete(at: time) {
-            moveAnimation = nil
-            moveAnimationOrientation = nil
+        guard let moveAnimation else { return false }
+        if moveAnimation.animation.isComplete(at: time) {
+            self.moveAnimation = nil
             return false
         }
         return true
@@ -354,30 +403,8 @@ extension NiriContainer {
         moveAnimation != nil
     }
 
-    @discardableResult
-    func offsetMoveAnimCurrent(
-        _ offset: CGFloat,
-        orientation: Monitor.Orientation
-    ) -> Bool {
-        guard let anim = moveAnimation,
-              moveAnimationOrientation == orientation
-        else {
-            return false
-        }
-        let now = CACurrentMediaTime()
-        let value = anim.animation.value(at: now)
-        if value > 0.001 {
-            moveAnimation = MoveAnimation(
-                animation: anim.animation,
-                fromOffset: anim.fromOffset + offset / CGFloat(value)
-            )
-        }
-        return true
-    }
-
     func stopAnimations() {
         moveAnimation = nil
-        moveAnimationOrientation = nil
         if let targetWidth {
             cachedWidth = targetWidth
         }
@@ -388,5 +415,53 @@ extension NiriContainer {
         }
         heightAnimation = nil
         targetHeight = nil
+    }
+}
+
+extension NiriContainer {
+    struct KeyboardTileSlot {
+        let position: CGFloat
+        let span: CGFloat
+        let nodeId: NodeId
+    }
+
+    @inline(__always)
+    final func cachedSecondarySlot(
+        for token: WindowToken,
+        at start: CGFloat,
+        configurationRevision: UInt64,
+        axis: NiriAxisLayout
+    ) -> KeyboardTileSlot? {
+        let key = NiriAxisSolveKey(
+            containerRevision: axisSolveRevision, configurationRevision: configurationRevision, axis: axis
+        )
+        func slot(in windows: borrowing [NiriWindow], outputs: borrowing [NiriAxisSolver.Output]) -> KeyboardTileSlot? {
+            let windows = windows.span
+            let spans = outputs.span
+            guard windows.count == spans.count else { return nil }
+
+            var position = start
+            for index in windows.indices {
+                let span = spans[index].value
+                if windows[index].token == token {
+                    guard windows[index].sizingMode == .normal, !windows[index].hasAnyAnimationRunning
+                    else { return nil }
+                    return KeyboardTileSlot(position: position, span: span, nodeId: windows[index].id)
+                }
+                position += span + key.gap
+            }
+            return nil
+        }
+        func project(_ windows: borrowing [NiriWindow]?, memo: borrowing NiriAxisSolveMemo?) -> KeyboardTileSlot? {
+            switch windows {
+            case let .some(windows):
+                switch memo {
+                case let .some(memo) where memo.key == key: slot(in: windows, outputs: memo.outputs)
+                default: nil
+                }
+            case .none: nil
+            }
+        }
+        return project(_cachedWindowNodes, memo: axisSolveMemo)
     }
 }

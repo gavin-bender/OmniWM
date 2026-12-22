@@ -25,8 +25,8 @@ end
 
 local function duration(seconds)
     local minutes = math.ceil(seconds / 60)
-    return if minutes < 60 then omniwm.l10n("%lldm", minutes)
-        else omniwm.l10n("%lldh %lldm", math.floor(minutes / 60), minutes % 60)
+    return if minutes < 60 then string.format("%dm", minutes)
+        else string.format("%dh %dm", math.floor(minutes / 60), minutes % 60)
 end
 
 local function localDay(ctx, seconds)
@@ -36,7 +36,7 @@ end
 
 local function upcomingLabel(ctx, event, now)
     local remaining = event.start - now
-    if remaining <= 2 * 3600 then return omniwm.l10n("in %@", duration(remaining)) end
+    if remaining <= 2 * 3600 then return string.format("in %s", duration(remaining)) end
 
     local time = event.time
     local spaced = string.gsub(time, "%s", "")
@@ -47,9 +47,9 @@ local function upcomingLabel(ctx, event, now)
         time = hour .. (if minute == "00" then "" else ":" .. minute) .. string.lower(period)
     end
     local days = localDay(ctx, event.start) - localDay(ctx, now)
-    if days == 0 then return omniwm.l10n("at %@", time) end
-    if days == 1 then return omniwm.l10n("tmrw at %@", time) end
-    return omniwm.l10n("%@ at %@", ctx.format.date(event.start, "EEE") or event.day, time)
+    if days == 0 then return string.format("at %s", time) end
+    if days == 1 then return string.format("tmrw at %s", time) end
+    return string.format("%s at %s", ctx.format.date(event.start, "EEE") or event.day, time)
 end
 
 local function fittingTitle(ctx, event, slot, size, width, scale)
@@ -125,7 +125,7 @@ local function eventRows(ctx, scale)
     if current then
         local elapsed = (now - current.start) / (current["end"] - current.start)
         add(current, stats.gauge(elapsed * 100, 10 * scale, tint),
-            omniwm.l10n("%@ left", duration(current["end"] - now)), true)
+            string.format("%s left", duration(current["end"] - now)), true)
     end
     if upcoming then
         add(upcoming, look.glyph{ name = "arrow.turn.down.right", size = 9 * scale, w = 10 * scale, color = "secondaryForeground" },
@@ -157,7 +157,7 @@ function render(ctx)
     if not button then
         local scale = look.scale(ctx)
         local props = table.clone(behaviour)
-        if ctx.data.bar.style.vertical then
+        if ctx.select("bar", "style", "vertical") then
             props.gap = 0
             props.pad = 2 * scale
             if m.showIcon then
@@ -204,7 +204,7 @@ end
 function popout(ctx)
     if look.clockBar then return calendar.popout(ctx) end
     if ctx.state.choosingFocus then
-        local rows = { actions.row("chevron.left", omniwm.l10n("Back"), function(ctx)
+        local rows = { actions.row("chevron.left", "Back", function(ctx)
             ctx.state.choosingFocus = false
         end, look.width, true) }
         local modes = ctx.data.focusModes or {}
@@ -217,7 +217,7 @@ function popout(ctx)
             end
             rows[#rows + 1] = row
         end
-        rows[#rows + 1] = actions.row("gearshape", omniwm.l10n("Focus Settings…"), "focus settings", look.width, true)
+        rows[#rows + 1] = actions.row("gearshape", "Focus Settings…", "focus settings", look.width, true)
         return look.panel(ctx, rows)
     end
     local width = calendar.popoutWidth(ctx)
@@ -225,10 +225,10 @@ function popout(ctx)
     if not ctx.data.bar.style.vertical then
         local hidden = eventsHidden(ctx)
         rows[#rows + 1] = actions.row(if hidden then "eye" else "eye.slash",
-            if hidden then omniwm.l10n("Show upcoming events") else omniwm.l10n("Hide upcoming events"),
+            if hidden then "Show upcoming events" else "Hide upcoming events",
             toggleEvents, width, true)
     end
-    rows[#rows + 1] = actions.row(ctx.data.focusSymbol or "moon.fill", omniwm.l10n("Focus"), function(ctx)
+    rows[#rows + 1] = actions.row(ctx.data.focusSymbol or "moon.fill", "Focus", function(ctx)
         ctx.state.choosingFocus = true
     end, width, true)
     return calendar.wrapPopout(ctx, rows)

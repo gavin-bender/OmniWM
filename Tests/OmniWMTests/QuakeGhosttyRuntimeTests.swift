@@ -123,18 +123,73 @@ final class QuakeGhosttyRuntimeTests: XCTestCase {
         }
     }
 
+    func testShellIntegrationUsesOnlyAnInstalledGhosttyExecutable() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func overrides(_ application: URL?) -> String {
+            QuakeGhosttyConfigBuilder.overrideContent(
+                opacity: 1, backgroundEffect: .standardBlur, ghosttyApplication: application
+            )
+        }
+        let application = root.appendingPathComponent("My Apps/Ghostty.app")
+        let bin = application.appendingPathComponent("Contents/MacOS")
+        let executable = bin.appendingPathComponent("ghostty")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let baseline = overrides(nil)
+        XCTAssertFalse(baseline.contains("GHOSTTY_BIN_DIR"))
+        XCTAssertEqual(overrides(application), baseline)
+        try FileManager.default.createDirectory(at: executable, withIntermediateDirectories: false)
+        XCTAssertEqual(overrides(application), baseline)
+        try FileManager.default.removeItem(at: executable)
+        try Data().write(to: executable)
+        XCTAssertEqual(overrides(application), baseline)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+        let expected = baseline + "env = GHOSTTY_BIN_DIR=\(bin.path)\n"
+        XCTAssertEqual(overrides(application), expected)
+        let binary = bin.appendingPathComponent("ghostty-bin")
+        try FileManager.default.moveItem(at: executable, to: binary)
+        try FileManager.default.createSymbolicLink(
+            atPath: executable.path,
+            withDestinationPath: binary.lastPathComponent
+        )
+        XCTAssertEqual(overrides(application), expected)
+
+        let multiline = root.appendingPathComponent("Ghostty\nApp.app")
+        try FileManager.default.moveItem(at: application, to: multiline)
+        XCTAssertEqual(overrides(multiline), baseline)
+    }
+
+    func testTabCloseFocusFollowsGhosttyConfiguration() throws {
+        for (content, closesTowardLeft) in [
+            ("window-close-tab-focus = left", true), ("window-close-tab-focus = right", false), ("", false)
+        ] {
+            let controller =
+                try makeController(
+                    configBuilder: QuakeGhosttyConfigBuilder(operations: configOperations(loading: content))
+                )
+            defer { controller.cleanup() }
+            XCTAssertTrue(controller.ghosttyRuntime.startIfNeeded(for: controller))
+            XCTAssertEqual(controller.ghosttyRuntime.closesTabsTowardLeft, closesTowardLeft, content)
+        }
+    }
+
+    private func configOperations(loading content: String) throws -> QuakeGhosttyConfigOperations {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try content.write(to: file, atomically: true, encoding: .utf8)
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        var operations = QuakeGhosttyConfigOperations.live
+        operations.loadDefaultFiles = { config in
+            file.path.withCString { ghostty_config_load_file(config, $0) }
+        }
+        return operations
+    }
+
     private func checkConfiguration(
         _ content: String,
         palette: AppThemePalette? = nil,
         check: @escaping @Sendable (ghostty_config_t) -> Void
     ) throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try content.write(to: file, atomically: true, encoding: .utf8)
-        defer { try? FileManager.default.removeItem(at: file) }
-        var operations = QuakeGhosttyConfigOperations.live
-        operations.loadDefaultFiles = { config in
-            file.path.withCString { ghostty_config_load_file(config, $0) }
-        }
+        var operations = try configOperations(loading: content)
         let checked = OSAllocatedUnfairLock(initialState: false)
         operations.finalize = { config in
             ghostty_config_finalize(config)

@@ -2,7 +2,6 @@
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
 import Foundation
-import TOML
 
 extension ShellConfigurationCoordinator {
     private struct NewDrawer: Encodable {
@@ -13,7 +12,7 @@ extension ShellConfigurationCoordinator {
     func addDrawer(_ name: String, edge: ShellDrawerConfig.Edge, widget: String, profile: String) async throws {
         let id = ShellDrawerName.normalized(name)
         let directory = shellDirectory
-        let node = try ShellTOMLText.node(NewDrawer(edge: edge.rawValue, widgets: [widget]))
+        let node = try SettingsLuauValue.encoding(NewDrawer(edge: edge.rawValue, widgets: [widget]))
         try await editDrawers(profile: profile) { config in
             let drawers = config.drawers.map(\.id) + config.styleDrawers
             let widgets = ShellDrawerName.widgets(
@@ -32,13 +31,13 @@ extension ShellConfigurationCoordinator {
     ) async throws {
         try await editDrawers(profile: profile) { config in
             guard var widgets = config.drawers.first(where: { $0.id == id })?.widgets else {
-                throw ShellComponentCatalog.Failure(String(localized: "This drawer no longer exists."))
+                throw ShellComponentCatalog.Failure("This drawer no longer exists.")
             }
             change(&widgets)
             guard !widgets.isEmpty else {
-                throw ShellComponentCatalog.Failure(String(localized: "A drawer needs at least one widget."))
+                throw ShellComponentCatalog.Failure("A drawer needs at least one widget.")
             }
-            return try [(["drawer", id, "widgets"], ShellTOMLText.node(widgets))]
+            return try [(["drawer", id, "widgets"], SettingsLuauValue.encoding(widgets))]
         }
     }
 
@@ -46,17 +45,17 @@ extension ShellConfigurationCoordinator {
         try await editDrawers(profile: profile) { config in
             guard !config.styleDrawers.contains(id) else {
                 throw ShellComponentCatalog
-                    .Failure(String(localized: "A drawer that comes with the style can only be reset."))
+                    .Failure("A drawer that comes with the style can only be reset.")
             }
             guard config.drawers.contains(where: { $0.id == id }) else {
-                throw ShellComponentCatalog.Failure(String(localized: "This drawer no longer exists."))
+                throw ShellComponentCatalog.Failure("This drawer no longer exists.")
             }
             return [(["drawer", id], nil)]
         }
     }
 
     private func editDrawers(
-        profile: String, _ edit: @escaping @Sendable (ShellConfig) throws -> [([String], TOMLNode?)]
+        profile: String, _ edit: @escaping @Sendable (ShellConfig) throws -> [([String], SettingsLuauValue?)]
     ) async throws {
         try await ensureLoaded()
         _ = try await editFile(refreshMetadata: false, scansSources: false) { directory in

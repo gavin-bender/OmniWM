@@ -62,24 +62,41 @@ enum ShellDataKey: String, CaseIterable, Sendable {
     case logoLight
     case ambient
     case homelab
+    case nightShift
+    case wifiNetworks
+    case barWindowLayout
+    case visibleContainers
+    case cpuDetail
+    case memoryDetail
+    case diskActivity
+    case sensors
+    case statusItems
 
-    private static let order = allCases
-    static let table = order.map(\.rawValue).joined(separator: "\n")
+    // Each pair comes from the same source, so its fields can share invalidation.
+    private static let sharedDependencies: [[Self]] = [
+        [.app, .bundle],
+        [.focusSymbol, .focusModes],
+        [.spectrum, .tempo],
+    ]
+    private static let dependencyGroups = allCases
+        .filter { !sharedDependencies.joined().contains($0) }
+        .map { [$0] } + sharedDependencies
+    private static let dependencyBits = Dictionary(uniqueKeysWithValues: dependencyGroups.enumerated().flatMap { index, keys in
+        keys.map { ($0, UInt64(1) << index) }
+    })
+
+    static let table = dependencyGroups.map { $0.map(\.rawValue).joined(separator: "\t") }.joined(separator: "\n")
 
     var bit: UInt64 {
-        1 << UInt64(Self.order.firstIndex(of: self) ?? 0)
+        guard let bit = Self.dependencyBits[self] else { preconditionFailure("Missing dependency for \(rawValue)") }
+        return bit
     }
 }
 
 enum ShellVM {
-    static func make(
-        memoryLimit: Int, fonts: ShellFontSet = .init(), strings: ShellStrings = .empty
-    ) -> OpaquePointer? {
+    static func make(memoryLimit: Int, fonts: ShellFontSet = .init()) -> OpaquePointer? {
         let keys = ShellDataKey.table
         guard let vm = keys.withCString({ omni_vm_create(memoryLimit, $0, keys.utf8.count) }) else { return nil }
-        omni_vm_set_localizer(
-            vm, ShellLocalizer.callback, Unmanaged.passRetained(strings).toOpaque(), ShellLocalizer.release
-        )
         omni_vm_set_formatter(vm, ShellFormatter.callback, nil)
         omni_vm_set_measurer(vm, ShellTextMeasurer.callback, nil)
         guard setFonts(fonts, in: vm) == OMNI_OK else {
@@ -156,6 +173,7 @@ struct ShellWidgetData: Equatable, Sendable {
     var awake: ShellAwake?
     var microphone: ShellMicrophone?
     var brightness: ShellBrightness?
+    var nightShift: ShellNightShift?
     var outputs: [ShellAudioOutput]?
     var audioApps: ShellAudioApps?
     var ambient = ShellAmbientState()
@@ -168,12 +186,17 @@ struct ShellWidgetData: Equatable, Sendable {
     var inputSource: ShellInputSource?
     var privacy: ShellPrivacy?
     var wifi: ShellWiFi?
+    var wifiNetworks: ShellWiFiNetworks?
     var connection: ShellConnection?
     var bluetooth: ShellBluetooth?
     var user: ShellUser?
     var thermalPressure: String?
     var thermal: ShellThermal?
     var networkHistory: ShellNetworkHistory?
+    var cpuDetail: ShellCPUDetail?
+    var memoryDetail: ShellMemoryDetail?
+    var diskActivity: ShellDiskActivity?
+    var sensors: ShellSensors?
     var appearance: ShellAppearance?
     var logoLight: Bool?
     var lyrics: ShellLyrics?
@@ -181,6 +204,7 @@ struct ShellWidgetData: Equatable, Sendable {
     var vars: [String: String] = [:]
     var weather: ShellWeather?
     var hiddenBar = ShellHiddenBarData()
+    var statusItemsRevision: UInt64 = 0
     var commandPalette: ShellCommandPaletteData?
     var system: ShellSystemData?
     var homelab: ShellHomelabStats?
@@ -206,6 +230,7 @@ extension ShellWidgetData {
             | Self.changed(.awake, when: awake != previous.awake)
             | Self.changed(.microphone, when: microphone != previous.microphone)
             | Self.changed(.brightness, when: brightness != previous.brightness)
+            | Self.changed(.nightShift, when: nightShift != previous.nightShift)
             | Self.changed(.outputs, when: outputs != previous.outputs)
             | Self.changed(.audioApps, when: audioApps != previous.audioApps)
             | Self.changed(.ambient, when: ambient != previous.ambient)
@@ -218,12 +243,14 @@ extension ShellWidgetData {
             | Self.changed(.inputSource, when: inputSource != previous.inputSource)
             | Self.changed(.privacy, when: privacy != previous.privacy)
             | Self.changed(.wifi, when: wifi != previous.wifi)
+            | Self.changed(.wifiNetworks, when: wifiNetworks != previous.wifiNetworks)
             | Self.changed(.connection, when: connection != previous.connection)
             | Self.changed(.bluetooth, when: bluetooth != previous.bluetooth)
             | Self.changed(.user, when: user != previous.user)
             | Self.changed(.thermalPressure, when: thermalPressure != previous.thermalPressure)
             | Self.changed(.thermal, when: thermal != previous.thermal)
             | Self.changed(.networkHistory, when: networkHistory != previous.networkHistory)
+            | changedStatsKeys(from: previous)
             | Self.changed(.appearance, when: appearance != previous.appearance)
             | Self.changed(.logoLight, when: logoLight != previous.logoLight)
             | Self.changed(.lyrics, when: lyrics != previous.lyrics)
@@ -231,6 +258,7 @@ extension ShellWidgetData {
             | Self.changed(.vars, when: vars != previous.vars)
             | Self.changed(.weather, when: weather != previous.weather)
             | Self.changed(.hiddenBar, when: hiddenBar != previous.hiddenBar)
+            | Self.changed(.statusItems, when: statusItemsRevision != previous.statusItemsRevision)
             | Self.changed(.commandPalette, when: commandPalette != previous.commandPalette)
             | Self.changed(.system, when: system != previous.system)
             | Self.changed(.homelab, when: homelab != previous.homelab)
@@ -241,6 +269,13 @@ extension ShellWidgetData {
             | Self.changed(.title, when: world.title != previous.world.title)
             | Self.changed(.workspaces, when: world.workspaces != previous.world.workspaces)
             | Self.changed(.menuApp, when: world.menuApp != previous.world.menuApp)
+    }
+
+    private func changedStatsKeys(from previous: borrowing Self) -> UInt64 {
+        Self.changed(.cpuDetail, when: cpuDetail != previous.cpuDetail)
+            | Self.changed(.memoryDetail, when: memoryDetail != previous.memoryDetail)
+            | Self.changed(.diskActivity, when: diskActivity != previous.diskActivity)
+            | Self.changed(.sensors, when: sensors != previous.sensors)
     }
 
     private static func changed(_ key: ShellDataKey, when differs: Bool) -> UInt64 {

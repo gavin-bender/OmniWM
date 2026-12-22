@@ -25,7 +25,6 @@ class PackageUpdateChannelTests(unittest.TestCase):
         self.command(scripts / "package-power-helper.sh", "exit 0\n")
         self.command(scripts / "package-beacon.sh", "echo 'unexpected Beacon build' >&2; exit 1\n")
         self.command(scripts / "ghostty-preflight.sh", 'printf "%s\\n" "$OMNIWM_TEST_ROOT/lib"\n')
-        (scripts / "localization.py").write_text("raise SystemExit(0)\n")
         tools = self.root / "tools"
         tools.mkdir()
         for name in ("make", "lipo", "spctl", "syspolicy_check", "xcrun"):

@@ -7,6 +7,10 @@ import OmniWMIPC
 
 extension WMController {
     func configureInputRouting() {
+        configureInputTapRecovery(hotkeys.tapRecovery)
+        presentationShortcutCache.layoutObserver.observe { [weak self] in
+            self?.presentationShortcutLayoutDidChange(KeyboardLayoutKeyCode.charactersByKeyCode())
+        }
         axManager.isWindowParked = { [workspaceManager] windowId in
             workspaceManager.withEntry(forWindowId: windowId) { $0.hiddenState != nil } == true
         }
@@ -18,12 +22,12 @@ extension WMController {
         focusPolicyEngine.intentLedger = intentLedger
         focusPolicyEngine.deadlineWheel = deadlineWheel
         hotkeys.isMouseButtonCaptured = { [weak self] button in
-            self?.mouseEventHandler.state.capturedOtherMouseButton == button
+            self?.mouseEventHandler.tapInputs.capturedOtherMouseButton == button
         }
         hotkeys.onCommand = { [weak self] invocation in
             guard let self else { return }
             if !eventIntake.enqueue(.hotkeyInvocation(invocation)) {
-                _ = commandHandler.handleHotkeyInvocation(invocation)
+                _ = CommandHandler.handleHotkeyInvocation(invocation, controller: self)
             }
         }
         hotkeys.onKeyboardModeChange = { [weak self] kind in
@@ -52,13 +56,10 @@ extension WMController {
             return dwindleLayoutHandler.wrapGroupFocus(direction: reverse ? .up : .down, in: workspace, startingAt: token)
         }
         hotkeys.onWindowSwitcherAction = { [weak self] action, generation in
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                if case .begin = action {
-                    guard settings.windowSwitcher.enabled else { return }
-                    windowSwitcherController.handle(action, generation: generation)
-                } else {
-                    windowSwitcherControllerStorage?.handle(action, generation: generation)
+            guard let self else { return }
+            if !eventIntake.enqueue(.windowSwitcherAction(action, generation: generation)) {
+                DispatchQueue.main.async { [weak self] in
+                    self?.handleWindowSwitcherAction(action, generation: generation)
                 }
             }
         }
@@ -78,25 +79,48 @@ extension WMController {
         settings.onSlideWorkspaceSwitchesChanged = { [weak self] in
             self?.layoutRefreshController.workspaceSwipe.syncAvailability()
         }
+        settings.workspaces.onFocusBorderFadeDisabled = { [weak self] in
+            self?.surfaceReconciler.cancelWorkspaceBorderFade()
+        }
         motionPolicy.onAnimationsEnabledChange = { [weak self] in
-            self?.layoutRefreshController.workspaceSwipe.syncAvailability()
-            self?.workspaceBarManager.refreshShellShaders()
+            guard let self else { return }
+            if !motionPolicy.animationsEnabled { surfaceReconciler.cancelWorkspaceBorderFade() }
+            layoutRefreshController.workspaceSwipe.syncAvailability()
+            workspaceBarManager.refreshShellShaders()
         }
     }
 
     func configureSurfaceCallbacks() {
         configureAppTheming()
+        settings.focus.onParkingEdgeSettingsChange = { [weak self] in
+            self?.surfaceReconciler.noteWorldChanged()
+        }
         traceCaptureCoordinator.onStateChange = { [weak self] in
+            self?.syncScopeValidationWithRecording()
             self?.statusBarController?.handleTraceCaptureStateChange()
         }
         secureInputIndicator.openHotkeysSettings = { [weak self] in
             self?.statusBarController?.openSettings(section: .hotkeys)
+        }
+        secureInputIndicator.showsExplanationAutomatically = settings.showSecureInputExplanation
+        settings.onShowSecureInputExplanationChanged = { [weak self] enabled in
+            self?.secureInputIndicator.showsExplanationAutomatically = enabled
         }
         tabRailManager.previewHost = self
         tabRailManager.resolvePreviewHandle = { [weak self] token in self?.workspaceManager.handle(for: token) }
         tabRailManager.ringOrderedAbove = { [weak self] in self?.surfaceReconciler.ringWindowId(orderedAbove: $0) }
         tabRailManager.onTabAction = { [weak self] info, token, action in
             self?.mouseEventHandler.performTabBarAction(action, token: token, info: info)
+        }
+        tabRailManager.onDrag = { [weak self] drag in
+            self?.mouseEventHandler.handleTabRailDrag(drag)
+        }
+        tabRailManager.acceptsDrags = { [weak self] info in
+            guard let self else { return false }
+            switch info.owner {
+            case .niriColumn: return isNiriStrip(info.workspaceId)
+            case .dwindleTile: return workspaceManager.activeLayoutKind(for: info.workspaceId) == .dwindle
+            }
         }
         tabRailManager.onSelect = { [weak self] info, visualIndex, token in
             guard let self else { return }
@@ -206,24 +230,91 @@ extension WMController {
         Task { @MainActor in
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = String(localized: "Enable “Displays have separate Spaces”")
-            alert.informativeText = String(localized:
-                "OmniWM requires the macOS setting “Displays have separate Spaces.” Turn it on in System Settings > Desktop & Dock > Mission Control, then log out and back in. Window management stays paused until it is enabled."
-            )
-            alert.addButton(withTitle: String(localized: "OK"))
+            alert.messageText = "Enable “Displays have separate Spaces”"
+            alert.informativeText = "OmniWM requires the macOS setting “Displays have separate Spaces.” Turn it on in System Settings > Desktop & Dock > Mission Control, then log out and back in. Window management stays paused until it is enabled."
+            alert.addButton(withTitle: "OK")
             _ = alert.runModal()
         }
     }
 
-    func updateHotkeyBindings(_ bindings: [HotkeyBinding], force: Bool = false) {
-        let enabledBindings = bindings.filter { settings.isCommandFeatureEnabled($0.command) }
+    func startConfigScript(at fileURL: URL) {
+        guard configScript == nil else { return }
+        let script = ConfigScriptController(
+            fileURL: fileURL,
+            settings: settings,
+            loader: configScriptLoader,
+            wmController: self,
+            recipeStore: flexRecipeStore
+        ) { [weak self] resolution in
+            guard let self else { return }
+            updateHotkeyBindings(settings.hotkeyBindings, scriptResolution: resolution)
+        }
+        script.onDiagnosticChanged = { [weak self] diagnostic in self?.configScriptDiagnostic = diagnostic }
+        script.onRulesChanged = { [weak self] in self?.updateAppRules() }
+        configScript = script
+        script.start()
+    }
+
+    func stopConfigScript() {
+        configScript?.stop()
+        configScript = nil
+    }
+
+    func stopConfigScriptForQuit() async {
+        guard let script = configScript else { return }
+        stopConfigScript()
+        await script.waitForLaunchCancellation()
+    }
+
+    func updateHotkeyBindings(
+        _ bindings: [HotkeyBinding],
+        force: Bool = false,
+        scriptResolution: ConfigScriptShortcutResolution? = nil
+    ) {
+        if let mask = windowRuleEngine.shortcutYields.hyperMask, mask != settings.hyperKeyModifiers.carbonMask {
+            reloadRuleShortcutYields()
+        }
+        let resolved = scriptResolution ?? configScript?.resolveBindings(for: bindings)
+        let enabledBindings = resolved?.bindings ?? bindings.filter {
+            !$0.command.isPresentationLocal && settings.isCommandFeatureEnabled($0.command)
+        }
         hotkeys.updateBindings(
             enabledBindings,
             systemHyperTrigger: settings.systemHyperTrigger,
-            force: force
+            namedModes: resolved?.namedModes,
+            force: force,
+            preservingRegistrations: resolved?.preservingRegistrations == true
         )
+        keyboardModeIndicator.commandLabels = resolved?.commandLabels ?? [:]
+        mouseEventHandler.syncTapFilterSnapshot()
+        if scriptResolution == nil {
+            configScript?.publishDiagnostics(overrides: resolved?.overrides)
+        }
+        if presentationShortcutCache.updateBindings(settings.hotkeyBindings, effectiveBindings: enabledBindings) {
+            refreshOpenPresentationShortcuts()
+        }
         refreshHotkeyFailureSnapshots()
         refreshDiagnosticsIssues()
         refreshKeyboardModeIndicator()
+    }
+
+    func presentationShortcuts() -> PresentationShortcuts {
+        presentationShortcutCache.shortcuts
+    }
+
+    func presentationShortcutLayoutDidChange(_ layout: [UInt16: UInt16]) {
+        guard presentationShortcutCache.updateLayout(layout) else { return }
+        refreshOpenPresentationShortcuts()
+    }
+
+    private func refreshOpenPresentationShortcuts() {
+        if focusPolicyEngine.hasLease(owner: .commandPalette) {
+            commandPaletteController.refreshPaletteShortcutsIfVisible()
+        }
+        windowActionHandlerStorage?.refreshOverviewShortcutsIfActive()
+    }
+
+    var isHyperTriggerActive: Bool {
+        hotkeys.isHyperTriggerActive
     }
 }

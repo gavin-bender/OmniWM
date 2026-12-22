@@ -13,25 +13,45 @@ struct BorderSettingsTab: View {
             Section("Window Borders") {
                 Toggle("Enable Borders", isOn: Bindable(settings.borders).enabled)
                     .id("Enable Borders")
+                    .settingsField(.bordersEnabled)
                     .onChange(of: settings.borders.enabled) { _, _ in
                         controller.borderSettingsChanged()
                     }
 
                 if settings.borders.enabled {
                     SettingsSliderRow(
-                        label: String(localized: "Border Width"),
+                        field: .init(.bordersWidth),
+                        label: "Border Width",
                         value: Bindable(settings.borders).width,
                         range: 1 ... 12,
                         step: 0.5,
-                        valueText: String(
-                            localized: "\(settings.borders.width.formatted(.number.precision(.fractionLength(1)))) px"
-                        ),
+                        valueText: "\(settings.borders.width.formatted(.number.precision(.fractionLength(1)))) px",
                         valueWidth: 56
                     )
                     .id("Border Width")
                     .onChange(of: settings.borders.width) { _, _ in
                         controller.borderSettingsChanged()
                     }
+
+                    BorderPlacementRows(borders: settings.borders) {
+                        controller.borderSettingsChanged()
+                    }
+
+                    BorderColorOverrideRow(
+                        title: "Floating Window Border Color",
+                        color: floatingColorBinding(\.floatingColor),
+                        initialColor: settings.borders.color,
+                        inheritance: floatingInheritance(isDark: false)
+                    )
+                    .settingsField(.bordersFloatingColor)
+                    BorderColorOverrideRow(
+                        title: "Dark Mode Floating Window Border Color",
+                        color: floatingColorBinding(\.floatingDarkColor),
+                        initialColor: settings.borders.floatingColor
+                            ?? settings.borders.darkColor ?? settings.borders.color,
+                        inheritance: floatingInheritance(isDark: true)
+                    )
+                    .settingsField(.bordersFloatingDarkColor)
 
                     if let gradient = controller.desktopBorderGradient, let name = controller.desktopBorderThemeName {
                         themeGradientPreview(gradient, name: name)
@@ -46,20 +66,21 @@ struct BorderSettingsTab: View {
 
                     Toggle("Glow", isOn: glowEnabledBinding)
                         .id("Glow")
+                        .settingsField(.bordersGlowEnabled)
                     if settings.borders.glow?.enabled == true {
                         SettingsSliderRow(
-                            label: String(localized: "Glow Radius"),
+                            field: .init(.bordersGlowRadius),
+                            label: "Glow Radius",
                             value: glowRadiusBinding,
                             range: 0 ... 32,
                             step: 1,
-                            valueText: String(
-                                localized: "\((settings.borders.glow?.radius ?? 0).formatted(.number.precision(.fractionLength(0)))) pt"
-                            ),
+                            valueText: "\((settings.borders.glow?.radius ?? 0).formatted(.number.precision(.fractionLength(0)))) pt",
                             valueWidth: 56
                         )
                         .id("Glow Radius")
                         SettingsSliderRow(
-                            label: String(localized: "Glow Opacity"),
+                            field: .init(.bordersGlowOpacity),
+                            label: "Glow Opacity",
                             value: glowOpacityBinding,
                             range: 0 ... 1,
                             step: 0.05,
@@ -69,22 +90,32 @@ struct BorderSettingsTab: View {
                         )
                         .id("Glow Opacity")
                         BorderColorOverrideRow(
-                            title: String(localized: "Glow Color"),
+                            title: "Glow Color",
                             color: glowColorBinding(\.color),
                             initialColor: settings.borders.color,
                             inheritance: glowInheritance(isDark: false)
                         )
+                        .settingsField(.bordersGlowColor)
                         BorderColorOverrideRow(
-                            title: String(localized: "Dark Mode Glow Color"),
+                            title: "Dark Mode Glow Color",
                             color: glowColorBinding(\.darkColor),
                             initialColor: settings.borders.glow?.color
                                 ?? settings.borders.darkColor ?? settings.borders.color,
                             inheritance: glowInheritance(isDark: true)
                         )
+                        .settingsField(.bordersGlowDarkColor)
                     }
                 }
+
+                WorkspaceBorderFadeRows(
+                    workspaces: settings.workspaces,
+                    animationsEnabled: controller.motionPolicy.animationsEnabled
+                )
+                .disabled(!settings.borders.enabled)
             }
             .id("Window Borders")
+
+            InactiveWindowDimmingSection(borders: settings.borders, controller: controller)
 
             Section("About") {
                 Text("Borders are displayed around the currently focused window.")
@@ -128,6 +159,7 @@ struct BorderSettingsTab: View {
     @ViewBuilder private var manualBorderColors: some View {
         ColorPicker("Border Color", selection: colorBinding, supportsOpacity: true)
             .id("Border Color")
+            .settingsField(.bordersColor)
         BorderColorOverrideRow(
             title: String(localized: "Dark Mode Border Color"),
             color: darkColorBinding,
@@ -137,6 +169,7 @@ struct BorderSettingsTab: View {
 
         Toggle("Gradient Border", isOn: gradientEnabledBinding)
             .id("Gradient Border")
+            .settingsField(.bordersGradientEnabled)
     }
 
     private var gradientDirectionPicker: some View {
@@ -146,13 +179,16 @@ struct BorderSettingsTab: View {
             }
         }
         .id("Gradient Direction")
+            .settingsField(.bordersGradientDirection)
     }
 
     @ViewBuilder private var manualGradientStops: some View {
         ColorPicker("Gradient Start", selection: gradientStartBinding, supportsOpacity: true)
             .id("Gradient Start")
+            .settingsField(.bordersGradientStart)
         ColorPicker("Gradient End", selection: gradientEndBinding, supportsOpacity: true)
             .id("Gradient End")
+            .settingsField(.bordersGradientEnd)
         BorderColorOverrideRow(
             title: String(localized: "Dark Mode Gradient Start"),
             color: gradientDarkColorBinding(\.start),
@@ -312,13 +348,38 @@ struct BorderSettingsTab: View {
 
     private func glowInheritance(isDark: Bool) -> String {
         if isDark, settings.borders.glow?.color != nil {
-            return String(localized: "Inherits Glow Color")
+            return "Inherits Glow Color"
         }
+        return borderInheritance(isDark: isDark)
+    }
+
+    private func borderInheritance(isDark: Bool) -> String {
         if controller.desktopBorderGradient != nil || settings.borders.gradient?.enabled == true {
-            return isDark ? String(localized: "Inherits Dark Border Gradient") :
-                String(localized: "Inherits Border Gradient")
+            return isDark ? "Inherits Dark Border Gradient" :
+                "Inherits Border Gradient"
         }
-        return isDark ? String(localized: "Inherits Dark Border Color") : String(localized: "Inherits Border Color")
+        return isDark ? "Inherits Dark Border Color" : "Inherits Border Color"
+    }
+}
+
+extension BorderSettingsTab {
+    private func floatingColorBinding(
+        _ keyPath: ReferenceWritableKeyPath<BorderSettings, SettingsColor?>
+    ) -> Binding<SettingsColor?> {
+        Binding(
+            get: { [settings] in settings.borders[keyPath: keyPath] },
+            set: { [settings, controller] color in
+                settings.borders[keyPath: keyPath] = color
+                controller.borderSettingsChanged()
+            }
+        )
+    }
+
+    private func floatingInheritance(isDark: Bool) -> String {
+        if isDark, settings.borders.floatingColor != nil {
+            return "Inherits Floating Window Border Color"
+        }
+        return borderInheritance(isDark: isDark)
     }
 }
 
@@ -326,9 +387,9 @@ extension BorderGradientDirection {
     fileprivate var label: String {
         switch self {
         case .topLeftToBottomRight:
-            return String(localized: "Top Left \u{2192} Bottom Right")
+            return "Top Left \u{2192} Bottom Right"
         case .topRightToBottomLeft:
-            return String(localized: "Top Right \u{2192} Bottom Left")
+            return "Top Right \u{2192} Bottom Left"
         }
     }
 }
@@ -342,6 +403,7 @@ private struct BorderColorOverrideRow: View {
     var body: some View {
         HStack {
             Text(title)
+                .id(title)
             Spacer()
             if color != nil {
                 ColorPicker(title, selection: colorBinding, supportsOpacity: true)
@@ -370,5 +432,53 @@ private struct BorderColorOverrideRow: View {
                 color = converted
             }
         )
+    }
+}
+
+private struct BorderPlacementRows: View {
+    @Bindable var borders: BorderSettings
+    let onChange: () -> Void
+
+    var body: some View {
+        Toggle("Draw Border Above Windows", isOn: $borders.aboveWindows)
+            .id("Draw Border Above Windows")
+            .settingsField(.bordersAboveWindows)
+            .onChange(of: borders.aboveWindows) { _, _ in onChange() }
+        SettingsCaption(
+            "When off, the window’s shadow can dim the border. "
+                + "This keeps the border from triggering Webex’s floating mini window."
+        )
+        SettingsCaption(
+            "When on, the settled border draws above the focused window’s shadow. "
+                + "Webex may switch to its floating mini window while the meeting is focused."
+        )
+    }
+}
+
+private struct WorkspaceBorderFadeRows: View {
+    @Bindable var workspaces: WorkspaceSettings
+    let animationsEnabled: Bool
+
+    var body: some View {
+        Toggle("Fade In Focus Border", isOn: $workspaces.focusBorderFadeIn)
+            .id("Fade In Focus Border")
+            .disabled(!animationsEnabled)
+            .settingsField(.generalFocusBorderFadeIn)
+        SettingsCaption(
+            "After an animated workspace switch or swipe, the focused window’s border fades in. Requires borders and animations."
+        )
+        if workspaces.focusBorderFadeIn {
+            SettingsSliderRow(
+                field: .init(.generalFocusBorderFadeInDuration),
+                label: "Fade Duration",
+                value: $workspaces.focusBorderFadeInDuration,
+                range: FocusBorderFadeDuration.range,
+                step: 0.01,
+                valueText: "\(workspaces.focusBorderFadeInDuration.formatted(.number.precision(.fractionLength(2))))s",
+                resetAction: { workspaces.focusBorderFadeInDuration = FocusBorderFadeDuration.defaultValue }
+            )
+            .id("Fade Duration")
+            .disabled(!animationsEnabled)
+        }
     }
 }

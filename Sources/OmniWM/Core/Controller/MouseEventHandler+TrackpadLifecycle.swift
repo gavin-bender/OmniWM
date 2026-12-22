@@ -18,7 +18,7 @@ extension MouseEventHandler {
             config.workspaceSwipeAxis = axis
         }
         config.overviewAction = controller.settings.overview.enabled ? lockedContext.overviewAction : nil
-        let translation = CGVector(dx: metrics.cumulativeX, dy: metrics.cumulativeY)
+        let translation = metrics.translation(surfaceAspectRatio: state.gestureSurfaceAspectRatio)
         guard let mode = TrackpadGestureIntent.resolveMode(
             config,
             fingerCount: lockedContext.fingerCount,
@@ -27,7 +27,7 @@ extension MouseEventHandler {
             columnContextAvailable: lockedContext.columnScrollCandidate && controller.niriEngine != nil,
             windowContextAvailable: lockedContext.windowGestureTarget != nil
         ) else {
-            dropGestureUnlessDirectionMayResolve(config, lockedContext: lockedContext, translation: translation)
+            dropGestureUnlessDirectionMayResolve(config, lockedContext: lockedContext, metrics: metrics)
             return false
         }
         if case .overview = mode, overviewGestureInteractive,
@@ -45,41 +45,58 @@ extension MouseEventHandler {
         MouseTrace.record("gesture: committed \(mode) with \(lockedContext.fingerCount) fingers")
         metrics.traceRecognition(mode, timestamp: timestamp)
         state.activeGestureMode = mode
-        state.gesturePhase = .committed
+        tapInputs.gesturePhase = .committed
         if case let .workspaceSwitch(axis) = mode {
-            let isTouchScreen = lockedContext.contactSession?.isTouchScreen == true
-            let gain = controller.workspaceManager.monitor(byId: lockedContext.monitorId).map {
-                liveWorkspaceGain(for: axis, monitor: $0, directTouch: isTouchScreen)
-            } ?? 1
-            if controller.layoutRefreshController.workspaceSwipe.begin(
-                axis: axis, cumulative: gain * axis.workspaceMovement(x: metrics.cumulativeX, y: metrics.cumulativeY, isTouchScreen: isTouchScreen),
-                timestamp: timestamp,
-                recognitionMovement: SwipeEvent(
-                    delta: Double(gain * axis.workspaceMovement(x: metrics.rawDeltaX, y: metrics.rawDeltaY, isTouchScreen: isTouchScreen)),
-                    timestamp: metrics.previousTimestamp
-                ), directTouch: isTouchScreen && controller.settings.usesLiveWorkspaceSwipes
-            ) { state.workspaceSwipeFired = true }
+            beginWorkspaceSwipe(axis: axis, metrics: metrics, lockedContext: lockedContext, timestamp: timestamp, controller: controller)
         } else {
             controller.layoutRefreshController.workspaceSwipe.otherGestureRecognized(on: lockedContext.monitorId)
         }
         return true
     }
 
+    private func beginWorkspaceSwipe(
+        axis: WorkspaceSwipeAxis,
+        metrics: GestureFrameMetrics,
+        lockedContext: MouseInputState.LockedGestureContext,
+        timestamp: TimeInterval,
+        controller: WMController
+    ) {
+        let isTouchScreen = lockedContext.contactSession?.isTouchScreen == true
+        state.workspaceSwipeSensitivity = isTouchScreen ? 1 : CGFloat(controller.settings.gestures.workspaceSwipeSensitivityUntracked)
+        let gain = controller.workspaceManager.monitor(byId: lockedContext.monitorId).map {
+            liveWorkspaceGain(for: axis, monitor: $0, directTouch: isTouchScreen)
+        } ?? 1
+        if controller.layoutRefreshController.workspaceSwipe.begin(
+            axis: axis,
+            cumulative: gain * workspaceSwipeTravel(axis, x: metrics.cumulativeX, y: metrics.cumulativeY, isTouchScreen: isTouchScreen),
+            timestamp: timestamp,
+            recognitionMovement: SwipeEvent(
+                delta: Double(gain * workspaceSwipeTravel(axis, x: metrics.rawDeltaX, y: metrics.rawDeltaY, isTouchScreen: isTouchScreen)),
+                timestamp: metrics.previousTimestamp
+            ),
+            directTouch: isTouchScreen && controller.settings.usesLiveWorkspaceSwipes
+        ) { state.workspaceSwipeFired = true }
+    }
+
     private func dropGestureUnlessDirectionMayResolve(
         _ config: TrackpadGestureIntent.Config,
         lockedContext: MouseInputState.LockedGestureContext,
-        translation: CGVector
+        metrics: GestureFrameMetrics
     ) {
         if lockedContext.windowGestureTarget == nil,
            TrackpadGestureIntent.directionMayStillResolve(
                config,
                fingerCount: lockedContext.fingerCount,
-               cumulativeTranslation: translation
+               cumulativeTranslation: CGVector(dx: metrics.cumulativeX, dy: metrics.cumulativeY),
+               surfaceAspectRatio: state.gestureSurfaceAspectRatio
            )
         {
             return
         }
         state.suppressGestureStartUntilAllTouchesLift = true
+        if lockedContext.fingerCount != TrackpadGestureIntent.appScrollFingerCount {
+            state.droppedGestureContext = lockedContext
+        }
         resetGestureState()
     }
 
@@ -135,13 +152,17 @@ extension MouseEventHandler {
                 abortActiveGestureIfNeeded()
                 return
             }
-            updateActiveMove(at: gestureWindowLocation(for: lockedContext))
+            let speed = controller.settings.gestures.windowMoveSensitivity
+            let point = gestureWindowLocation(for: lockedContext, in: monitor.frame, speed: speed, clamp: true)
+            updateActiveMove(at: point, on: monitor)
         case .windowResize:
             guard state.gestureOwnsWindowInteraction, state.isResizing else {
                 abortActiveGestureIfNeeded()
                 return
             }
-            updateManagedResize(at: gestureWindowLocation(for: lockedContext))
+            let speed = controller.settings.gestures.windowResizeSensitivity
+            let point = gestureWindowLocation(for: lockedContext, in: monitor.frame, speed: speed, clamp: false)
+            updateManagedResize(at: point)
         case nil:
             abortActiveGestureIfNeeded()
         }
@@ -162,11 +183,19 @@ extension MouseEventHandler {
         timestamp: TimeInterval
     ) {
         guard let controller else { return }
-        let cumulative = axis.workspaceMovement(x: metrics.cumulativeX, y: metrics.cumulativeY, isTouchScreen: isTouchScreen)
-        let monitor = controller.workspaceManager.monitor(byId: monitorId)
-        let gain = monitor.map { liveWorkspaceGain(for: axis, monitor: $0, directTouch: isTouchScreen) } ?? 1
-        if controller.layoutRefreshController.workspaceSwipe.update(cumulative: cumulative * gain, timestamp: timestamp) { return }
+        let cumulative = workspaceSwipeTravel(axis, x: metrics.cumulativeX, y: metrics.cumulativeY, isTouchScreen: isTouchScreen)
+        let gain = controller.workspaceManager.monitor(byId: monitorId).map {
+            liveWorkspaceGain(for: axis, monitor: $0, directTouch: isTouchScreen)
+        } ?? 1
+        if controller.layoutRefreshController.workspaceSwipe.update(cumulative: cumulative * gain, timestamp: timestamp) {
+            state.workspaceSwipeFired = true
+            return
+        }
         handleWorkspaceSwipeFrame(axis: axis, cumulative: cumulative, monitorId: monitorId)
+    }
+
+    private func workspaceSwipeTravel(_ axis: WorkspaceSwipeAxis, x: CGFloat, y: CGFloat, isTouchScreen: Bool) -> CGFloat {
+        axis.workspaceMovement(x: x, y: y, isTouchScreen: isTouchScreen) * state.workspaceSwipeSensitivity
     }
 
     private func handleOverviewSwipe(
@@ -191,11 +220,13 @@ extension MouseEventHandler {
             return
         }
         let translation = CGPoint(x: metrics.cumulativeX, y: metrics.cumulativeY)
-        guard TrackpadGestureIntent.overviewTriggered(action: action, translation: translation) else { return }
+        guard TrackpadGestureIntent.overviewTriggered(
+            action: action, translation: translation, surfaceAspectRatio: state.gestureSurfaceAspectRatio
+        ) else { return }
         retainConsumedTrackpadSession()
         state.suppressGestureStartUntilAllTouchesLift = true
-        state.consumeTrackpadScrollUntilAllTouchesLift = true
-        state.suppressTrackpadMomentumScroll = true
+        tapInputs.consumeTrackpadScrollUntilAllTouchesLift = true
+        tapInputs.suppressTrackpadMomentumScroll = true
         resetGestureState(settleViewportGesture: false)
         switch action {
         case .open:
@@ -232,7 +263,7 @@ extension MouseEventHandler {
         switch state.activeGestureMode {
         case .overview:
             controller?.windowActionHandler.endOverviewGesture(timestamp: allowFlick ? timestamp : nil)
-            state.suppressTrackpadMomentumScroll = true
+            tapInputs.suppressTrackpadMomentumScroll = true
         case let .workspaceSwitch(axis):
             finalizeWorkspaceSwipe(
                 monitorId: lockedContext.monitorId,
@@ -267,7 +298,7 @@ extension MouseEventHandler {
         allowFlick: Bool,
         timestamp: TimeInterval
     ) {
-        defer { state.suppressTrackpadMomentumScroll = true }
+        defer { tapInputs.suppressTrackpadMomentumScroll = true }
         if controller?.layoutRefreshController.workspaceSwipe
             .release(timestamp: timestamp, allowFlick: allowFlick) == true
         {
@@ -284,20 +315,20 @@ extension MouseEventHandler {
                 allowFlick: allowFlick, fired: state.workspaceSwipeFired
             ))
         }
-        guard allowFlick, !state.workspaceSwipeFired else { return }
-        state.workspaceSwipeTracker.push(delta: 0, timestamp: timestamp)
+        guard let controller, allowFlick, !state.workspaceSwipeFired else { return }
         guard let displacement = TrackpadGestureIntent.releaseFlickDisplacement(
                   cumulativeAxisUnits: cumulative,
-                  velocity: state.workspaceSwipeTracker.velocity()
+                  velocity: state.workspaceSwipeTracker.velocity(atRelease: timestamp)
+                      * Double(state.workspaceSwipeSensitivity)
               ),
               let isNext = TrackpadGestureIntent.isNextWorkspace(
                   axis: axis,
                   displacement: displacement,
-                  naturalDirection: controller?.settings.gestures.invertDirection ?? true
+                  naturalDirection: controller.settings.gestures.invertDirection
               )
         else { return }
         state.workspaceSwipeFired = true
-        controller?.workspaceNavigationHandler.switchWorkspaceBySwipe(isNext: isNext, monitorId: monitorId)
+        controller.workspaceNavigationHandler.switchWorkspaceBySwipe(isNext: isNext, monitorId: monitorId)
     }
 
     func finalizeOrCancelCommittedGesture(
@@ -353,18 +384,20 @@ extension MouseEventHandler {
                 scale: geometry.scale
             )
         }
-        completeTrackpadViewportGesture(selectedWindow, engine: engine, workspaceId: wsId, focus: shouldFocusSelection)
+        completeTrackpadViewportGesture(
+            selectedWindow, engine: engine, workspaceId: wsId, orientation: orientation, focus: shouldFocusSelection
+        )
     }
 
     private func completeTrackpadViewportGesture(
         _ selectedWindow: NiriWindow?, engine: NiriLayoutEngine, workspaceId wsId: WorkspaceDescriptor.ID,
-        focus shouldFocusSelection: Bool
+        orientation: Monitor.Orientation, focus shouldFocusSelection: Bool
     ) {
         guard let controller else { return }
         if let selectedWindow {
             rememberViewportFocusAnchor(selectedWindow, engine: engine, wsId: wsId)
             if shouldFocusSelection {
-                focusViewportSelectionAfterGesture(selectedWindow)
+                focusViewportSelectionAfterGesture(selectedWindow, in: wsId, orientation: orientation)
             }
         }
         if controller.workspaceManager.animationDriver.hasMotion(in: wsId) {
@@ -378,9 +411,9 @@ extension MouseEventHandler {
         retainConsumedTrackpadSession()
         finishCommittedGestureOnRelease(timestamp: timestamp, allowFlick: true)
         state.suppressGestureStartUntilAllTouchesLift = true
-        state.consumeTrackpadScrollUntilAllTouchesLift = true
+        tapInputs.consumeTrackpadScrollUntilAllTouchesLift = true
         resetGestureState()
-        state.suppressTrackpadMomentumScroll = true
+        tapInputs.suppressTrackpadMomentumScroll = true
     }
 
     func cancelCommittedGestureViewportState(
@@ -393,7 +426,7 @@ extension MouseEventHandler {
         guard let liveOffset = driver.liveViewOffset(in: wsId, semanticOffset: semanticOffset) else { return }
         controller.workspaceManager.withNiriViewportState(for: wsId) { vstate in
             vstate.jumpOffset(to: liveOffset)
-            vstate.viewOffsetToRestore = nil
+            vstate.fullscreenViewportRestore = nil
             vstate.activatePrevColumnOnRemoval = nil
         }
         if requestRelayout {
@@ -402,13 +435,13 @@ extension MouseEventHandler {
     }
 
     func abortActiveGestureIfNeeded() {
-        if state.gesturePhase == .committed {
+        if tapInputs.gesturePhase == .committed {
             retainConsumedTrackpadSession()
             if case .overview = state.activeGestureMode {
-                state.suppressTrackpadMomentumScroll = true
+                tapInputs.suppressTrackpadMomentumScroll = true
             } else if case .workspaceSwitch = state.activeGestureMode {
                 controller?.layoutRefreshController.workspaceSwipe.cancel(reason: "gesture-aborted")
-                state.suppressTrackpadMomentumScroll = true
+                tapInputs.suppressTrackpadMomentumScroll = true
             } else if state.activeGestureMode?.isWindowInteraction == true {
                 cancelGestureWindowInteraction()
             } else if let lockedContext = state.lockedGestureContext {
@@ -425,7 +458,7 @@ extension MouseEventHandler {
                 assertionFailure("Committed gesture missing locked context")
             }
             state.suppressGestureStartUntilAllTouchesLift = true
-            state.consumeTrackpadScrollUntilAllTouchesLift = true
+            tapInputs.consumeTrackpadScrollUntilAllTouchesLift = true
         }
         resetGestureState()
     }
@@ -442,7 +475,7 @@ extension MouseEventHandler {
         {
             cancelCommittedGestureViewportState(for: lockedContext.workspaceId)
         }
-        state.gesturePhase = .idle
+        tapInputs.gesturePhase = .idle
         state.gestureStartX = 0.0
         state.gestureStartY = 0.0
         state.gestureLastAverageX = 0.0
@@ -453,5 +486,6 @@ extension MouseEventHandler {
         state.gestureFingerCountMismatchSince = nil
         state.viewportGestureSessionID = nil
         state.workspaceSwipeFired = false
+        state.workspaceSwipeSensitivity = 1
     }
 }

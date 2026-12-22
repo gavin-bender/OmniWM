@@ -43,7 +43,7 @@ final class ShellWiFiQuickJoinTests: XCTestCase {
         monitor.setListening(true)
         defer { monitor.setListening(false) }
         await changes.wait { monitor.value?.quickJoin?.networks.first?.id == target.id }
-        monitor.perform(.join(target.id))
+        monitor.perform(.joinSuggestion(target.id))
         current.withLock { $0 = target.ssid }
         monitor.setListening(false)
         monitor.setListening(true)
@@ -114,16 +114,16 @@ final class ShellWiFiQuickJoinTests: XCTestCase {
         await changes.wait { monitor.value?.quickJoin?.networks.count == 1 }
         let id = try XCTUnwrap(monitor.value?.quickJoin?.networks.first?.id)
         XCTAssertNotEqual(id, old)
-        monitor.perform(.join(old))
+        monitor.perform(.joinSuggestion(old))
         XCTAssertNil(monitor.value?.quickJoin?.joining)
-        monitor.perform(.join(id))
+        monitor.perform(.joinSuggestion(id))
         XCTAssertEqual(monitor.value?.quickJoin?.joining, id)
         monitor.perform(.scan)
         XCTAssertFalse(monitor.value?.quickJoin?.scanning == true)
         await changes.wait { monitor.value?.quickJoin?.failure == "join" }
         monitor.setQuickJoinVisible(false)
         XCTAssertNil(monitor.value?.quickJoin)
-        monitor.perform(.join(id))
+        monitor.perform(.joinSuggestion(id))
         XCTAssertNil(monitor.value?.quickJoin)
     }
 
@@ -174,7 +174,7 @@ final class ShellWiFiQuickJoinTests: XCTestCase {
         monitor.perform(.scan)
         await changes.wait { monitor.value?.quickJoin?.networks.count == 1 }
         let id = try XCTUnwrap(monitor.value?.quickJoin?.networks.first?.id)
-        monitor.perform(.join(id))
+        monitor.perform(.joinSuggestion(id))
         await changes.wait {
             monitor.value?.ssid == "bigshot3" && monitor.value?.quickJoin?.scanning == false
         }
@@ -199,7 +199,7 @@ final class ShellWiFiQuickJoinTests: XCTestCase {
         let confirmed = widget.renderPopout()
         XCTAssertTrue(widget.strings(OMNI_VIEW_POPOUT).contains("Join Network"))
         XCTAssertTrue(confirmed.contains { widget.text.string($0.content.action) == command })
-        XCTAssertEqual(ShellAction(command), .wifi(.join(guest.id)))
+        XCTAssertEqual(ShellAction(command), .wifi(.joinSuggestion(guest.id)))
         XCTAssertNil(ShellAction("wifi join \(guest.ssid)"))
         XCTAssertNil(ShellAction(command + " extra"))
         widget.layoutPopout()

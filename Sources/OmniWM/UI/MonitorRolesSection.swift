@@ -10,7 +10,7 @@ struct MonitorRolesSection: View {
     let onRankingChanged: () -> Void
 
     var body: some View {
-        Section("Monitor Roles") {
+        Section {
             ForEach(Array(settings.ranking.enumerated()), id: \.element) { index, entry in
                 RankedMonitorRow(
                     role: rankedMonitorRoleLabel(at: index),
@@ -41,20 +41,22 @@ struct MonitorRolesSection: View {
 
             if settings.ranking.isEmpty {
                 SettingsCaption(
-                    localized: "Main is the display with the macOS menu bar; Secondary and Tertiary are the next displays in arrangement order. Add displays here to choose the order yourself: the highest-ranked connected display becomes Main, then Secondary, then Tertiary."
+                    "Main is the display with the macOS menu bar; Secondary and Tertiary are the next displays in arrangement order. Add displays here to choose the order yourself: the highest-ranked connected display becomes Main, then Secondary, then Tertiary."
                 )
             } else {
                 SettingsCaption(
-                    localized: "Workspaces assigned to Main, Secondary, or Tertiary follow this order using only the displays that are connected. Unranked displays follow after the ranked ones, and the Quake terminal's Main Monitor option uses the same Main."
+                    "Workspaces assigned to Main, Secondary, or Tertiary follow this order using only the displays that are connected. Unranked displays follow after the ranked ones, and the Quake terminal's Main Monitor option uses the same Main."
                 )
             }
+        } header: {
+            Text("Monitor Roles").settingsField(.monitorsRanking)
         }
     }
 
     private func rankedMonitorRoleLabel(at index: Int) -> String {
         let ranks = MonitorRanking.effectiveRanks(ranking: settings.ranking, monitors: connectedMonitors)
         guard ranks.indices.contains(index), let rank = ranks[index] else {
-            return String(localized: "No role")
+            return "No role"
         }
         return MonitorRanking.roleName(forRank: rank)
     }
@@ -67,7 +69,7 @@ struct MonitorRolesSection: View {
         guard let monitor = MonitorRanking.resolve(entry, in: connectedMonitors),
               let label = displayLabels[monitor.id]
         else { return entry.name }
-        return label.badgeText.map { "\(label.name) \($0)" } ?? label.name
+        return label.numberedName
     }
 
     private func setMonitorRanking(_ ranking: [OutputId]) {

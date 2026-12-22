@@ -32,6 +32,19 @@ final class SecureInputMonitorTests: XCTestCase {
         try await super.tearDown()
     }
 
+    func testReportedOwnerComesFromTheConsoleSessionOnly() {
+        let owner = ProcessInfo.processInfo.processIdentifier
+        let otherSessionOwner = owner + 1
+        let key = SecureInputMonitor.reportedOwnerPIDKey
+        let consoleSession: [String: Any] = [kCGSessionOnConsoleKey: true, key: Int(owner)]
+        let otherSession: [String: Any] = [kCGSessionOnConsoleKey: false, key: Int(otherSessionOwner)]
+
+        XCTAssertEqual(SecureInputMonitor.reportedOwnerPID(in: [otherSession, consoleSession]), owner)
+        XCTAssertNil(SecureInputMonitor.reportedOwnerPID(in: [otherSession]))
+        XCTAssertNil(SecureInputMonitor.reportedOwnerPID(in: [[kCGSessionOnConsoleKey: true]]))
+        XCTAssertNil(SecureInputMonitor.reportedOwnerPID(in: [[kCGSessionOnConsoleKey: true, key: Int(pid_t.zero)]]))
+    }
+
     func testStartSubscribesBeforeReadingInitialState() {
         let recorder = Recorder()
         let monitor = makeMonitor(recorder)
@@ -251,6 +264,25 @@ final class SecureInputMonitorTests: XCTestCase {
         XCTAssertFalse(controller.secureInputIndicator.isIndicated)
     }
 
+    func testDisablingAutomaticExplanationStillAllowsManualPresentation() {
+        let controller = makeController()
+        controllersToStop.append(controller)
+        controller.settings.showSecureInputExplanation = false
+        let recorder = Recorder()
+        recorder.isSecure = true
+        configure(controller.secureInputMonitor, recorder)
+        controller.serviceLifecycleManager.startSecureInputMonitor()
+
+        XCTAssertTrue(controller.isSecureInputIndicated)
+        XCTAssertTrue(controller.secureInputIndicator.isIndicated)
+        XCTAssertNil(controller.secureInputIndicator.explanationTask)
+        XCTAssertFalse(controller.secureInputIndicator.isExplanationVisible)
+
+        controller.showSecureInputExplanation()
+
+        XCTAssertTrue(controller.secureInputIndicator.isExplanationVisible)
+    }
+
     private func makeMonitor(_ recorder: Recorder) -> SecureInputMonitor {
         configure(SecureInputMonitor(), recorder)
     }
@@ -288,8 +320,7 @@ final class SecureInputMonitorTests: XCTestCase {
     }
 
     private func makeController() -> WMController {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("OmniWMSecureInputMonitorTests-\(UUID().uuidString)", isDirectory: true)
+        let root = TestTemporaryDirectory.make(prefix: "OmniWMSecureInputMonitorTests")
         let settings = SettingsStore(
             persistence: SettingsFilePersistence(
                 directory: root.appendingPathComponent("config", isDirectory: true),

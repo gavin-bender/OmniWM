@@ -64,22 +64,37 @@ enum ShellWallpaperPalette {
     static func theme(pixels: [UInt32], scheme: ShellWallpaperScheme) -> String {
         let seed = pixels.withUnsafeBufferPointer { omni_material_seed($0.baseAddress, $0.count, 0) }
         let (source, variant) = seed == 0 ? (gray, OMNI_MATERIAL_MONOCHROME) : (seed, scheme.variant)
-        var text = ""
+        var text = "return {\n"
         for (name, dark) in [("light", false), ("dark", true)] {
             let colors = ShellMaterialPalette.colors(seed: source, variant: variant, dark: dark)
-            text += text.isEmpty ? "[\(name)]\n" : "\n[\(name)]\n"
+            text += "    \(name) = {\n"
             for role in ShellRole.allCases {
                 guard let color = colors[role] else { continue }
-                text += "\(role) = \"#\(String(format: "%06X", color))\"\n"
+                text += "        \(role) = \"#\(String(format: "%06X", color))\",\n"
             }
+            text += "    },\n"
         }
-        return text
+        return text + "}\n"
     }
 
-    static func write(_ text: String, to url: URL) throws -> Bool {
-        guard (try? Data(contentsOf: url)) != Data(text.utf8) else { return false }
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data(text.utf8).write(to: url, options: .atomic)
+    static func write(_ text: String, to url: URL, onlyIfMissing: Bool = false) throws -> Bool {
+        let data = Data(text.utf8)
+        guard (try? Data(contentsOf: url)) != data else { return false }
+        let directory = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        if !onlyIfMissing {
+            try data.write(to: url, options: .atomic)
+            return true
+        }
+
+        let temporary = directory.appendingPathComponent(".wallpaper-\(UUID().uuidString).tmp")
+        try data.write(to: temporary, options: .atomic)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        guard renamex_np(temporary.path, url.path, UInt32(RENAME_EXCL)) == 0 else {
+            let code = POSIXErrorCode(rawValue: errno) ?? .EIO
+            if code == .EEXIST { return false }
+            throw POSIXError(code)
+        }
         return true
     }
 }
@@ -92,7 +107,7 @@ extension ShellWallpaperPalette {
 
     enum DesktopChoice: Equatable, Sendable {
         case file(URL)
-        case aerial(asset: String, thumbnail: URL?)
+        case aerial(asset: String?, thumbnail: URL?)
         case shuffle
         case other
     }
@@ -103,50 +118,66 @@ extension ShellWallpaperPalette {
         let modified: Date
     }
 
+    enum WallpaperWindow: Sendable {
+        case system
+        case other
+        case unavailable
+    }
+
     struct StillProbe: Sendable {
-        let url: URL?
-        let showsWallpaperWindow: Bool
+        let window: WallpaperWindow
         let location: (display: String, space: String)?
     }
 
     enum Source: Equatable, Sendable {
         case still(StillWallpaper, aerial: Bool)
-        case capture(aerial: Bool)
+        case capture(aerial: Bool, fallbackFile: URL? = nil)
+    }
+
+    enum FileFallback: Sendable {
+        case automatic
+        case appKit
+        case file(URL)
+    }
+
+    struct ScreenImage {
+        let image: CGImage
+        let onlyIfMissing: Bool
+
+        init(_ image: CGImage, onlyIfMissing: Bool = false) {
+            self.image = image
+            self.onlyIfMissing = onlyIfMissing
+        }
     }
 
     @MainActor
     static func stillProbe(
         for displayId: CGDirectDisplayID,
         frame: CGRect? = nil,
-        desktopImageURL: (CGDirectDisplayID) -> URL? = { displayId in
-            NSScreen.screens.first { $0.displayId == displayId }.flatMap { NSWorkspace.shared.desktopImageURL(for: $0) }
-        },
         windows: () -> [[String: Any]] = {
             CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
         },
         location: (CGDirectDisplayID) -> (display: String, space: String)? = { ShellWallpaperPalette.location(of: $0) }
     ) -> StillProbe {
         StillProbe(
-            url: desktopImageURL(displayId),
-            showsWallpaperWindow: showsWallpaperWindow(windows(), frame: frame ?? CGDisplayBounds(displayId)),
+            window: wallpaperWindow(in: windows(), frame: frame ?? CGDisplayBounds(displayId)),
             location: location(displayId)
         )
     }
 
     static func source(_ probe: StillProbe, store: Data?, aerials: URL = Self.aerials) -> Source {
-        guard let location = probe.location,
-              let choice = desktopChoice(store: store, location: location, aerials: aerials)
+        guard let choice = desktopChoice(store: store, location: probe.location, aerials: aerials)
         else { return .capture(aerial: false) }
         switch choice {
         case let .aerial(_, thumbnail):
-            guard probe.showsWallpaperWindow, let thumbnail, let still = stamp(thumbnail) else {
+            guard probe.window == .system, let thumbnail, let still = stamp(thumbnail) else {
                 return .capture(aerial: true)
             }
             return .still(still, aerial: true)
         case let .file(chosen):
-            guard probe.showsWallpaperWindow, let url = probe.url, url.isFileURL,
-                  url.standardizedFileURL.path == chosen.path, isSingleImage(url), let still = stamp(url)
+            guard probe.window != .other, isSingleImage(chosen), let still = stamp(chosen)
             else { return .capture(aerial: false) }
+            if probe.window == .unavailable { return .capture(aerial: false, fallbackFile: still.url) }
             return .still(still, aerial: false)
         case .shuffle,
              .other:
@@ -177,26 +208,41 @@ extension ShellWallpaperPalette {
     static func screenImage(
         for displayId: CGDirectDisplayID,
         aerial: Bool,
-        capture: (CGDirectDisplayID) -> CGImage? = { displayId in
-            guard PreviewCaptureMode.current.allowsCapture else {
-                return WallpaperSample.shared.image(for: CGDisplayBounds(displayId))
-            }
-            guard ScreenCapturePermissionMonitor.shared.isGranted else { return nil }
-            let frame = CGDisplayBounds(displayId)
-            return SkyLight.shared.captureWallpaper(in: frame).flatMap {
-                $0.width >= Int(ceil(frame.width)) && $0.height >= Int(ceil(frame.height)) ? $0 : nil
-            }
-        },
-        fallback: (CGDirectDisplayID) -> CGImage? = {
-            OverviewWallpaperCache().image(for: $0, maxPixelSize: ShellWallpaperPalette.pixelSize)
+        fileFallback: FileFallback = .automatic,
+        frame: CGRect? = nil,
+        canCapture: Bool = PreviewCaptureMode.current.allowsCapture && ScreenCapturePermissionMonitor.shared.isGranted,
+        capture: (CGRect) -> CGImage? = { SkyLight.shared.captureWallpaper(in: $0) },
+        makeCache: () -> OverviewWallpaperCache = { OverviewWallpaperCache() }
+    ) -> ScreenImage? {
+        if !PreviewCaptureMode.current.allowsCapture,
+           let image = WallpaperSample.shared.image(for: frame ?? CGDisplayBounds(displayId)) {
+            return ScreenImage(image)
         }
-    ) -> CGImage? {
-        aerial ? capture(displayId) : fallback(displayId)
+        if aerial {
+            guard canCapture else { return nil }
+            let frame = frame ?? CGDisplayBounds(displayId)
+            guard let image = capture(frame),
+                  image.width >= Int(ceil(frame.width)), image.height >= Int(ceil(frame.height))
+            else { return nil }
+            return ScreenImage(image)
+        }
+        let cache = makeCache()
+        let frame = frame ?? CGDisplayBounds(displayId)
+        if let image = cache.capturedImage(for: displayId, frame: frame, maxPixelSize: pixelSize) {
+            return ScreenImage(image)
+        }
+        let url = switch fileFallback {
+        case .automatic: canCapture ? nil : cache.desktopImageURL(displayId)
+        case .appKit: cache.desktopImageURL(displayId)
+        case let .file(url): url
+        }
+        guard let url, let image = read(url) else { return nil }
+        return ScreenImage(image, onlyIfMissing: canCapture)
     }
 
     static func desktopChoice(
         store: Data?,
-        location: (display: String, space: String),
+        location: (display: String, space: String)?,
         aerials: URL
     ) -> DesktopChoice? {
         guard let store,
@@ -206,17 +252,19 @@ extension ShellWallpaperPalette {
         if let path = stillImagePath(of: content) {
             return .file(URL(fileURLWithPath: path))
         }
-        guard let choices = content["Choices"] as? [[String: Any]], choices.count == 1 else { return .other }
+        guard let choices = content["Choices"] as? [[String: Any]], let choice = choices.first else { return .other }
+        let isAerial = choices.allSatisfy { $0["Provider"] as? String == aerialProvider }
         if content["Shuffle"] as? String != "$null" {
-            return .shuffle
+            return isAerial ? .aerial(asset: nil, thumbnail: nil) : .shuffle
         }
-        guard choices[0]["Provider"] as? String == aerialProvider,
-              let data = choices[0]["Configuration"] as? Data,
+        guard isAerial else { return .other }
+        guard choices.count == 1,
+              let data = choice["Configuration"] as? Data,
               let configuration = try? PropertyListSerialization.propertyList(from: data, format: nil)
               as? [String: Any],
               let asset = configuration["assetID"] as? String,
               !asset.isEmpty, !asset.contains("/")
-        else { return .other }
+        else { return .aerial(asset: nil, thumbnail: nil) }
         let thumbnail = aerials.appendingPathComponent("thumbnails/\(asset).png").standardizedFileURL
         return .aerial(
             asset: asset,
@@ -236,12 +284,13 @@ extension ShellWallpaperPalette {
     }
 
     @MainActor
-    static func showsWallpaperWindow(_ windows: [[String: Any]], frame: CGRect) -> Bool {
-        guard let wallpaper = SkyLight.wallpaperWindow(in: windows, frame: frame) else { return false }
-        return windows.contains {
+    private static func wallpaperWindow(in windows: [[String: Any]], frame: CGRect) -> WallpaperWindow {
+        guard let wallpaper = SkyLight.wallpaperWindow(in: windows, frame: frame) else { return .unavailable }
+        let isSystem = windows.contains {
             $0[kCGWindowNumber as String] as? UInt32 == wallpaper.id
                 && $0[kCGWindowLayer as String] as? Int32 == CGWindowLevelForKey(.desktopWindow) - 1
         }
+        return isSystem ? .system : .other
     }
 
     static func isSingleImage(_ url: URL) -> Bool {
@@ -251,18 +300,27 @@ extension ShellWallpaperPalette {
 
     static func desktopContent(
         in index: [String: Any],
-        location: (display: String, space: String)
+        location: (display: String, space: String)?
     ) -> [String: Any]? {
-        let space = (index["Spaces"] as? [String: Any])?[location.space] as? [String: Any]
-        let entries: [Any?] = [
-            (space?["Displays"] as? [String: Any])?[location.display],
-            space?["Default"],
-            (index["Displays"] as? [String: Any])?[location.display],
-            index["AllSpacesAndDisplays"],
-            index["SystemDefault"]
-        ]
-        return entries.lazy.compactMap { (($0 as? [String: Any])?["Desktop"] as? [String: Any])?["Content"] }
-            .first as? [String: Any]
+        var entries: [Any?] = []
+        if let location {
+            let space = (index["Spaces"] as? [String: Any])?[location.space] as? [String: Any]
+            entries = [
+                (space?["Displays"] as? [String: Any])?[location.display],
+                space?["Default"],
+                (index["Displays"] as? [String: Any])?[location.display]
+            ]
+        } else {
+            guard ["Displays", "Spaces"].allSatisfy({
+                index[$0] == nil || (index[$0] as? [String: Any])?.isEmpty == true
+            }) else { return nil }
+        }
+        entries += [index["AllSpacesAndDisplays"], index["SystemDefault"]]
+        return entries.lazy.compactMap { candidate -> Any? in
+            guard let entry = candidate as? [String: Any] else { return nil }
+            let slot = entry["Type"] as? String == "linked" ? "Linked" : "Desktop"
+            return (entry[slot] as? [String: Any])?["Content"]
+        }.first as? [String: Any]
     }
 
     static func stillImagePath(of content: [String: Any]) -> String? {
@@ -277,224 +335,5 @@ extension ShellWallpaperPalette {
               let url = URL(string: relative), url.isFileURL
         else { return nil }
         return url.standardizedFileURL.path
-    }
-}
-
-@MainActor
-final class ShellWallpaperPaletteWriter {
-    typealias Lookup = @Sendable () -> ShellWallpaperPalette.Source
-    typealias Perform = @Sendable (@escaping @Sendable () -> Void) -> Void
-    typealias Deliver = @Sendable (@escaping @MainActor @Sendable () -> Void) -> Void
-
-    nonisolated static let store = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/com.apple.wallpaper/Store", isDirectory: true)
-    static let recheckInterval: TimeInterval = 60
-    private nonisolated static let queue = DispatchQueue(label: "com.barut.OmniWM.shell.wallpaper", qos: .utility)
-
-    private final class Record: @unchecked Sendable {
-        var generation: UInt64 = 0
-        var scheme: ShellWallpaperScheme?
-        var written: ShellWallpaperPalette.StillWallpaper?
-        var unreadable: ShellWallpaperPalette.StillWallpaper?
-        var pixels: [UInt32]?
-    }
-
-    private let destination: URL
-    private let source: @MainActor () -> Lookup
-    private let read: @Sendable (URL) -> CGImage?
-    private let image: @MainActor (_ aerial: Bool) -> CGImage?
-    private let perform: Perform
-    private let deliver: Deliver
-    private let onFailure: @MainActor (String) -> Void
-    private var observation: ShellDirectoryObservation?
-    private var observers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
-    private var scheme: ShellWallpaperScheme
-    private var recheck: DispatchSourceTimer?
-    private let record = Record()
-
-    var isRechecking: Bool {
-        recheck != nil
-    }
-
-    init(
-        destination: URL,
-        scheme: ShellWallpaperScheme,
-        source: @escaping @MainActor () -> Lookup = {
-            let probe = ShellWallpaperPalette.stillProbe(for: CGMainDisplayID())
-            return { ShellWallpaperPalette.source(probe, store: ShellWallpaperPalette.storeIndex()) }
-        },
-        read: @escaping @Sendable (URL) -> CGImage? = { ShellWallpaperPalette.read($0) },
-        image: @escaping @MainActor (_ aerial: Bool) -> CGImage? = {
-            ShellWallpaperPalette.screenImage(for: CGMainDisplayID(), aerial: $0)
-        },
-        perform: @escaping Perform = ShellWallpaperPaletteWriter.performOnWriterQueue,
-        deliver: @escaping Deliver = ShellWallpaperPaletteWriter.deliverOnMain,
-        onFailure: @escaping @MainActor (String) -> Void
-    ) {
-        self.destination = destination
-        self.scheme = scheme
-        self.source = source
-        self.read = read
-        self.image = image
-        self.perform = perform
-        self.deliver = deliver
-        self.onFailure = onFailure
-    }
-
-    isolated deinit {
-        stop()
-    }
-
-    nonisolated static func performOnWriterQueue(_ work: @escaping @Sendable () -> Void) {
-        queue.async(execute: work)
-    }
-
-    nonisolated static func deliverOnMain(_ work: @escaping @MainActor @Sendable () -> Void) {
-        DispatchQueue.main.async {
-            MainActor.assumeIsolated(work)
-        }
-    }
-
-    func start() {
-        guard observation == nil else { return }
-        observation = ShellDirectoryObservation { [weak self] in
-            self?.watchStore()
-            self?.refresh()
-        }
-        watchStore()
-        observers = [
-            (NSWorkspace.shared.notificationCenter, NSWorkspace.activeSpaceDidChangeNotification),
-            (NotificationCenter.default, NSApplication.didChangeScreenParametersNotification)
-        ].map { center, name in
-            (center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refresh() }
-            })
-        }
-        let recheck = DispatchSource.makeTimerSource(queue: .main)
-        recheck.schedule(
-            deadline: .now() + Self.recheckInterval,
-            repeating: Self.recheckInterval,
-            leeway: .milliseconds(Int(Self.recheckInterval * 100))
-        )
-        recheck.setEventHandler { [weak self] in
-            MainActor.assumeIsolated { self?.refreshIfChanged() }
-        }
-        recheck.resume()
-        self.recheck = recheck
-        refresh()
-    }
-
-    func setScheme(_ next: ShellWallpaperScheme) {
-        guard next != scheme else { return }
-        scheme = next
-        WallpaperSample.shared.refresh()
-        refresh()
-    }
-
-    func stop() {
-        observation?.cancel()
-        observation = nil
-        for observer in observers {
-            observer.center.removeObserver(observer.token)
-        }
-        observers = []
-        recheck?.cancel()
-        recheck = nil
-    }
-
-    func refresh() {
-        refresh(onlyIfChanged: false)
-    }
-
-    func refreshIfChanged() {
-        refresh(onlyIfChanged: true)
-    }
-
-    private func refresh(onlyIfChanged: Bool) {
-        let lookup = source()
-        let read = read
-        let scheme = scheme
-        let destination = destination
-        let record = record
-        let deliver = deliver
-        perform { [weak self] in
-            record.generation &+= 1
-            let generation = record.generation
-            let capture = { (aerial: Bool) in
-                deliver {
-                    self?.refreshImage(onlyIfChanged: onlyIfChanged, aerial: aerial, generation: generation)
-                }
-            }
-            let looked = lookup()
-            guard case let .still(still, aerial) = looked else {
-                if case let .capture(aerial) = looked {
-                    capture(aerial)
-                }
-                return
-            }
-            guard !onlyIfChanged || still != record.unreadable else {
-                capture(aerial)
-                return
-            }
-            guard !onlyIfChanged || still != record.written || scheme != record.scheme || !Self.exists(destination)
-            else { return }
-            guard let image = read(still.url) else {
-                Log.shell.error("Failed to read the wallpaper file for the wallpaper palette")
-                record.unreadable = still
-                capture(aerial)
-                return
-            }
-            record.unreadable = nil
-            guard Self.write(pixels: ShellWallpaperPalette.pixels(of: image), scheme: scheme, to: destination) else {
-                return
-            }
-            record.scheme = scheme
-            record.written = still
-            record.pixels = nil
-        }
-    }
-
-    private func refreshImage(onlyIfChanged: Bool, aerial: Bool, generation: UInt64) {
-        guard !onlyIfChanged || recheck != nil else { return }
-        guard let image = image(aerial) else {
-            onFailure("The wallpaper palette keeps its last colors because the wallpaper image is unavailable")
-            return
-        }
-        let pixels = ShellWallpaperPalette.pixels(of: image)
-        let scheme = scheme
-        let destination = destination
-        let record = record
-        perform {
-            guard record.generation == generation,
-                  !onlyIfChanged || pixels != record.pixels || scheme != record.scheme || !Self.exists(destination),
-                  Self.write(pixels: pixels, scheme: scheme, to: destination)
-            else { return }
-            record.scheme = scheme
-            record.pixels = pixels
-            record.written = nil
-        }
-    }
-
-    private nonisolated static func write(pixels: [UInt32], scheme: ShellWallpaperScheme, to destination: URL) -> Bool {
-        do {
-            _ = try ShellWallpaperPalette.write(
-                ShellWallpaperPalette.theme(pixels: pixels, scheme: scheme),
-                to: destination
-            )
-            return true
-        } catch {
-            Log.shell.error("Failed to write the wallpaper palette: \(error.localizedDescription)")
-            return false
-        }
-    }
-
-    private nonisolated static func exists(_ destination: URL) -> Bool {
-        FileManager.default.fileExists(atPath: destination.path)
-    }
-
-    private func watchStore() {
-        observation?.sync(
-            paths: [Self.store, Self.store.appendingPathComponent("Index.plist")], recursivePaths: [Self.store]
-        )
     }
 }

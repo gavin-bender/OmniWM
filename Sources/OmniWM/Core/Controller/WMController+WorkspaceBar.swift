@@ -130,7 +130,12 @@ extension WMController {
     }
 
     var statusBarRefreshIsEnabled: Bool {
-        statusBarController != nil && (settings.statusBar.showWorkspaceName || settings.statusBar.showLayout)
+        statusBarController != nil && settings.statusBar.enabled
+            && (settings.statusBar.showsWorkspace || settings.statusBar.showLayout)
+    }
+
+    var statusBarShowsWorkspaceBadges: Bool {
+        settings.statusBar.workspaceBadgesEnabled && statusBarController != nil
     }
 
     var hasWindowOrLayoutEventSubscribers: Bool {
@@ -138,9 +143,12 @@ extension WMController {
             || ipcApplicationBridge?.hasSubscribers(for: .layoutChanged) == true
     }
 
+    var hasNiriColumnSummaryConsumers: Bool {
+        hasWindowOrLayoutEventSubscribers || scriptLayoutObserver != nil
+    }
+
     var hasWorkspaceBarDataConsumers: Bool {
         workspaceBarRefreshIsEnabled
-            || statusBarRefreshIsEnabled
             || ipcApplicationBridge?.hasSubscribers(for: .workspaceBar) == true
             || hasWindowOrLayoutEventSubscribers
     }
@@ -188,7 +196,8 @@ extension WMController {
             return nil
         }
 
-        let focusedAppName: String? = if let focusedToken = workspaceManager.selectedManagedToken,
+        let focusedAppName: String? = if settings.statusBar.showsWorkspace, settings.statusBar.showAppNames,
+                                         let focusedToken = workspaceManager.selectedManagedToken,
                                          workspaceManager.workspace(for: focusedToken) == workspace.id
         {
             resolvedAppInfo(for: focusedToken.pid)?.name
@@ -301,12 +310,46 @@ extension WMController {
     }
 
     func publishWorkspaceDataChanges(from previous: DesiredSurfaceScene, to desired: DesiredSurfaceScene) {
-        let channels = Self.workspaceDataChannels(from: previous, to: desired)
-        if channels.contains(.workspaceBar), statusBarRefreshIsEnabled {
-            refreshStatusBar()
+        publishWorkspaceDataChanges(
+            Self.workspaceDataChannels(from: previous, to: desired),
+            barsAreEmpty: desired.bars.isEmpty,
+            refreshStatusBarBadges: statusBarShowsWorkspaceBadges
+        )
+    }
+
+    func publishWorkspaceBarDataChanges(
+        from previous: borrowing [DesiredBarSurface], to desired: borrowing [DesiredBarSurface],
+        refreshStatusBarBadges: Bool = false
+    ) {
+        publishWorkspaceDataChanges(
+            desired != previous ? Self.workspaceBarDataChannels : [],
+            barsAreEmpty: desired.isEmpty,
+            refreshStatusBarBadges: refreshStatusBarBadges && statusBarShowsWorkspaceBadges
+        )
+    }
+
+    private static let workspaceBarDataChannels: [IPCSubscriptionChannel] = [
+        .workspaceBar, .windowsChanged, .layoutChanged
+    ]
+
+    func publishManagedFullscreenChange() {
+        if statusBarShowsWorkspaceBadges { refreshStatusBar() }
+        guard let ipcApplicationBridge, ipcApplicationBridge.hasSubscribers(for: .windowsChanged) else { return }
+        Task {
+            await ipcApplicationBridge.publishEvent(.windowsChanged)
+        }
+    }
+
+    private func publishWorkspaceDataChanges(
+        _ channels: consuming [IPCSubscriptionChannel], barsAreEmpty: Bool, refreshStatusBarBadges: Bool
+    ) {
+        if refreshStatusBarBadges || channels.contains(.workspaceBar) || (barsAreEmpty && hasStartedServices),
+           statusBarRefreshIsEnabled
+        {
+            statusBarController?.refreshWorkspaces(onlyIfWorkspaceChanged: barsAreEmpty)
         }
         guard !channels.isEmpty, let ipcApplicationBridge else { return }
-        Task {
+        Task { [channels = consume channels] in
             for channel in channels {
                 await ipcApplicationBridge.publishEvent(channel)
             }
@@ -318,15 +361,31 @@ extension WMController {
         to desired: DesiredSurfaceScene
     ) -> [IPCSubscriptionChannel] {
         if desired.bars != previous.bars {
-            return [.workspaceBar, .windowsChanged, .layoutChanged]
+            return workspaceBarDataChannels
         }
-        guard desired.niriColumns != previous.niriColumns else { return [] }
+        let hasPreviousColumns = !previous.niriColumnsAreFlexOnly && !previous.niriColumns.isEmpty
+        let hasDesiredColumns = !desired.niriColumnsAreFlexOnly && !desired.niriColumns.isEmpty
+        guard hasPreviousColumns || hasDesiredColumns else { return [] }
+        if previous.niriColumnsAreFlexOnly {
+            return niriColumnDataChannels(from: [:], to: desired.niriColumns)
+        }
+        if desired.niriColumnsAreFlexOnly {
+            return niriColumnDataChannels(from: previous.niriColumns, to: [:])
+        }
+        return niriColumnDataChannels(from: previous.niriColumns, to: desired.niriColumns)
+    }
+
+    private static func niriColumnDataChannels(
+        from previousColumns: borrowing [WorkspaceDescriptor.ID: NiriColumnSummary],
+        to desiredColumns: borrowing [WorkspaceDescriptor.ID: NiriColumnSummary]
+    ) -> [IPCSubscriptionChannel] {
+        guard desiredColumns != previousColumns else { return [] }
         var channels: [IPCSubscriptionChannel] = []
-        if desired.niriColumns.mapValues(\.columnIndexByToken) != previous.niriColumns.mapValues(\.columnIndexByToken) {
+        if desiredColumns.mapValues(\.columnIndexByToken) != previousColumns.mapValues(\.columnIndexByToken) {
             channels.append(.windowsChanged)
         }
-        if desired.niriColumns.mapValues(\.viewport) != previous.niriColumns.mapValues(\.viewport)
-            || desired.niriColumns.mapValues(\.displayModes) != previous.niriColumns.mapValues(\.displayModes)
+        if desiredColumns.mapValues(\.viewport) != previousColumns.mapValues(\.viewport)
+            || desiredColumns.mapValues(\.displayModes) != previousColumns.mapValues(\.displayModes)
         {
             channels.append(.layoutChanged)
         }
@@ -364,13 +423,14 @@ extension WMController {
         return topBarMode == .omniWM || !resolved.autoHide || isWorkspaceBarRevealHeld
             || isImmersive(on: monitor)
             || workspaceBarManager.hasOpenBarWidget(on: monitor.id)
-            || workspaceBarManager.isPointerRevealed(on: monitor.id)
+            || resolved.edgeReveal && workspaceBarManager.isPointerRevealed(on: monitor.id)
     }
 
     func isWorkspaceBarVisible(on monitor: Monitor, resolved: ResolvedBarSettings? = nil) -> Bool {
         let effective = resolved ?? settings.workspaceBar.resolved(for: monitor)
         guard isWorkspaceBarConfiguredVisible(on: monitor, resolved: effective) else { return false }
         return !isWorkspaceBarSuppressedByNativeFullscreen(on: monitor, resolved: effective)
+            && !workspaceBarManager.coversNativeMenuBarItems(on: monitor, resolved: effective)
     }
 
     func canAutoHideWorkspaceBar(on monitor: Monitor, resolved: ResolvedBarSettings) -> Bool {

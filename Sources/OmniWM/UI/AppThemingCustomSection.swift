@@ -18,11 +18,12 @@ struct AppThemingCustomSection: View {
             Button("Add Custom Template…") {
                 editing = SettingsExport.AppTheming.Custom(name: "", template: "", output: "")
             }
+            .settingsField(.appThemingCustom)
         } header: {
             Text("Custom Templates")
         } footer: {
             SettingsCaption(
-                localized: "A custom template writes one file inside ~/.config or ~/Library/Application Support, rendered for the current macOS appearance."
+                "A custom template writes one file inside ~/.config or ~/Library/Application Support, rendered for the current macOS appearance."
             )
         }
     }
@@ -36,7 +37,9 @@ struct AppThemingCustomSection: View {
                         SettingsCaption(reloadText(custom))
                     }
                 }
+                .settingsField(.appThemingCustom, row: custom.id, leaf: "enabled")
                 Button("Edit…") { editing = custom }
+                    .settingsField(.appThemingCustom, row: custom.id)
                 Button(role: .destructive) {
                     settings.values.custom.removeAll { $0.id == custom.id }
                 } label: {
@@ -44,6 +47,7 @@ struct AppThemingCustomSection: View {
                 }
                 .buttonStyle(.borderless)
                 .help(Text("Remove"))
+                .settingsField(.appThemingCustom, row: custom.id)
             }
             HStack(spacing: 6) {
                 Image(systemName: "doc.plaintext").foregroundStyle(.secondary)
@@ -59,10 +63,9 @@ struct AppThemingCustomSection: View {
 
     private func reloadText(_ custom: SettingsExport.AppTheming.Custom) -> String {
         switch custom.reload {
-        case .none: String(localized: "Writes the file only")
-        case .ghostty: String(localized: "Then reloads Ghostty")
-        case .kitty: String(localized: "Then reloads kitty")
-        case .herdr: String(localized: "Then reloads herdr")
+        case .none: "Writes the file only"
+        case .ghostty: "Then reloads Ghostty"
+        case .kitty: "Then reloads kitty"
         }
     }
 

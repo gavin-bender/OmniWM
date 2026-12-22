@@ -193,11 +193,13 @@ final class WorkspaceBarShellTargetTests: XCTestCase {
             ? WorkspaceBarZones(notch: 793 ... 1007, mode: .nativeDynamicIsland, fillsIslandBand: true)
             : WorkspaceBarZones(notch: nil, mode: .rightOfNotch)
         let frame = CGRect(x: 0, y: 0, width: islandBand ? 1800 : 80, height: islandBand ? 48 : 24)
-        let hosting = NSHostingView(rootView: WorkspaceBarView(
-            model: model,
-            motionPolicy: MotionPolicy(animationsEnabled: false)
+        let hosting = NSHostingView(
+            rootView: WorkspaceBarView(
+                model: model,
+                motionPolicy: MotionPolicy(animationsEnabled: false)
+            )
+            .frame(width: frame.width, height: frame.height)
         )
-        .frame(width: frame.width, height: frame.height))
         let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = hosting
         hosting.layoutSubtreeIfNeeded()

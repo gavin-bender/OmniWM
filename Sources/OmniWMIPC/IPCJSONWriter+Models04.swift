@@ -127,6 +127,10 @@ extension IPCJSONWriter {
         end(125)
     }
 
+    mutating func value(_ value: borrowing IPCRuleBorderPlacement) throws {
+        try self.value(value.rawValue)
+    }
+
     mutating func value(_ value: borrowing IPCRuleLayout) throws {
         try self.value(value.rawValue)
     }
@@ -153,6 +157,10 @@ extension IPCJSONWriter {
             self.key("assignToWorkspace", &first)
             try self.value(fieldValue)
         }
+        if let fieldValue = value.assignToWorkspaceForAllWindows {
+            self.key("assignToWorkspaceForAllWindows", &first)
+            try self.value(fieldValue)
+        }
         if let fieldValue = value.axRole {
             self.key("axRole", &first)
             try self.value(fieldValue)
@@ -161,13 +169,21 @@ extension IPCJSONWriter {
             self.key("axSubrole", &first)
             try self.value(fieldValue)
         }
-        self.key("bundleId", &first)
-        try self.value(value.bundleId)
-        self.key("id", &first)
-        try self.value(value.id)
+        if let fieldValue = value.borderPlacement {
+            self.key("borderPlacement", &first)
+            try self.value(fieldValue)
+        }
     }
 
     mutating func fields1(_ value: borrowing IPCRuleSnapshot, _ first: inout Bool) throws {
+        self.key("bundleId", &first)
+        try self.value(value.bundleId)
+        if let fieldValue = value.exemptFromInactiveDimming {
+            self.key("exemptFromInactiveDimming", &first)
+            try self.value(fieldValue)
+        }
+        self.key("id", &first)
+        try self.value(value.id)
         if let fieldValue = value.initialContainerPrimarySpan {
             self.key("initialContainerPrimarySpan", &first)
             try self.value(fieldValue)
@@ -178,6 +194,9 @@ extension IPCJSONWriter {
         }
         self.key("isValid", &first)
         try self.value(value.isValid)
+    }
+
+    mutating func fields2(_ value: borrowing IPCRuleSnapshot, _ first: inout Bool) throws {
         self.key("layout", &first)
         try self.value(value.layout)
         if let fieldValue = value.minHeight {
@@ -188,15 +207,19 @@ extension IPCJSONWriter {
             self.key("minWidth", &first)
             try self.value(fieldValue)
         }
-    }
-
-    mutating func fields2(_ value: borrowing IPCRuleSnapshot, _ first: inout Bool) throws {
+        if let fieldValue = value.passThrough {
+            self.key("passThrough", &first)
+            try self.value(fieldValue)
+        }
         self.key("position", &first)
         try self.value(value.position)
         if let fieldValue = value.scratchpad {
             self.key("scratchpad", &first)
             try self.value(fieldValue)
         }
+    }
+
+    mutating func fields3(_ value: borrowing IPCRuleSnapshot, _ first: inout Bool) throws {
         self.key("specificity", &first)
         try self.value(value.specificity)
         if let fieldValue = value.titleRegex {
@@ -217,6 +240,7 @@ extension IPCJSONWriter {
         try fields0(value, &first)
         try fields1(value, &first)
         try fields2(value, &first)
+        try fields3(value, &first)
         end(125)
     }
 
@@ -231,35 +255,5 @@ extension IPCJSONWriter {
             index += 1
         }
         end(93)
-    }
-
-    mutating func value(_ value: borrowing IPCRulesQueryResult) throws {
-        begin(123)
-        var first = true
-        self.key("rules", &first)
-        try self.value(value.rules)
-        end(125)
-    }
-
-    mutating func value(_ value: borrowing IPCRuleActionName) throws {
-        try self.value(value.rawValue)
-    }
-
-    mutating func value(_ value: borrowing IPCRuleActionOptionDescriptor) throws {
-        begin(123)
-        var first = true
-        if let fieldValue = value.exclusiveGroup {
-            self.key("exclusiveGroup", &first)
-            try self.value(fieldValue)
-        }
-        self.key("flag", &first)
-        try self.value(value.flag)
-        self.key("summary", &first)
-        try self.value(value.summary)
-        if let fieldValue = value.valuePlaceholder {
-            self.key("valuePlaceholder", &first)
-            try self.value(fieldValue)
-        }
-        end(125)
     }
 }

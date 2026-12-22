@@ -155,8 +155,9 @@ final class LiveWorkspaceSlide {
             // AppKit can animate AX position writes for enhanced-UI apps. The
             // physical move from the parking strip must finish before the reveal.
             let pid = member.token.pid
-            let scope = AppAXEnhancedUIWriteScope(axApp: AXUIElementCreateApplication(pid), pid: pid, tracing: false)
-            defer { _ = scope.restore() }
+            let enhancedUI = AppAXEnhancedUISession(AXUIElementCreateApplication(pid))
+            _ = enhancedUI.acquire(pid: pid, tracing: false)
+            defer { enhancedUI.endTemporaryWrite() }
             return AXWindowService.setFrame(member.window, frame: frame, components: .position, verify: verify).failureReason == nil
         },
         readPhysicalWindows: @escaping PhysicalReader = { ids in

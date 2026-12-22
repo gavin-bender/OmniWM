@@ -142,14 +142,19 @@ extension WorkspaceSwipePresentation {
         }
     }
 
-    private func finishHandoff(_ flight: Flight, confirmed: Bool) {
+    func finishHandoff(_ flight: Flight, confirmed: Bool) {
         guard isCurrent(flight) else { return }
-        let failed = flight.settlement?.failed == true
-        let reason = failed ? "placement-failed" : confirmed ? "completed" : "handoff-unconfirmed"
         if flight.animatesAfterCommit, !flight.motionFinished {
-            flight.deferredFinishReason = reason
+            if confirmed || flight.deferredHandoffConfirmation == nil {
+                flight.deferredHandoffConfirmation = confirmed
+            }
             return
         }
+        let failed = flight.settlement?.failed == true
+        if confirmed, !failed, previews[flight.preparation.monitor.id]?.isVisible == true {
+            controller?.surfaceReconciler.fadeFocusBorder(afterSwitchTo: flight.destination.id)
+        }
+        let reason = failed ? "placement-failed" : confirmed ? "completed" : "handoff-unconfirmed"
         cancel(flight, reason: reason)
         runPendingSwitches(after: flight)
     }

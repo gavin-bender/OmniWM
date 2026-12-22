@@ -47,9 +47,22 @@ struct LauncherShortcut: Codable, Equatable, Sendable {
     let lastUsed: Date
 }
 
+struct InactiveDimmingRecord: Codable, Equatable, Sendable {
+    let windowId: UInt32
+    let pid: Int32
+    let start: UInt64
+}
+
+struct RuntimeCommunityUpdates: Codable, Equatable, Sendable {
+    let source: String
+    let count: Int
+}
+
 struct RuntimeState: Codable, Equatable, Sendable {
     var windowRestoreCatalog: PersistedWindowRestoreCatalog?
     var updaterLastCheckedAt: Date?
+    var communityLastCheckedAt: Date?
+    var communityUpdates: RuntimeCommunityUpdates?
     var updaterSkippedReleaseTag: String?
     var commandPaletteLastMode: String?
     var commandPaletteViewStyles: [String: LauncherViewStyle]?
@@ -66,6 +79,8 @@ struct RuntimeState: Codable, Equatable, Sendable {
     var launchOverlayPlayedVersion: String?
     var appVolumes: [String: AppVolumeSetting]?
     var menuBarHideHold: MenuBarHideHold?
+    var statusItemDisplay: CGDirectDisplayID?
+    var inactiveDimmingRecords: [InactiveDimmingRecord]?
 }
 
 @MainActor
@@ -89,6 +104,7 @@ final class RuntimeStateStore {
     private var state: RuntimeState
     private var pendingSave: PendingSave?
     private var saveRevision: UInt64 = 0
+    private(set) var persistedRevision: UInt64 = 0
     private var saveTask: Task<Void, Never>?
 
     init(
@@ -147,6 +163,7 @@ final class RuntimeStateStore {
             if pendingSave?.revision == save.revision {
                 pendingSave = nil
             }
+            persistedRevision = max(persistedRevision, save.revision)
             return true
         case let .failure(error):
             Log.config.error("Failed to save \(fileURL.path): \(error.localizedDescription)")
@@ -168,6 +185,24 @@ final class RuntimeStateStore {
         set {
             guard state.updaterLastCheckedAt != newValue else { return }
             state.updaterLastCheckedAt = newValue
+            scheduleSave()
+        }
+    }
+
+    var communityLastCheckedAt: Date? {
+        get { state.communityLastCheckedAt }
+        set {
+            guard state.communityLastCheckedAt != newValue else { return }
+            state.communityLastCheckedAt = newValue
+            scheduleSave()
+        }
+    }
+
+    var communityUpdates: RuntimeCommunityUpdates? {
+        get { state.communityUpdates }
+        set {
+            guard state.communityUpdates != newValue else { return }
+            state.communityUpdates = newValue
             scheduleSave()
         }
     }
@@ -395,6 +430,33 @@ extension RuntimeStateStore {
         set {
             guard previewCaptureMode != newValue else { return }
             state.previewCaptureMode = newValue
+            scheduleSave()
+        }
+    }
+
+    var latestRevision: UInt64 {
+        saveRevision
+    }
+
+    func hasPersisted(through revision: UInt64) -> Bool {
+        persistedRevision >= revision
+    }
+
+    var statusItemDisplay: CGDirectDisplayID? {
+        get { state.statusItemDisplay }
+        set {
+            guard state.statusItemDisplay != newValue else { return }
+            state.statusItemDisplay = newValue
+            scheduleSave()
+        }
+    }
+
+    var inactiveDimmingRecords: [InactiveDimmingRecord] {
+        get { state.inactiveDimmingRecords ?? [] }
+        set {
+            let stored = newValue.isEmpty ? nil : newValue
+            guard state.inactiveDimmingRecords != stored else { return }
+            state.inactiveDimmingRecords = stored
             scheduleSave()
         }
     }

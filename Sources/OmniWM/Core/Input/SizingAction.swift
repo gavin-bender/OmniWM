@@ -2,6 +2,7 @@
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
 import Foundation
+import OmniWMAutomation
 import OmniWMIPC
 
 enum SizingAction: Equatable, Hashable {
@@ -21,36 +22,26 @@ enum SizingAction: Equatable, Hashable {
     case setWindowPrimarySpan(NiriSizeChange)
     case setWindowSecondarySpan(NiriSizeChange)
     case balanceSizes
+    case setVisibleContainers(Int)
+    case setCenterFocusedColumn(CenterFocusedColumn)
+    case undo
+    case redo
 }
 
 extension SizingAction {
-    func actionDisplayName() -> LocalizedStringResource {
+    func actionDisplayName() -> String {
         switch self {
-        case .cycleSizeForward: LocalizedStringResource(
-                "command.sizing.cycleForward", defaultValue: "Cycle Size Forward", table: "Commands", bundle: .omniWM
-            )
-        case .cycleSizeBackward: LocalizedStringResource(
-                "command.sizing.cycleBackward", defaultValue: "Cycle Size Backward", table: "Commands", bundle: .omniWM
-            )
-        case .cycleWindowPrimarySpanForward: LocalizedStringResource(
-                "command.sizing.cycleWindowPrimaryForward", defaultValue: "Cycle Window Primary Span Forward",
-                table: "Commands", bundle: .omniWM
-            )
-        case .cycleWindowPrimarySpanBackward: LocalizedStringResource(
-                "command.sizing.cycleWindowPrimaryBackward", defaultValue: "Cycle Window Primary Span Backward",
-                table: "Commands", bundle: .omniWM
-            )
-        case .cycleWindowSecondarySpanForward: LocalizedStringResource(
-                "command.sizing.cycleWindowSecondaryForward", defaultValue: "Cycle Window Secondary Span Forward",
-                table: "Commands", bundle: .omniWM
-            )
-        case .cycleWindowSecondarySpanBackward: LocalizedStringResource(
-                "command.sizing.cycleWindowSecondaryBackward", defaultValue: "Cycle Window Secondary Span Backward",
-                table: "Commands", bundle: .omniWM
-            )
-        case .balanceSizes: LocalizedStringResource(
-                "command.sizing.balance", defaultValue: "Balance Sizes", table: "Commands", bundle: .omniWM
-            )
+        case .cycleSizeForward: "Cycle Size Forward"
+        case .cycleSizeBackward: "Cycle Size Backward"
+        case .cycleWindowPrimarySpanForward: "Cycle Window Primary Span Forward"
+        case .cycleWindowPrimarySpanBackward: "Cycle Window Primary Span Backward"
+        case .cycleWindowSecondarySpanForward: "Cycle Window Secondary Span Forward"
+        case .cycleWindowSecondarySpanBackward: "Cycle Window Secondary Span Backward"
+        case .balanceSizes: "Balance Sizes"
+        case let .setVisibleContainers(count): Self.visibleContainersTitle(count)
+        case let .setCenterFocusedColumn(mode): Self.centerFocusedColumnTitle(mode)
+        case .undo: "Undo"
+        case .redo: "Redo"
         case .toggleContainerFullPrimarySpan,
              .expandContainerToAvailablePrimarySpan,
              .resetWindowSecondarySpan,
@@ -64,35 +55,29 @@ extension SizingAction {
         }
     }
 
-    private func spanTitle() -> LocalizedStringResource {
+    private static func visibleContainersTitle(_ count: Int) -> String {
+        guard count > 0 else {
+            return "Set Visible Containers to Off"
+        }
+        return "Set Visible Containers to \(count)"
+    }
+
+    private static func centerFocusedColumnTitle(_ mode: CenterFocusedColumn) -> String {
+        switch mode {
+        case .never: "Center Focused Column: Never"
+        case .always: "Center Focused Column: Always"
+        case .onOverflow: "Center Focused Column: On Overflow"
+        }
+    }
+
+    private func spanTitle() -> String {
         switch self {
-        case .toggleContainerFullPrimarySpan: LocalizedStringResource(
-                "command.sizing.toggleContainerFullPrimary", defaultValue: "Toggle Container Full Primary Span",
-                table: "Commands", bundle: .omniWM
-            )
-        case .expandContainerToAvailablePrimarySpan: LocalizedStringResource(
-                "command.sizing.expandContainerPrimary", defaultValue: "Expand Container to Available Primary Span",
-                table: "Commands", bundle: .omniWM
-            )
-        case .resetWindowSecondarySpan: LocalizedStringResource(
-                "command.sizing.resetWindowSecondary", defaultValue: "Reset Window Secondary Span", table: "Commands",
-                bundle: .omniWM
-            )
-        case .setContainerPrimarySpan: LocalizedStringResource(
-                "command.sizing.setContainerPrimarySpan",
-                defaultValue: "Set Container Primary Span", table: "Commands",
-                bundle: .omniWM
-            )
-        case .setWindowPrimarySpan: LocalizedStringResource(
-                "command.sizing.setWindowPrimarySpan",
-                defaultValue: "Set Window Primary Span", table: "Commands",
-                bundle: .omniWM
-            )
-        case .setWindowSecondarySpan: LocalizedStringResource(
-                "command.sizing.setWindowSecondarySpan",
-                defaultValue: "Set Window Secondary Span", table: "Commands",
-                bundle: .omniWM
-            )
+        case .toggleContainerFullPrimarySpan: "Toggle Container Full Primary Span"
+        case .expandContainerToAvailablePrimarySpan: "Expand Container to Available Primary Span"
+        case .resetWindowSecondarySpan: "Reset Window Secondary Span"
+        case .setContainerPrimarySpan: "Set Container Primary Span"
+        case .setWindowPrimarySpan: "Set Window Primary Span"
+        case .setWindowSecondarySpan: "Set Window Secondary Span"
         case .resizeContainerPrimarySpan,
              .resizeWindowPrimarySpan,
              .resizeWindowSecondarySpan:
@@ -103,37 +88,23 @@ extension SizingAction {
              .cycleWindowPrimarySpanBackward,
              .cycleWindowSecondarySpanForward,
              .cycleWindowSecondarySpanBackward,
-             .balanceSizes:
+             .balanceSizes,
+             .setVisibleContainers,
+             .setCenterFocusedColumn,
+             .undo,
+             .redo:
             actionDisplayName()
         }
     }
 
-    private func resizeTitle() -> LocalizedStringResource {
+    private func resizeTitle() -> String {
         switch self {
-        case .resizeContainerPrimarySpan(grow: true): LocalizedStringResource(
-                "command.sizing.growContainerPrimary", defaultValue: "Grow Container Primary Span",
-                table: "Commands", bundle: .omniWM
-            )
-        case .resizeContainerPrimarySpan(grow: false): LocalizedStringResource(
-                "command.sizing.shrinkContainerPrimary", defaultValue: "Shrink Container Primary Span",
-                table: "Commands", bundle: .omniWM
-            )
-        case .resizeWindowPrimarySpan(grow: true): LocalizedStringResource(
-                "command.sizing.growWindowPrimary", defaultValue: "Grow Window Primary Span",
-                table: "Commands", bundle: .omniWM
-            )
-        case .resizeWindowPrimarySpan(grow: false): LocalizedStringResource(
-                "command.sizing.shrinkWindowPrimary", defaultValue: "Shrink Window Primary Span",
-                table: "Commands", bundle: .omniWM
-            )
-        case .resizeWindowSecondarySpan(grow: true): LocalizedStringResource(
-                "command.sizing.growWindowSecondary", defaultValue: "Grow Window Secondary Span",
-                table: "Commands", bundle: .omniWM
-            )
-        case .resizeWindowSecondarySpan(grow: false): LocalizedStringResource(
-                "command.sizing.shrinkWindowSecondary", defaultValue: "Shrink Window Secondary Span",
-                table: "Commands", bundle: .omniWM
-            )
+        case .resizeContainerPrimarySpan(grow: true): "Grow Container Primary Span"
+        case .resizeContainerPrimarySpan(grow: false): "Shrink Container Primary Span"
+        case .resizeWindowPrimarySpan(grow: true): "Grow Window Primary Span"
+        case .resizeWindowPrimarySpan(grow: false): "Shrink Window Primary Span"
+        case .resizeWindowSecondarySpan(grow: true): "Grow Window Secondary Span"
+        case .resizeWindowSecondarySpan(grow: false): "Shrink Window Secondary Span"
         case .cycleSizeForward,
              .cycleSizeBackward,
              .cycleWindowPrimarySpanForward,
@@ -146,7 +117,11 @@ extension SizingAction {
              .setContainerPrimarySpan,
              .setWindowPrimarySpan,
              .setWindowSecondarySpan,
-             .balanceSizes:
+             .balanceSizes,
+             .setVisibleContainers,
+             .setCenterFocusedColumn,
+             .undo,
+             .redo:
             spanTitle()
         }
     }
@@ -155,7 +130,9 @@ extension SizingAction {
         switch self {
         case .resizeContainerPrimarySpan,
              .resizeWindowPrimarySpan,
-             .resizeWindowSecondarySpan:
+             .resizeWindowSecondarySpan,
+             .undo,
+             .redo:
             nil
         case .cycleSizeForward:
             .sizing(.cycleSizeForward)
@@ -183,6 +160,14 @@ extension SizingAction {
             .sizing(.setWindowSecondarySpan)
         case .balanceSizes:
             .dwindle(.balanceSizes)
+        case .setVisibleContainers:
+            .sizing(.setVisibleContainers)
+        case .setCenterFocusedColumn(.never):
+            .sizing(.setCenterFocusedColumnNever)
+        case .setCenterFocusedColumn(.always):
+            .sizing(.setCenterFocusedColumnAlways)
+        case .setCenterFocusedColumn(.onOverflow):
+            .sizing(.setCenterFocusedColumnOnOverflow)
         }
     }
 
@@ -190,7 +175,11 @@ extension SizingAction {
         switch self {
         case .cycleSizeForward,
              .cycleSizeBackward,
-             .balanceSizes:
+             .balanceSizes,
+             .setVisibleContainers,
+             .setCenterFocusedColumn,
+             .undo,
+             .redo:
             .shared
         case .cycleWindowPrimarySpanForward,
              .cycleWindowPrimarySpanBackward,

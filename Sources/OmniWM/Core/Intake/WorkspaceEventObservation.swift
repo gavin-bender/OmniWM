@@ -41,7 +41,13 @@ struct WorkspaceEventObservation {
             guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
                 return
             }
-            EventIntake.post(.application(.activated(pid: app.processIdentifier)))
+            let pid = app.processIdentifier
+            LockedEnhancedUIStateMap.shared.invalidateDisabled(pid)
+            EventIntake.postApplication(
+                .activated(pid: pid),
+                bundleId: app.bundleIdentifier,
+                name: app.localizedName
+            )
         }
     }
 
@@ -54,7 +60,9 @@ struct WorkspaceEventObservation {
             guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
                 return
             }
-            EventIntake.post(.application(.deactivated(pid: app.processIdentifier)))
+            EventIntake.postApplication(
+                .deactivated(pid: app.processIdentifier), bundleId: app.bundleIdentifier, name: app.localizedName
+            )
         }
     }
 
@@ -75,6 +83,22 @@ struct WorkspaceEventObservation {
         }
     }
 
+    static func observeApplicationVisibility(
+        pid: pid_t, hidden: Bool, changed: @escaping @MainActor @Sendable () -> Void
+    ) -> () -> Void {
+        let center = NSWorkspace.shared.notificationCenter
+        let observer = center.addObserver(
+            forName: hidden ? NSWorkspace.didHideApplicationNotification : NSWorkspace.didUnhideApplicationNotification,
+            object: nil, queue: .main
+        ) { notification in
+            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.processIdentifier == pid
+            else { return }
+            Task { @MainActor in changed() }
+        }
+        return { center.removeObserver(observer) }
+    }
+
     private nonisolated static func postVisibilityNotification(_ notification: Notification, hidden: Bool) {
         guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
             return
@@ -90,9 +114,11 @@ struct WorkspaceEventObservation {
             outcome: .observed,
             source: .service
         )
-        let didEnqueue = EventIntake
-            .post(hidden ? .application(.hidden(pid: app.processIdentifier)) :
-                .application(.unhidden(pid: app.processIdentifier)))
+        let didEnqueue = EventIntake.postApplication(
+            hidden ? .hidden(pid: app.processIdentifier) : .unhidden(pid: app.processIdentifier),
+            bundleId: app.bundleIdentifier,
+            name: app.localizedName
+        )
         AppVisibilityTrace.record(
             .intake,
             pid: app.processIdentifier,
@@ -154,5 +180,28 @@ struct WorkspaceEventObservation {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
             wakeObserver = nil
         }
+    }
+}
+
+@MainActor
+final class DisplaySleepObservation {
+    private let observers: [NSObjectProtocol]
+
+    init(changed: @escaping @MainActor @Sendable (Bool) -> Void) {
+        observers = [
+            (NSWorkspace.screensDidSleepNotification, true),
+            (NSWorkspace.screensDidWakeNotification, false)
+        ].map { name, asleep in
+            NSWorkspace.shared.notificationCenter
+                .addObserver(forName: name, object: nil, queue: .main) { _ in
+                    MainActor.assumeIsolated {
+                        changed(asleep)
+                    }
+                }
+        }
+    }
+
+    isolated deinit {
+        observers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
     }
 }

@@ -21,7 +21,9 @@ struct PointerEdgeTopology: Sendable {
 
     var menuBarPushDisplays: Set<Monitor.ID> = []
     var isEnabled = false
+    var warpsPointer = true
     var margin: CGFloat = 1
+    var alignment = MouseWarpAlignment.proportional
     var flipY: CGFloat = 0
     var monitors: [Monitor] = []
     var edges: [EdgeKey: Edge] = [:]
@@ -39,6 +41,7 @@ struct PointerEdgeTopology: Sendable {
 struct PointerEdgeRecognizer: Sendable {
     struct Hold: Equatable, Sendable {
         let key: PointerEdgeTopology.EdgeKey
+        let fromFin: Bool
         var pressure: CGFloat
         var outward: CGFloat
     }
@@ -66,10 +69,32 @@ struct PointerEdgeRecognizer: Sendable {
 
     private struct HoldBoundary {
         let sourceFrame: CGRect
+        let sourceSize: CGSize?
         let key: PointerEdgeTopology.EdgeKey
         let margin: CGFloat
+        let alignment: MouseWarpAlignment
+
+        init(source: borrowing Monitor, key: PointerEdgeTopology.EdgeKey, topology: borrowing PointerEdgeTopology) {
+            sourceFrame = source.frame
+            sourceSize = source.physicalSize
+            self.key = key
+            margin = topology.margin
+            alignment = topology.alignment
+        }
+
+        func mapping(to target: borrowing Monitor) -> MouseWarpGeometry.Mapping {
+            MouseWarpGeometry.Mapping(
+                alignment: alignment,
+                sourceFrame: sourceFrame,
+                sourceSize: sourceSize,
+                targetFrame: target.frame,
+                targetSize: target.physicalSize,
+                direction: key.direction
+            )
+        }
     }
 
+    var barRevealTargets: [WorkspaceBarAutoHideTarget] = []
     private(set) var hold: Hold?
     private var lastLocation: CGPoint?
     private var lastMonitorId: Monitor.ID?
@@ -102,7 +127,7 @@ struct PointerEdgeRecognizer: Sendable {
         timestamp: UInt64,
         topology: PointerEdgeTopology
     ) -> Decision {
-        guard topology.isEnabled else {
+        guard topology.isEnabled, topology.warpsPointer else {
             reset()
             return .pass
         }
@@ -127,16 +152,18 @@ struct PointerEdgeRecognizer: Sendable {
                 : Self.exitDirection(of: location, from: source.frame))
         let key = direction.map { PointerEdgeTopology.EdgeKey(monitorId: source.id, direction: $0) }
         let edge = key.flatMap { topology.edges[$0] }
-        let continuing = hold != nil && hold?.key == key && edge?.target != nil
-        let starting = !continuing && edge?.target != nil
-            && edge?.finSpan.map { Self.spans($0, location, direction) } == true
         let sample = Sample(location: location, motion: motion, timestamp: timestamp)
-        if !coolingDown, let key, let target = edge?.target, continuing || starting {
-            return holdDecision(
-                sample: sample,
-                boundary: HoldBoundary(sourceFrame: source.frame, key: key, margin: topology.margin),
-                target: target, inside: inside, starting: starting
-            )
+        if !coolingDown, let key, let target = edge?.target {
+            let fin = (hold?.key == key && hold?.fromFin == true)
+                || edge?.finSpan.map { Self.spans($0, location, direction) } == true
+            let point = Self.edgePoint(location, in: source.frame, direction: key.direction)
+            if fin || barRevealTargets.firstIndex(where: { $0.id == source.id && $0.activates(point) }) != nil {
+                return holdDecision(
+                    sample: sample,
+                    boundary: HoldBoundary(source: source, key: key, topology: topology),
+                    target: target, inside: inside, fromFin: fin
+                )
+            }
         }
 
         return unheldDecision(
@@ -166,6 +193,14 @@ struct PointerEdgeRecognizer: Sendable {
         {
             return wall
         }
+        if !inside, !coolingDown, let aligned = alignedNativeCrossing(
+            at: sample.location,
+            timestamp: sample.timestamp,
+            from: source,
+            topology: topology
+        ) {
+            return aligned
+        }
         lastLocation = sample.location
         let current = inside ? source : topology.monitor(containing: sample.location)
         if let current {
@@ -185,7 +220,7 @@ struct PointerEdgeRecognizer: Sendable {
             target: target,
             direction: zone.direction,
             destination: MouseWarpGeometry.destinationPoint(
-                on: target.frame, entryEdge: zone.entryEdge, ratio: zone.ratio, margin: topology.margin
+                from: warpSource, to: target, crossing: zone, alignment: topology.alignment, margin: topology.margin
             ),
             pushed: false
         ))
@@ -196,7 +231,7 @@ struct PointerEdgeRecognizer: Sendable {
         boundary: HoldBoundary,
         target: Monitor,
         inside: Bool,
-        starting: Bool
+        fromFin: Bool
     ) -> Decision {
         let direction = boundary.key.direction
         let accepted = inside ? sample.location : Self.edgePoint(
@@ -206,9 +241,7 @@ struct PointerEdgeRecognizer: Sendable {
         lastMonitorId = boundary.key.monitorId
         lastLocation = accepted
         lastSampleAt = sample.timestamp
-        if starting {
-            hold = Hold(key: boundary.key, pressure: 0, outward: outward)
-        } else if var current = hold {
+        if var current = hold, current.key == boundary.key, current.fromFin == fromFin {
             let push = Self.outward(sample.motion, direction) - max(0, outward - current.outward)
             current.pressure = max(0, current.pressure + push)
             current.outward = outward
@@ -222,11 +255,17 @@ struct PointerEdgeRecognizer: Sendable {
                     target: target,
                     direction: direction,
                     destination: MouseWarpGeometry.destinationPoint(
-                        on: target.frame, entryEdge: zone.entryEdge, ratio: zone.ratio, margin: boundary.margin
+                        on: target.frame,
+                        entryEdge: zone.entryEdge,
+                        ratio: zone.ratio,
+                        mapping: boundary.mapping(to: target),
+                        margin: boundary.margin
                     ),
                     pushed: true
                 ))
             }
+        } else {
+            hold = Hold(key: boundary.key, fromFin: fromFin, pressure: 0, outward: outward)
         }
         return accepted == sample.location ? .pass : .clamp(accepted)
     }
@@ -249,6 +288,11 @@ struct PointerEdgeRecognizer: Sendable {
                   location: location, source: source, destination: destination, margin: topology.margin
               )
         else {
+            if fresh, timestamp >= cooldownUntil,
+               let aligned = alignedNativeCrossing(at: location, timestamp: timestamp, from: source, topology: topology)
+            {
+                return aligned
+            }
             lastMonitorId = destination.id
             lastLocation = location
             return .pass
@@ -314,5 +358,53 @@ struct PointerEdgeRecognizer: Sendable {
              .down: point.x >= span.minX && point.x <= span.maxX
         case nil: false
         }
+    }
+}
+
+extension PointerEdgeRecognizer {
+    static func routedDirection(
+        into target: Monitor.ID,
+        from source: Monitor.ID,
+        preferring preferred: Direction?,
+        via route: (Direction) -> Monitor.ID?
+    ) -> Direction? {
+        if let preferred, route(preferred) == target { return preferred }
+        for direction in [Direction.left, .right, .up, .down]
+            where direction != preferred && route(direction) == target
+        {
+            return direction
+        }
+        return nil
+    }
+
+    fileprivate mutating func alignedNativeCrossing(
+        at location: CGPoint,
+        timestamp: UInt64,
+        from source: Monitor,
+        topology: PointerEdgeTopology
+    ) -> Decision? {
+        guard topology.alignment != .proportional,
+              let landing = topology.monitor(containing: location), landing.id != source.id,
+              let direction = Self.routedDirection(
+                  into: landing.id,
+                  from: source.id,
+                  preferring: Self.exitDirection(of: location, from: source.frame),
+                  via: { topology.edges[.init(monitorId: source.id, direction: $0)]?.target?.id }
+              ),
+              let target = topology.edges[.init(monitorId: source.id, direction: direction)]?.target
+        else { return nil }
+        lastMonitorId = target.id
+        lastLocation = location
+        lastSampleAt = timestamp
+        let zone = MouseWarpGeometry.crossing(toward: direction, location: location, frame: source.frame)
+        return .cross(Crossing(
+            source: source.id,
+            target: target,
+            direction: direction,
+            destination: MouseWarpGeometry.destinationPoint(
+                from: source, to: target, crossing: zone, alignment: topology.alignment, margin: topology.margin
+            ),
+            pushed: false
+        ))
     }
 }

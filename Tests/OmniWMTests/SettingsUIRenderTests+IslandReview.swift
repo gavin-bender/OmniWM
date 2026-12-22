@@ -22,7 +22,7 @@ import XCTest
                     controller: fixture.controller
                 )
                 await editor.reload()
-                let original = try Data(contentsOf: configuration.shellDirectory.appendingPathComponent("shell.toml"))
+                let original = try Data(contentsOf: configuration.shellDirectory.appendingPathComponent("shell.luau"))
                 let message = "No component named missing is installed"
                 for windowClass in windowClasses {
                     editor.problem = nil
@@ -30,8 +30,8 @@ import XCTest
                         IslandGalleryReview(editor: editor), fixture: fixture, windowClass: windowClass,
                         name: "settings-island-gallery-error-\(windowClass.suffix)",
                         requiredText: [
-                            String(localized: "Add Island Widget"),
-                            String(localized: "Search widgets"),
+                            "Add Island Widget",
+                            "Search widgets",
                             message
                         ]
                     ) { _ in
@@ -40,7 +40,7 @@ import XCTest
                         XCTAssertEqual(editor.problem, message)
                     }
                     XCTAssertEqual(
-                        try Data(contentsOf: configuration.shellDirectory.appendingPathComponent("shell.toml")),
+                        try Data(contentsOf: configuration.shellDirectory.appendingPathComponent("shell.luau")),
                         original
                     )
                     XCTAssertNil(fixture.controller.workspaceBarManager.shellHost)
@@ -59,8 +59,8 @@ import XCTest
             do {
                 let configuration = fixture.controller.workspaceBarManager.shellConfiguration
                 let source = try XCTUnwrap(configuration.config.widget("lake"))
-                try Data("[options.bad]\ntype = 'invalid'".utf8)
-                    .write(to: source.deletingLastPathComponent().appendingPathComponent("settings.toml"))
+                try Data("return { options = { bad = { type = \"invalid\" } } }".utf8)
+                    .write(to: source.deletingLastPathComponent().appendingPathComponent("settings.luau"))
                 try await configuration.refresh()
                 let editor = ShellDesktopEditor(
                     configuration: configuration,
@@ -77,10 +77,10 @@ import XCTest
                         windowClass: windowClass,
                         name: "settings-island-unavailable-placement-\(windowClass.suffix)",
                         requiredText: [
-                            String(localized: "Island settings unavailable"),
-                            String(localized: "Placement"),
-                            String(localized: "Show On"),
-                            String(localized: "Native Fullscreen")
+                            "Island settings unavailable",
+                            "Placement",
+                            "Show On",
+                            "Native Fullscreen"
                         ]
                     )
                     XCTAssertNil(fixture.controller.workspaceBarManager.shellHost)

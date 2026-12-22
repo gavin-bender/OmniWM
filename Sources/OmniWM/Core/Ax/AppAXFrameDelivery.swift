@@ -8,7 +8,16 @@ import Foundation
 
 @MainActor
 final class AppAXFrameDelivery {
+    private(set) var animationDisplay: CGDirectDisplayID?
+
+    func endAnimation(on display: CGDirectDisplayID) -> Bool {
+        guard animationDisplay == display else { return false }
+        animationDisplay = nil
+        return true
+    }
+
     private var activeFrameBatchJobs: [UUID: RunLoopJob] = [:]
+    private var pendingEnhancedUIRestore: RunLoopJob?
     private var activeParkFrameBatchJob: RunLoopJob?
     private var activeClosingFrameBatchJobs: [UUID: RunLoopJob] = [:]
     private let frameMailbox = AppAXFrameMailbox()
@@ -32,8 +41,13 @@ final class AppAXFrameDelivery {
         frameWriteSuppression
     }
 
-    func hasInFlightFrameWrite(for windowId: Int) -> Bool {
-        frameMailbox.hasInFlightFrameWrite(for: windowId)
+    func inFlightFrameWrite(for windowId: Int) -> AppAXFrameWriteRequest? {
+        frameMailbox.inFlightFrameWrite(for: windowId)
+    }
+
+    func hasOutstandingFrameWrite(for windowId: Int) -> Bool {
+        frameMailbox.hasOutstandingFrameWrite(for: windowId)
+            || parkFrameMailbox.hasOutstandingFrameWrite(for: windowId)
     }
 
     func cancelFrameJob(for windowId: Int) {
@@ -98,10 +112,15 @@ final class AppAXFrameDelivery {
 
     func enqueueFrames(
         _ frames: [AXFrameApplicationRequest],
+        animationDisplay: CGDirectDisplayID? = nil,
         callbackGeneration: UInt64,
         completion: @escaping AppAXFrameMailbox.Completion
     ) -> AppAXFrameMailbox.Outcome {
-        frameMailbox.enqueue(
+        if animationDisplay != nil {
+            replaceEnhancedUIRestore(with: nil)
+        }
+        self.animationDisplay = animationDisplay
+        return frameMailbox.enqueue(
             makeFrameWriteRequests(frames, generations: frameWriteGenerations, forceVerification: false),
             callbackGeneration: callbackGeneration,
             completion: completion
@@ -113,11 +132,17 @@ final class AppAXFrameDelivery {
         callbackGeneration: UInt64,
         completion: @escaping AppAXFrameMailbox.Completion
     ) -> AppAXFrameMailbox.Outcome {
-        parkFrameMailbox.enqueue(
+        animationDisplay = nil
+        return parkFrameMailbox.enqueue(
             makeFrameWriteRequests(frames, generations: parkFrameWriteGenerations, forceVerification: true),
             callbackGeneration: callbackGeneration,
             completion: completion
         )
+    }
+
+    func replaceEnhancedUIRestore(with job: RunLoopJob?) {
+        pendingEnhancedUIRestore?.cancel()
+        pendingEnhancedUIRestore = job
     }
 
     func trackFrameJob(_ job: RunLoopJob, batchId: UUID) {
@@ -165,6 +190,7 @@ final class AppAXFrameDelivery {
     }
 
     func shutdown() {
+        animationDisplay = nil
         for (_, job) in activeFrameBatchJobs {
             job.cancel()
         }
@@ -201,6 +227,7 @@ final class AppAXFrameDelivery {
                 components: $0.components,
                 generation: generations.nextGeneration(for: $0.windowId),
                 verify: forceVerification || $0.verify,
+                verifyBeforeWrite: $0.verifyBeforeWrite,
                 traceRequestId: $0.traceRequestId
             )
         }

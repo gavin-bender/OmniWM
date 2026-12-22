@@ -5,10 +5,27 @@ import Dispatch
 import OmniWMScriptHost
 import Synchronization
 
+struct ShellWidgetCommandSource: Equatable, Sendable {
+    let instance: ShellInstanceKey
+    var view: ShellWidgetView?
+    var surfaceID: UInt64 = 0
+
+    var treeKey: ShellTreeKey? {
+        view.map { ShellTreeKey(instance: instance, view: $0) }
+    }
+}
+
 struct ShellWidgetScriptRequest: Equatable, Sendable {
-    let bar: ShellBarKey?
+    enum Kind: Sendable { case run, flexCommand }
+
+    let source: ShellWidgetCommandSource?
     let text: String
     var owner: ShellServiceOwner?
+    var kind = Kind.run
+}
+
+struct ShellWidgetFlexCommand: Equatable, Sendable {
+    let name: String
 }
 
 struct ShellWidgetDelivery: Sendable {
@@ -41,12 +58,69 @@ struct ShellWidgetDelivery: Sendable {
     var failedDeps: UInt64 = 0
     var backgroundDemand: UInt64?
     var reload = false
-    var requests: [ShellWidgetScriptRequest] = []
+    var requests: [ShellWidgetScriptRequest] {
+        effects?.commands ?? []
+    }
+
+    var flexCommands: [ShellWidgetFlexCommand] {
+        requests.compactMap { $0.kind == .flexCommand ? ShellWidgetFlexCommand(name: $0.text) : nil }
+    }
+
+    struct ServiceEffects: Sendable {
+        var desktop: [ShellDesktopSubmission] = []
+        var network: [ShellNetworkApproval] = []
+        var providers: [ShellProviderApproval] = []
+
+        var isEmpty: Bool {
+            desktop.isEmpty && network.isEmpty && providers.isEmpty
+        }
+
+        mutating func append(_ next: borrowing ServiceEffects) {
+            desktop.append(contentsOf: next.desktop)
+            network.append(contentsOf: next.network)
+            providers.append(contentsOf: next.providers)
+        }
+    }
+
+    struct Effects: Sendable {
+        var commands: [ShellWidgetScriptRequest] = []
+        var services: ServiceEffects?
+
+        mutating func append(_ next: borrowing Effects) {
+            commands.append(contentsOf: next.commands)
+            if let services = next.services {
+                if self.services == nil { self.services = services }
+                else { self.services?.append(services) }
+            }
+        }
+    }
+
     var configurationRequests: [ShellConfigurationRequest] = []
-    var desktopRequests: [ShellDesktopSubmission] = []
     var windowRequests: [ShellWindowRequest] = []
-    var networkApprovals: [ShellNetworkApproval] = []
-    var providerApprovals: [ShellProviderApproval] = []
+    var effects: Effects?
+    var serviceEffects: ServiceEffects? {
+        effects?.services
+    }
+
+    mutating func updateEffects(_ update: (inout Effects) -> Void) {
+        if effects == nil { effects = Effects() }
+        update(&effects!)
+    }
+
+    mutating func updateServiceEffects(_ update: (inout ServiceEffects) -> Void) {
+        updateEffects { effects in
+            if effects.services == nil { effects.services = ServiceEffects() }
+            update(&effects.services!)
+        }
+    }
+
+    mutating func cancelDesktop(_ id: ShellServiceID) {
+        effects?.services?.desktop.removeAll { $0.request.id == id }
+        if effects?.services?.isEmpty == true {
+            effects?.services = nil
+            if effects?.commands.isEmpty == true { effects = nil }
+        }
+    }
 
     init(generation: Int) {
         self.generation = generation
@@ -54,6 +128,8 @@ struct ShellWidgetDelivery: Sendable {
 }
 
 final class ShellWidgetOutbox: Sendable {
+    static let flexCommandLimit = 8
+
     private struct InvocationKey: Hashable {
         let name: String
         let generation: Int
@@ -92,12 +168,12 @@ final class ShellWidgetOutbox: Sendable {
                     delivery.strings.removeAll()
                     delivery.stringCount = 0
                 }
-                if let previous = delivery.trees[key]?.trace {
-                    ShellFrameTrace.shared.record(.coalesced, context: previous)
-                }
-                delivery.trees[key] = ShellWidgetDelivery.Tree(
+                let tree = ShellWidgetDelivery.Tree(
                     nodes: Array(output[0 ..< nodeBytes]), sequence: sequence, trace: trace
                 )
+                if let previous = delivery.trees.updateValue(tree, forKey: key)?.trace {
+                    ShellFrameTrace.shared.record(.coalesced, context: previous)
+                }
                 delivery.strings.append(contentsOf: output[nodeBytes...])
                 delivery.stringCount += Int(header.string_count)
             }
@@ -128,11 +204,32 @@ final class ShellWidgetOutbox: Sendable {
     func request(name: String, generation: Int, requests: [ShellWidgetScriptRequest]) {
         let needsDelivery = state.withLock { state in
             return Self.update(name: name, generation: generation, in: &state) { delivery in
-                delivery.requests += requests
+                delivery.updateEffects { $0.commands.append(contentsOf: requests) }
             }
         }
         if needsDelivery {
             deliver()
+        }
+    }
+
+    func canStageFlexCommand(name: String, generation: Int) -> Bool {
+        state.withLock { state in
+            guard let index = state.pending.index(forKey: name) else { return true }
+            let previous = state.pending.values[index].generation
+            if previous != generation { return previous < generation }
+            let count = state.pending.values[index].effects?.commands.count { $0.kind == .flexCommand } ?? 0
+            return count < Self.flexCommandLimit
+        }
+    }
+
+    func stageFlexCommand(
+        _ command: ShellWidgetFlexCommand, source: ShellWidgetCommandSource, name: String, generation: Int
+    ) {
+        state.withLock { state in
+            let key = InvocationKey(name: name, generation: generation)
+            state.invoking[key]?.updateEffects {
+                $0.commands.append(.init(source: source, text: command.name, kind: .flexCommand))
+            }
         }
     }
 
@@ -148,7 +245,7 @@ final class ShellWidgetOutbox: Sendable {
     func desktop(name: String, generation: Int, request: ShellDesktopSubmission) {
         let needsDelivery = state.withLock { state in
             return Self.update(name: name, generation: generation, in: &state) { delivery in
-                delivery.desktopRequests.append(request)
+                delivery.updateServiceEffects { $0.desktop.append(request) }
             }
         }
         if needsDelivery { deliver() }
@@ -176,7 +273,7 @@ final class ShellWidgetOutbox: Sendable {
     func networkApproval(name: String, generation: Int, approval: ShellNetworkApproval) {
         let needsDelivery = state.withLock { state in
             return Self.update(name: name, generation: generation, in: &state) { delivery in
-                delivery.networkApprovals.append(approval)
+                delivery.updateServiceEffects { $0.network.append(approval) }
             }
         }
         if needsDelivery { deliver() }
@@ -185,7 +282,9 @@ final class ShellWidgetOutbox: Sendable {
     func providerApproval(name: String, generation: Int, approval: ShellProviderApproval) {
         let needsDelivery = state.withLock { state in
             Self.update(name: name, generation: generation, in: &state) { delivery in
-                if !delivery.providerApprovals.contains(approval) { delivery.providerApprovals.append(approval) }
+                delivery.updateServiceEffects { effects in
+                    if !effects.providers.contains(approval) { effects.providers.append(approval) }
+                }
             }
         }
         if needsDelivery { deliver() }
@@ -194,10 +293,10 @@ final class ShellWidgetOutbox: Sendable {
     func cancelDesktop(name: String, generation: Int, id: ShellServiceID) {
         state.withLock { state in
             if state.pending[name]?.generation == generation {
-                state.pending[name]?.desktopRequests.removeAll { $0.request.id == id }
+                state.pending[name]?.cancelDesktop(id)
             }
             let key = InvocationKey(name: name, generation: generation)
-            state.invoking[key]?.desktopRequests.removeAll { $0.request.id == id }
+            state.invoking[key]?.cancelDesktop(id)
         }
     }
 
@@ -274,12 +373,12 @@ final class ShellWidgetOutbox: Sendable {
         delivery.failedDeps |= next.failedDeps
         delivery.backgroundDemand = next.backgroundDemand ?? delivery.backgroundDemand
         delivery.reload = delivery.reload || next.reload
-        delivery.requests += next.requests
         delivery.configurationRequests += next.configurationRequests
-        delivery.desktopRequests += next.desktopRequests
         delivery.windowRequests += next.windowRequests
-        delivery.networkApprovals += next.networkApprovals
-        delivery.providerApprovals += next.providerApprovals
+        if let effects = next.effects {
+            if delivery.effects == nil { delivery.effects = effects }
+            else { delivery.effects?.append(effects) }
+        }
     }
 
     private static func update(

@@ -53,7 +53,7 @@ struct DesktopThemeAppsSection: View {
             ))
             if settings.values[keyPath: keyPath] {
                 SettingsCaption(
-                    localized: "Live sync briefly opens the app’s theme controls. It uses Accessibility access."
+                    "Live sync briefly opens the app’s theme controls. It uses Accessibility access."
                 )
             }
         }
@@ -63,56 +63,56 @@ struct DesktopThemeAppsSection: View {
         switch app {
         case .chatGPT:
             SettingsCaption(
-                localized: "Picking a theme saves both palettes for ChatGPT’s next launch. Apply to Open ChatGPT briefly opens Appearance to recolor the current window."
+                "Picking a theme saves both palettes for ChatGPT’s next launch. Apply to Open ChatGPT briefly opens Appearance to recolor the current window."
             )
         case .appleTerminal:
             SettingsCaption(
-                localized: "Updates background, text and cursor colors in the OmniWM Desktop profile and tabs using it. Allow Automation when macOS asks."
+                "Updates background, text and cursor colors in the OmniWM Desktop profile and tabs using it. Allow Automation when macOS asks."
             )
         case .iTerm2:
             SettingsCaption(
-                localized: "Select OmniWM Desktop from iTerm2’s Profiles menu once. iTerm2 watches the generated Dynamic Profile for changes."
+                "Select OmniWM Desktop from iTerm2’s Profiles menu once. iTerm2 watches the generated Dynamic Profile for changes."
             )
             Text(verbatim: DesktopTerminalProfile.iTermPath).font(.caption.monospaced()).textSelection(.enabled)
         case .vsCode,
              .cursor,
              .antigravity:
             SettingsCaption(
-                localized: "Updates the editor, syntax highlighting, and workbench when you pick a desktop theme."
+                "Updates the editor, syntax highlighting, and workbench when you pick a desktop theme."
             )
             if let path = app.editorSettingsPath {
                 Text(verbatim: path).font(.caption.monospaced()).textSelection(.enabled)
             }
         case .obsidian:
             SettingsCaption(
-                localized: "Choose your vault, then enable OmniWM Desktop in Obsidian → Appearance → CSS snippets. Obsidian reloads its colors as the theme changes."
+                "Choose your vault, then enable OmniWM Desktop in Obsidian → Appearance → CSS snippets. Obsidian reloads its colors as the theme changes."
             )
         case .lattice:
             SettingsCaption(
-                localized: "Lattice 0.33.0 or later reloads OmniWM’s light and dark palettes automatically. Review the initial palette selection to allow updates."
+                "Lattice 0.33.0 or later reloads OmniWM’s light and dark palettes automatically. Review the initial palette selection to allow updates."
             )
             ForEach([DesktopLatticeTheme.settingsPath, DesktopLatticeTheme.themesPath], id: \.self) { path in
                 Text(verbatim: path).font(.caption.monospaced()).textSelection(.enabled)
             }
         case .zed:
             SettingsCaption(
-                localized: "Choose OmniWM Desktop Light or OmniWM Desktop Dark in Zed’s Theme Selector. Set both variants in Zed to follow macOS appearance."
+                "Choose OmniWM Desktop Light or OmniWM Desktop Dark in Zed’s Theme Selector. Set both variants in Zed to follow macOS appearance."
             )
             Text(verbatim: DesktopZedTheme.path).font(.caption.monospaced()).textSelection(.enabled)
         case .xcode:
             if settings.values.liveXcode {
-                SettingsCaption(localized: "Live sync imports or selects an OmniWM theme in Xcode 27.")
+                SettingsCaption("Live sync imports or selects an OmniWM theme in Xcode 27.")
             } else {
                 SettingsCaption(
-                    localized: "After generating a theme, reopen Xcode and choose OmniWM Desktop in its appearance or theme settings. Reopen Xcode to load subsequent updates."
+                    "After generating a theme, reopen Xcode and choose OmniWM Desktop in its appearance or theme settings. Reopen Xcode to load subsequent updates."
                 )
             }
         case .chrome:
             if settings.values.liveChrome {
-                SettingsCaption(localized: "Enable Developer mode once in chrome://extensions for the profile you use.")
+                SettingsCaption("Enable Developer mode once in chrome://extensions for the profile you use.")
             } else {
                 SettingsCaption(
-                    localized: "Open chrome://extensions, enable Developer mode, then choose Load unpacked and select the generated folder. After colors change, load the folder again."
+                    "Open chrome://extensions, enable Developer mode, then choose Load unpacked and select the generated folder. After colors change, load the folder again."
                 )
             }
         }

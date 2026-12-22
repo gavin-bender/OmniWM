@@ -6,6 +6,45 @@ import Foundation
 import OmniWMIPC
 
 extension WMController {
+    func makeFootQuickAccessTerminal() -> FootQuickAccessTerminal {
+        let terminal = FootQuickAccessTerminal(
+            environment: .live,
+            socketPath: FootQuickAccessTerminal.defaultSocketPath(),
+            context: { [weak self] in self?.footQuakeControlContext() }
+        )
+        terminal.onToggleFailure = { [weak self] problem in
+            self?.presentQuakeTerminalFailure(
+                title: "foot Quake Terminal Unavailable",
+                message: problem.message
+            )
+        }
+        return terminal
+    }
+
+    func makeKittyQuickAccessTerminal() -> KittyQuickAccessTerminal {
+        let terminal = KittyQuickAccessTerminal(
+            environment: .live,
+            socketPath: KittyQuickAccessTerminal.defaultSocketPath(),
+            context: { [weak self] in self?.kittyQuakeControlContext() }
+        )
+        terminal.onToggleFailure = { [weak self] problem in
+            self?.presentQuakeTerminalFailure(
+                title: "Kitty Quake Terminal Unavailable",
+                message: problem.message
+            )
+        }
+        return terminal
+    }
+
+    func handleWindowSwitcherAction(_ action: WindowSwitcherAction, generation: UInt64) {
+        if case .begin = action {
+            guard settings.windowSwitcher.enabled else { return }
+            windowSwitcherController.handle(action, generation: generation)
+        } else {
+            windowSwitcherControllerStorage?.handle(action, generation: generation)
+        }
+    }
+
     func updateWindowSwitcherSettings() {
         hotkeys.configureWindowSwitcher(settings.windowSwitcher.export())
         refreshHotkeyFailureSnapshots()
@@ -65,10 +104,6 @@ extension WMController {
             ),
             visibleFrame: monitor.visibleFrame
         )
-    }
-
-    func setHiddenBarEnabled(_ enabled: Bool) {
-        hiddenBarController.setEnabled(enabled)
     }
 
     func updateHiddenBarSettings() {
@@ -177,7 +212,7 @@ extension WMController {
             alert.alertStyle = .warning
             alert.messageText = title
             alert.informativeText = message
-            alert.addButton(withTitle: String(localized: "OK"))
+            alert.addButton(withTitle: "OK")
             _ = alert.runModal()
         }
     }
@@ -202,6 +237,9 @@ extension WMController {
     }
 
     func openCommandPalette(mode: CommandPaletteMode? = nil) {
+        #if OMNIWM_CONFIG_CALLBACK_TRACE
+            ConfigScriptLatencyTrace.mark(.nativeCommand)
+        #endif
         commandPaletteController.toggle(wmController: self, mode: mode)
     }
 
@@ -242,8 +280,31 @@ extension WMController {
         sponsorsWindowController.show()
     }
 
+    func openCommunityWindow(showingUpdates: Bool = false) {
+        CommunityWindowController.shared.show(
+            configuration: workspaceBarManager.shellConfiguration, showingUpdates: showingUpdates,
+            openApp: { [weak self] id in
+                guard let self else { return false }
+                await shellAppCatalog.refresh()
+                return shellAppWindowManager.open(id)
+            },
+            flexRuntime: .running(in: self)
+        )
+    }
+
+    func checkCommunityUpdates(runtimeState: RuntimeStateStore) async {
+        await CommunityCatalogService.shared.checkAutomatically(
+            configuration: workspaceBarManager.shellConfiguration, runtimeState: runtimeState,
+            fetches: settings.updateChecksEnabled
+        )
+    }
+
     func openMenuAnywhere() {
         windowActionHandler.openMenuAnywhere()
+    }
+
+    func openSettings() {
+        settingsWindowController.show(settings: settings, controller: self)
     }
 
     @discardableResult
@@ -270,6 +331,7 @@ extension WMController {
     func setOverviewEnabled(_ enabled: Bool) {
         if settings.overview.enabled != enabled {
             settings.overview.enabled = enabled
+            guard settings.overview.enabled == enabled else { return }
         }
         if !enabled {
             windowActionHandlerStorage?.releaseOverviewController()
@@ -286,6 +348,6 @@ extension WMController {
     }
 
     func isOverviewOpen() -> Bool {
-        windowActionHandler.isOverviewOpen()
+        windowActionHandlerStorage?.isOverviewOpen() ?? false
     }
 }

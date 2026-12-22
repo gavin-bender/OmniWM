@@ -14,10 +14,10 @@ enum CommandPaletteSearch {
         let recency: Int
     }
 
-    private static let unassignedShortcut = String(localized: "Unassigned")
-    private static let noShortcut = String(localized: "No shortcut")
+    private static let unassignedShortcut = "Unassigned"
+    private static let noShortcut = "No shortcut"
     private static let hiddenSearchTerms = ActionCatalog.uniqueTerms([
-        String(localized: "hidden").lowercased(),
+        "hidden".lowercased(),
         "hidden"
     ])
     private static let commandCategoryOrder = Dictionary(
@@ -161,13 +161,26 @@ enum CommandPaletteSearch {
             return items.sorted(by: commandCatalogOrder)
         }
 
-        return items.compactMap { item -> (CommandPaletteCommandItem, Int)? in
-            commandSearchRank(item, query: query).map { (item, $0) }
+        var matches: [(index: Int, rank: Int)] = []
+        for index in items.indices {
+            if let rank = commandSearchRank(items[index], query: query) {
+                matches.append((index, rank))
+            }
         }
-        .sorted { lhs, rhs in
-            lhs.1 == rhs.1 ? commandTitleOrder(lhs.0, rhs.0) : lhs.1 < rhs.1
+        matches.sort { lhs, rhs in
+            lhs.rank == rhs.rank ? commandTitleOrder(items[lhs.index], items[rhs.index]) : lhs.rank < rhs.rank
         }
-        .map(\.0)
+        return matches.map { items[$0.index] }
+    }
+
+    static func observeCommandItems(
+        from wmController: WMController, update: @escaping @MainActor ([CommandPaletteCommandItem]) -> Void
+    ) {
+        update(buildCommandItems(from: wmController))
+        wmController.configScript?.onCommandsChanged = { [weak wmController] in
+            guard let wmController else { return }
+            update(buildCommandItems(from: wmController))
+        }
     }
 
     static func buildCommandItems(from wmController: WMController) -> [CommandPaletteCommandItem] {
@@ -183,8 +196,12 @@ enum CommandPaletteSearch {
         let appSpecs = apps.flatMap { app in
             [false, true].compactMap { ActionCatalog.shellAppSpec(appID: app.id, title: app.title, newWindow: $0) }
         }
-        return (ActionCatalog.allSpecs() + appSpecs).filter {
-            wmController.settings.isCommandFeatureEnabled($0.command)
+        var specs = ActionCatalog.allSpecs() + appSpecs
+        for command in wmController.configScript?.acceptedCommands ?? [] {
+            specs.append(command.paletteSpec)
+        }
+        return specs.filter {
+            !$0.command.isPresentationLocal && wmController.settings.isCommandFeatureEnabled($0.command)
         }.map { spec in
             let trigger = spec.visibility == .unassignable ? nil : triggersByID[spec.id]
             let hasShortcut = trigger?.isUnassigned == false
@@ -218,16 +235,55 @@ enum CommandPaletteSearch {
         }
         .sorted(by: commandCatalogOrder)
     }
+}
 
-    private static func commandSearchRank(_ item: CommandPaletteCommandItem, query: String) -> Int? {
+extension CommandPaletteSearch {
+    private static func commandSearchRank(_ item: borrowing CommandPaletteCommandItem, query: String) -> Int? {
         let keys = ActionCatalog.searchKeys(for: item.spec)
         if keys.title.hasPrefix(query) { return 0 }
-        if keys.title.contains(query) { return 1 }
-        for term in keys.terms where term.contains(query) { return 2 }
-        for term in keys.categoryTerms where term.contains(query) { return 3 }
-        for term in keys.layoutTerms where term.contains(query) { return 4 }
-        for term in item.shortcutSearchTerms where term.contains(query) { return 5 }
-        return nil
+        if containsQuery(keys.title, query) { return 1 }
+        for term in keys.terms where containsQuery(term, query) { return 2 }
+        for term in keys.categoryTerms where containsQuery(term, query) { return 3 }
+        for term in keys.layoutTerms where containsQuery(term, query) { return 4 }
+        for term in item.shortcutSearchTerms where containsQuery(term, query) { return 5 }
+
+        return matchesAbbreviation(keys.title, query) ? 6 : nil
+    }
+
+    private static func matchesAbbreviation(_ name: String, _ query: String) -> Bool {
+        let title = name.utf8Span
+        if title.isKnownASCII {
+            let bytes = title.span
+            let search = query.utf8Span
+            let needle = search.span
+            var matched = 0
+            for index in bytes.indices where bytes[index] == needle[matched] {
+                matched += 1
+                if matched == needle.count { return true }
+            }
+        } else {
+            var remaining = query[...]
+            for character in name where character == remaining.first {
+                remaining.removeFirst()
+                if remaining.isEmpty { return true }
+            }
+        }
+        return false
+    }
+
+    private static func containsQuery(_ term: String, _ query: String) -> Bool {
+        let text = term.utf8Span
+        guard text.isKnownASCII else { return term.contains(query) }
+        let bytes = text.span
+        let search = query.utf8Span
+        let needle = search.span
+        guard bytes.count >= needle.count else { return false }
+        for start in 0 ... (bytes.count - needle.count) where bytes[start] == needle[0] {
+            var matched = 1
+            while matched < needle.count, bytes[start + matched] == needle[matched] { matched += 1 }
+            if matched == needle.count { return true }
+        }
+        return false
     }
 
     private static func commandCatalogOrder(_ lhs: CommandPaletteCommandItem, _ rhs: CommandPaletteCommandItem)
@@ -241,7 +297,7 @@ enum CommandPaletteSearch {
     private static func commandTitleOrder(_ lhs: CommandPaletteCommandItem, _ rhs: CommandPaletteCommandItem)
         -> Bool
     {
-        let titleOrder = lhs.spec.localizedTitle.localizedStandardCompare(rhs.spec.localizedTitle)
+        let titleOrder = lhs.spec.title.localizedStandardCompare(rhs.spec.title)
         return titleOrder == .orderedSame ? lhs.id < rhs.id : titleOrder == .orderedAscending
     }
 
@@ -292,7 +348,7 @@ enum CommandPaletteSearch {
                 id: entry.token,
                 handle: handle,
                 title: presentation.title ?? "",
-                appName: presentation.name ?? String(localized: "Unknown"),
+                appName: presentation.name ?? "Unknown",
                 workspaceName: workspaceName,
                 isAppHidden: wmController.workspaceManager.isAppHidden(pid: entry.pid),
                 markNames: wmController.windowMarkRegistry.names(for: entry.token),
@@ -313,6 +369,16 @@ enum CommandPaletteSearch {
             focusRecencyOrder: wmController.workspaceManager.windowFocusRecencyOrder,
             confirmedFocusToken: wmController.workspaceManager.selectedManagedToken,
             focusedWindowToken: focusedWindowToken
+        )
+    }
+}
+
+extension ConfigScriptNamedCommand {
+    fileprivate var paletteSpec: ActionSpec {
+        ActionSpec(
+            id: "scriptCommand." + name, command: .configFunction(function), title: name,
+            keywords: [], category: .script, visibility: .unassignable, layoutCompatibility: .shared,
+            defaultBinding: .unassigned, ipcCommandName: nil
         )
     }
 }

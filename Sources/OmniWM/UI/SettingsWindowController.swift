@@ -41,9 +41,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             navigation.request(SettingsRoute(section: section, anchor: anchor, itemID: itemID))
         }
         if let launcherRequest { navigation.presentLauncherEntry(launcherRequest) }
-        if let appRuleDraft {
-            navigation.presentRuleDraft(appRuleDraft)
-        }
+        if let appRuleDraft { navigation.presentRuleDraft(appRuleDraft) }
 
         if let window = presenter.window,
            controller.shellAppWindowManager.showSettingsWindow(window, shouldClose: closeGuard(for: window))
@@ -52,15 +50,24 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
 
         presenter.present(
-            title: String(localized: "OmniWM Settings"),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            contentSize: NSSize(width: 1040, height: 760),
+            title: "OmniWM Settings",
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            contentSize: NSSize(width: 1040, height: 792),
             minSize: NSSize(width: 760, height: 560),
             configure: { [weak self] window in
                 window.delegate = self
+                controller.workspaceBarManager.shellConfiguration.formulaConfirmation = settings.formulaConfirmation
+                settings.formulaConfirmation.canPresent = { [weak window] in
+                    guard let window else { return false }
+                    return window.isKeyWindow || window.attachedSheet?.isKeyWindow == true
+                }
                 self?.navigation.closeWindow = { [weak window] in window?.close() }
             },
-            onWillClose: { [weak self] in self?.navigation.ruleEditorState.isDirty = false },
+            onWillClose: { [weak self] in
+                settings.formulaConfirmation.canPresent = nil
+                settings.formulaConfirmation.discard()
+                self?.navigation.ruleEditorState.isDirty = false
+            },
             onPresented: { [weak self] window in
                 guard let self else { return }
                 controller.shellAppWindowManager.showSettingsWindow(window, shouldClose: closeGuard(for: window))
@@ -88,12 +95,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if navigation.leaveGuard?(nil) == true { return false }
         guard navigation.ruleEditorState.isDirty else { return true }
         let alert = NSAlert()
-        alert.messageText = String(localized: "Discard unsaved changes?")
+        alert.messageText = "Discard unsaved changes?"
         alert
             .informativeText =
-            String(localized: "You have unsaved changes to this app rule. Closing the window will discard them.")
-        alert.addButton(withTitle: String(localized: "Discard"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
+            "You have unsaved changes to this app rule. Closing the window will discard them."
+        alert.addButton(withTitle: "Discard")
+        alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return false }
         navigation.ruleEditorState.isDirty = false
         return true

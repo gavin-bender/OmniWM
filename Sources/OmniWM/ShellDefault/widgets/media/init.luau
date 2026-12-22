@@ -37,7 +37,7 @@ function render(ctx)
         local slot = look.px(ctx, "barSymbol")
         props[#props + 1] = ui.stack{ key = "playback", w = slot, h = slot, animate = resize,
             onClick = m.toggle, onRightClick = m.toggle, cursor = "pointer",
-            help = if m.playing then omniwm.l10n("Pause") else omniwm.l10n("Resume"),
+            help = if m.playing then "Pause" else "Resume",
             if m.playing then ui.shader{ key = "waveform", source = "media-waveform.metal",
                 fps = 24, w = slot, h = slot }
             else look.barGlyph(ctx, { name = "play.fill", size = slot, color = "secondaryForeground" }) }
@@ -61,5 +61,5 @@ function popout(ctx)
         return ui.box{ w = 0, h = 0 }
     end
     return look.mediaPanel and look.mediaPanel(ctx, m)
-        or look.panel(ctx, { w = look.width + 28, look.heading(omniwm.l10n("Media")), media.content(ctx, false, nil, m) })
+        or look.panel(ctx, { w = look.width + 28, look.heading("Media"), media.content(ctx, false, nil, m) })
 end

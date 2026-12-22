@@ -150,6 +150,11 @@ extension ShellWidgetPackage {
                 next.brightness.map { $0.write(into: &writer) } ?? writer.null()
             }
         }
+        if changed & ShellDataKey.nightShift.bit != 0 {
+            setValue(instance, .nightShift) { writer in
+                next.nightShift.map { $0.write(into: &writer) } ?? writer.null()
+            }
+        }
         if changed & ShellDataKey.awake.bit != 0 {
             setValue(instance, .awake) { writer in
                 next.awake.map { $0.write(into: &writer) } ?? writer.null()
@@ -159,6 +164,9 @@ extension ShellWidgetPackage {
             setValue(instance, .microphone) { writer in
                 next.microphone.map { $0.write(into: &writer) } ?? writer.null()
             }
+        }
+        if changed & ShellDataKey.statusItems.bit != 0, let statusItems = latestData?.statusItems {
+            setValue(instance, .statusItems) { statusItems.write(into: &$0) }
         }
     }
 
@@ -231,6 +239,7 @@ extension ShellWidgetPackage {
         _ changed: UInt64
     ) {
         updateNetworkSources(instance, next, changed)
+        updateStats(instance, next, changed)
         if changed & ShellDataKey.inputSource.bit != 0 {
             setValue(instance, .inputSource) { writer in
                 next.inputSource.map { $0.write(into: &writer) } ?? writer.null()
@@ -276,6 +285,30 @@ extension ShellWidgetPackage {
         }
     }
 
+    private func updateStats(
+        _ instance: OpaquePointer,
+        _ next: borrowing ShellWidgetData,
+        _ changed: UInt64
+    ) {
+        guard changed & ShellDataFeed.statsDetailDemand != 0 else { return }
+        if changed & ShellDataKey.cpuDetail.bit != 0 {
+            setValue(instance, .cpuDetail) { [value = next.cpuDetail] writer in value.map { $0.write(into: &writer) } ?? writer.null() }
+        }
+        if changed & ShellDataKey.memoryDetail.bit != 0 {
+            setValue(instance, .memoryDetail) { [value = next.memoryDetail] writer in
+                value.map { $0.write(into: &writer) } ?? writer.null()
+            }
+        }
+        if changed & ShellDataKey.diskActivity.bit != 0 {
+            setValue(instance, .diskActivity) { [value = next.diskActivity] writer in
+                value.map { $0.write(into: &writer) } ?? writer.null()
+            }
+        }
+        if changed & ShellDataKey.sensors.bit != 0 {
+            setValue(instance, .sensors) { [value = next.sensors] writer in value.map { $0.write(into: &writer) } ?? writer.null() }
+        }
+    }
+
     private func updateNetworkSources(
         _ instance: OpaquePointer,
         _ next: ShellWidgetData,
@@ -285,6 +318,11 @@ extension ShellWidgetPackage {
             var wifi = next.wifi
             if name != "battery-wifi" { wifi?.quickJoin = nil }
             setValue(instance, .wifi) { writer in wifi.map { $0.write(into: &writer) } ?? writer.null() }
+        }
+        if changed & ShellDataKey.wifiNetworks.bit != 0 {
+            setValue(instance, .wifiNetworks) { writer in
+                next.wifiNetworks.map { $0.write(into: &writer) } ?? writer.null()
+            }
         }
         if changed & ShellDataKey.connection.bit != 0 {
             setValue(instance, .connection) { writer in

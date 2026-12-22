@@ -2,10 +2,9 @@
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
 import AppKit
-import TOML
 
 enum ShellProfiles {
-    private static let reserved: Set<String> = ["widgets", "themes", "shaders", "lib", "fonts", ShellStrings.folder]
+    private static let reserved: Set<String> = ["widgets", "themes", "shaders", "lib", "fonts", "strings"]
 
     static func names(in shellDirectory: URL) -> [String] {
         let entries = (try? FileManager.default.contentsOfDirectory(
@@ -32,7 +31,7 @@ enum ShellProfiles {
     static func problem(selecting name: String, in shellDirectory: URL) -> String? {
         let folder = shellDirectory.appendingPathComponent(name)
         guard ShellConfig.isName(name), FileManager.default.fileExists(atPath: folder.path) else {
-            return "shell.toml: no profile folder named \(name)"
+            return "shell.luau: no profile folder named \(name)"
         }
         return ShellStyleManifest.problem(in: folder).map { "\(name)/\($0)" }
     }
@@ -40,14 +39,8 @@ enum ShellProfiles {
     static func select(_ name: String, in shellDirectory: URL) throws -> Bool {
         guard names(in: shellDirectory).contains(name) else { throw CocoaError(.fileNoSuchFile) }
         _ = try ShellStyleManifest.load(in: shellDirectory.appendingPathComponent(name))
-        let original = try contents(in: shellDirectory)
-        let present = try ShellTOMLText.contains(["profile"], in: original)
-        guard present || name != ShellDefaults.profile else { return false }
-        return try write(
-            ShellTOMLText.setting([(["profile"], ShellTOMLText.quoted(name))], in: original),
-            over: original,
-            in: shellDirectory
-        )
+        if name == ShellDefaults.profile, try personalValues(in: shellDirectory)["profile"] == nil { return false }
+        return try setNodes([(["profile"], .string(name))], in: shellDirectory)
     }
 
     static func key(_ key: String, of profile: String) -> [String] {
@@ -56,31 +49,40 @@ enum ShellProfiles {
 
     static func themes(of config: ShellConfig) -> [String] {
         let layers = config.directories + [ShellDefaults.bundled].compactMap(\.self)
-        let names = layers.flatMap { layer in
-            ((try? FileManager.default.contentsOfDirectory(
-                at: layer.appendingPathComponent("themes", isDirectory: true),
-                includingPropertiesForKeys: nil,
-                options: [.skipsHiddenFiles]
-            )) ?? [])
-                .filter { $0.pathExtension == "toml" }
-                .map { $0.deletingPathExtension().lastPathComponent }
-        }
+        let names = layers.flatMap(paletteFiles).map { $0.deletingPathExtension().lastPathComponent }
         let builtIn = ["native", ShellWallpaperPalette.themeName]
         return builtIn + Set(names).subtracting(builtIn)
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
+    static func paletteFiles(in layer: URL) -> [URL] {
+        let entries = try? FileManager.default.contentsOfDirectory(
+            at: layer.appendingPathComponent(ShellStyleInstaller.themesFolder, isDirectory: true),
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        )
+        return (entries ?? []).filter { $0.pathExtension == "luau" }
+    }
+
     static func selectTheme(
-        _ name: String, profile: String? = nil, desktop: Bool = false, in shellDirectory: URL
+        _ name: String, scheme: ShellWallpaperScheme? = nil, profile: String? = nil,
+        desktop: Bool = false, in shellDirectory: URL
     ) throws -> Bool {
         let config = try config(profile: profile, in: shellDirectory)
         guard themes(of: config).contains(name) else { throw CocoaError(.fileNoSuchFile) }
+        var changes: [([String], SettingsLuauValue?)] = []
+        if name != config.themeName {
+            changes.append((key("theme", of: config.profile), name == config.styleThemeName ? nil : .string(name)))
+        }
+        if let scheme, scheme != config.wallpaperScheme {
+            changes.append((key("scheme", of: config.profile), .string(scheme.rawValue)))
+        }
         let desktopName = desktop && ShellConfig.isDesktopPalette(name) ? name : nil
-        guard name != config.themeName || (desktop && desktopName != config.desktopThemeName) else { return false }
-        return try setTopLevel([
-            (key("theme", of: config.profile), name == config.styleThemeName ? nil : ShellTOMLText.quoted(name)),
-            (key("desktopTheme", of: config.profile), desktopName.map(ShellTOMLText.quoted))
-        ], in: shellDirectory)
+        if desktopName != config.desktopThemeName {
+            changes.append((key("desktopTheme", of: config.profile), desktopName.map(SettingsLuauValue.string)))
+        }
+        guard !changes.isEmpty else { return false }
+        return try setNodes(changes, in: shellDirectory)
     }
 
     static func selectScheme(
@@ -88,8 +90,8 @@ enum ShellProfiles {
     ) throws -> Bool {
         let config = try config(profile: profile, in: shellDirectory)
         guard scheme != config.wallpaperScheme else { return false }
-        return try setTopLevel(
-            [(key("scheme", of: config.profile), ShellTOMLText.quoted(scheme.rawValue))],
+        return try setNodes(
+            [(key("scheme", of: config.profile), .string(scheme.rawValue))],
             in: shellDirectory
         )
     }
@@ -103,56 +105,148 @@ enum ShellProfiles {
         return config
     }
 
-    static func sharedWeather(in shellDirectory: URL) throws -> ShellWeatherLocation? {
-        guard let table = try? TOMLDecoder().decode(
-            [String: TOMLNode].self,
-            from: Data(contents(in: shellDirectory).utf8)
+    static func selected(in shellDirectory: URL) throws -> String? {
+        guard case let .string(name)? = try personalValues(in: shellDirectory)["profile"] else { return nil }
+        return name
+    }
+
+    static func preparePaletteRemoval(_ name: String, in shellDirectory: URL) throws -> ShellLuauConfirmation? {
+        let personal = try personalDocument(in: shellDirectory)
+        let profiles: [String: SettingsLuauValue] = if case let .record(values)? = personal?
+            .value[ShellConfig.profilesKey]
+        {
+            values
+        } else {
+            [:]
+        }
+        let target = ShellStyleInstaller.paletteFile(name, in: shellDirectory)
+        var candidates = Set(names(in: shellDirectory)).union(profiles.keys)
+        if case let .string(selected)? = personal?.value["profile"], ShellConfig.isName(selected) {
+            candidates.insert(selected)
+        }
+        let changes = candidates.sorted().compactMap { profile -> ([String], SettingsLuauValue?)? in
+            let override = profiles[profile]?["theme"]
+            if let override {
+                guard case let .string(value) = override,
+                      selectsPalette(value, removing: name, target: target, in: shellDirectory)
+                else { return nil }
+            }
+            if let inherited = inheritedTheme(of: profile, in: shellDirectory),
+               selectsPalette(inherited, removing: name, target: target, in: shellDirectory)
+            {
+                return (key("theme", of: profile), .string("native"))
+            }
+            return override == nil ? nil : (key("theme", of: profile), nil)
+        }
+        guard !changes.isEmpty else { return nil }
+        return try ShellLuauDocument.prepareWrite(changes, in: shellDirectory, basedOn: personal)
+    }
+
+    private static func selectsPalette(_ value: String, removing name: String, target: URL, in directory: URL) -> Bool {
+        guard ShellConfig.isName(value) else { return false }
+        return value == name || ShellStyleInstaller.isSameItem(
+            ShellStyleInstaller.paletteFile(value, in: directory),
+            target
         )
-        else { throw ShellTOMLText.Failure.unreadable }
+    }
+
+    private static func inheritedTheme(of profile: String, in directory: URL) -> String? {
+        guard ShellConfig.isName(profile) else { return nil }
+        var inputs = ShellConfig.SourceFiles()
+        var problems: [String] = []
+        return ShellConfig.load(directory, profile: profile, personal: [:], problems: &problems, inputs: &inputs)?
+            .styleThemeName
+    }
+
+    static func sharedWeather(in shellDirectory: URL) throws -> ShellWeatherLocation? {
+        guard let weather = try personalValues(in: shellDirectory)["weather"] else { return nil }
         var config = ShellConfig()
         var problems: [String] = []
-        ShellConfig.applyServices(table["weather"].map { ["weather": $0] } ?? [:], to: &config, &problems)
+        ShellConfig.applyServices(["weather": weather], to: &config, &problems)
         return config.weather
     }
 
-    static func hasTopLevel(_ keys: [[String]], in shellDirectory: URL) -> Bool {
-        guard let text = try? contents(in: shellDirectory) else { return false }
-        return keys.contains { (try? ShellTOMLText.contains($0, in: text)) == true }
-    }
-
-    static func setTopLevel(_ entries: [(key: [String], value: String?)], in shellDirectory: URL) throws -> Bool {
-        let original = try contents(in: shellDirectory)
-        return try write(ShellTOMLText.setting(entries, in: original), over: original, in: shellDirectory)
-    }
-
-    static func setValue<Value: Encodable>(_ value: Value?, at key: [String], in shellDirectory: URL) throws -> Bool {
-        let original = try contents(in: shellDirectory)
-        let node = try value.map { try ShellTOMLText.node($0) }
-        return try write(ShellTOMLText.settingNodes([(key, node)], in: original), over: original, in: shellDirectory)
-    }
-
-    static func setNodes(_ entries: [(key: [String], value: TOMLNode?)], in shellDirectory: URL) throws -> Bool {
-        let original = try contents(in: shellDirectory)
-        return try write(ShellTOMLText.settingNodes(entries, in: original), over: original, in: shellDirectory)
-    }
-
-    static func reset(_ key: [String], in shellDirectory: URL) throws -> Bool {
-        try setTopLevel([(key, nil)], in: shellDirectory)
-    }
-
-    private static func contents(in shellDirectory: URL) throws -> String {
-        let url = shellDirectory.appendingPathComponent("shell.toml")
-        guard FileManager.default.fileExists(atPath: url.path) else { return "" }
-        return String(decoding: try SettingsFileAccess.readContents(at: url).data, as: UTF8.self)
-    }
-
-    private static func write(_ updated: String, over original: String, in shellDirectory: URL) throws -> Bool {
-        guard updated != original else { return false }
-        let target = try SettingsFileAccess.settingsTarget(
-            for: shellDirectory.appendingPathComponent("shell.toml")
+    static func widgetLayers(
+        _ widget: String, profile: String, in shellDirectory: URL
+    ) throws -> (personal: [String: SettingsLuauValue], inherited: ShellConfig?) {
+        var personal: [String: SettingsLuauValue] = [:]
+        if case let .record(root) = try personalValues(in: shellDirectory),
+           case let .record(profiles)? = root[ShellConfig.profilesKey],
+           case let .record(settings)? = profiles[profile],
+           case let .record(widgets)? = settings["widgets"],
+           case let .record(table)? = widgets[widget]
+        {
+            personal = table
+        }
+        var inputs = ShellConfig.SourceFiles()
+        var problems: [String] = []
+        let inherited = ShellConfig.load(
+            shellDirectory, profile: profile, personal: [:], problems: &problems, inputs: &inputs
         )
-        try SettingsFileAccess.writeAtomically(Data(updated.utf8), at: target)
-        return true
+        return (personal, inherited)
+    }
+
+    private static func personalValues(in shellDirectory: URL) throws -> SettingsLuauValue {
+        try personalDocument(in: shellDirectory)?.value ?? .record([:])
+    }
+
+    private static func personalDocument(in shellDirectory: URL) throws -> ShellLuauDocument? {
+        let url = shellDirectory.appendingPathComponent("shell.luau")
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try ShellLuauDocument.load(at: url)
+    }
+
+    static func setNodes(_ entries: [([String], SettingsLuauValue?)], in shellDirectory: URL) throws -> Bool {
+        try ShellLuauDocument.write(entries, in: shellDirectory)
+    }
+
+    static func resetMonitor(
+        _ row: MonitorBarSettings,
+        key: String?,
+        profile: String,
+        in directory: URL
+    ) throws -> Bool {
+        var inputs = ShellConfig.SourceFiles()
+        var problems: [String] = []
+        var inherited: [SettingsLuauValue] = []
+        for layer in ShellConfig.directories(for: profile, in: directory).dropFirst() {
+            guard let values = ShellConfig.layer(in: layer, packageRoot: layer, files: &inputs, &problems)
+            else { throw ShellBarLayout.Unreadable(problem: problems.last ?? profile) }
+            if let value = values["monitorBarOverrides"] {
+                inherited = value.shellArray ?? []
+                break
+            }
+        }
+        let document = try personalDocument(in: directory)
+        let personal = document?.value[ShellConfig.profilesKey]?[profile]?["monitorBarOverrides"]
+        var rows: [SettingsLuauValue]
+        switch personal {
+        case let .list(values): rows = values
+        case nil: rows = inherited
+        default: return false
+        }
+        let output = OutputId(override: row)
+        let matches = rows.indices.filter { index in
+            guard let current = try? rows[index].decode(MonitorBarSettings.self) else { return false }
+            return current.id == row.id && OutputId(override: current) == output
+        }
+        guard matches.count == 1, let index = matches.first,
+              case var .record(fields) = rows[index] else { return false }
+        if let key {
+            guard fields.removeValue(forKey: key) != nil else { return false }
+            rows[index] = .record(fields)
+        }
+        if key == nil || fields.keys
+            .allSatisfy({ ["id", "monitorName", "monitorDisplayUUID", "monitorDisplayId"].contains($0) })
+        {
+            rows.remove(at: index)
+        }
+        let node: SettingsLuauValue? = rows.isEmpty && inherited.isEmpty ? nil : .list(rows)
+        return try ShellLuauDocument.write(
+            [(Self.key("monitorBarOverrides", of: profile), node)],
+            in: directory,
+            basedOn: document
+        )
     }
 
     static func eject(_ item: String, config: ShellConfig, shellDirectory: URL) throws -> URL? {

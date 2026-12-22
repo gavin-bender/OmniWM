@@ -65,7 +65,7 @@ function trigger(ctx, event)
 end
 
 local function roundDots(round, scale)
-    local dots = { gap = 3 * scale, help = omniwm.l10n("Round %lld of 4", round) }
+    local dots = { gap = 3 * scale, help = string.format("Round %d of 4", round) }
     for index = 1, 4 do
         local current = index == round
         table.insert(dots, ui.box{ w = (if current then 7 else 3) * scale, h = 3 * scale,
@@ -82,12 +82,12 @@ function render(ctx)
     local scale = look.scale(ctx)
     local complete = count > 0 and done == count
     local check = if complete then animated("complete", look.glyph{ name = "checkmark", size = 9 * scale, color = "accent" }) else nil
-    local props = { key = "productivity", animate = motion, help = omniwm.l10n("Productivity"), onClick = ui.popout,
+    local props = { key = "productivity", animate = motion, help = "Productivity", onClick = ui.popout,
         if rows then animated("progress", stats.gauge(if count > 0 then 100 * done / count else 0, 15 * scale, "accent", check))
         else animated("checklist", look.glyph{ name = "checklist", size = 15 * scale }) }
     if record.ready then
-        local nextPhase = if record.phase == "Focus" then omniwm.l10n("Start focus session")
-            elseif record.phase == "Long break" then omniwm.l10n("Start long break") else omniwm.l10n("Start break")
+        local nextPhase = if record.phase == "Focus" then "Start focus session"
+            elseif record.phase == "Long break" then "Start long break" else "Start break"
         props.onClick, props.help = timer.startNext, nextPhase
         table.insert(props, look.glyph{ name = "play.fill", size = 12 * scale })
         if not ctx.data.bar.style.vertical then
@@ -130,9 +130,9 @@ local function tasks(ctx)
     local rows, message, busy, destination = notion.snapshot(ctx)
     local done, count = totals(rows)
     local list = { gap = 4, center = false,
-        ui.row{ w = 284, gap = 8, look.text{ text = omniwm.l10n("Today in Notion"), size = 14, weight = "semibold" },
-            ui.box{ grow = 1 }, rows and look.text{ text = omniwm.l10n("%lld of %lld done", done, count), size = 11 } or ui.box{ w = 0 },
-            refreshButton(omniwm.l10n("Refresh checklist"), notion.refresh) } }
+        ui.row{ w = 284, gap = 8, look.text{ text = "Today in Notion", size = 14, weight = "semibold" },
+            ui.box{ grow = 1 }, rows and look.text{ text = string.format("%d of %d done", done, count), size = 11 } or ui.box{ w = 0 },
+            refreshButton("Refresh checklist", notion.refresh) } }
     if count > 0 then
         table.insert(list, progressBar(done, count))
         local pages = math.ceil(count / 5)
@@ -152,15 +152,15 @@ local function tasks(ctx)
                 button("next", "›", function(next) next.state.taskPage = math.min(pages, page + 1) end, 30) }))
         end
     elseif rows and not message then
-        message, destination = omniwm.l10n("No checkboxes on this page."), "widget"
+        message, destination = "No checkboxes on this page.", "widget"
     end
     if message then table.insert(list, animated(message, look.text{ text = message, size = 12, role = "secondary", maxWidth = 284, lines = 2 })) end
     if destination == "notion" then
-        table.insert(list, button("open-notion", omniwm.l10n("Open in Notion"), notion.openPage, 140))
+        table.insert(list, button("open-notion", "Open in Notion", notion.openPage, 140))
     elseif destination == "permissions" then
-        table.insert(list, button("open-permissions", omniwm.l10n("Network & Permissions"), "shell settings permissions", 170))
+        table.insert(list, button("open-permissions", "Network & Permissions", "shell settings permissions", 170))
     elseif destination then
-        table.insert(list, button("open-settings", omniwm.l10n("Notion Settings"), "shell settings widget", 140))
+        table.insert(list, button("open-settings", "Notion Settings", "shell settings widget", 140))
     end
     return animated("notion", ui.column(list))
 end
@@ -171,9 +171,9 @@ local function roundSelector(phase)
             help = help, onClick = function() timer.stepRound(step) end, look.glyph{ name = symbol, size = 12 } }
     end
     return ui.row{ w = 284, gap = 6,
-        arrow("previous-round", "chevron.left", omniwm.l10n("Previous round"), -1),
+        arrow("previous-round", "chevron.left", "Previous round", -1),
         ui.box{ grow = 1 }, look.text{ text = phase, size = 11, role = "secondary" }, ui.box{ grow = 1 },
-        arrow("next-round", "chevron.right", omniwm.l10n("Next round"), 1) }
+        arrow("next-round", "chevron.right", "Next round", 1) }
 end
 
 local function clearDurationDraft(ctx)
@@ -216,7 +216,7 @@ local function countdownEditor(ctx, record, label)
         ui.row{ w = 284, gap = 6,
             ui.input{ key = "duration-minutes-" .. revision, text = ctx.state.timerMinutes or current, w = 74, h = 36,
                 maxLength = 12, size = 26, style = "mono", weight = "medium", radius = 7, fill = "surface",
-                color = "foreground", help = omniwm.l10n("Duration (minutes)"),
+                color = "foreground", help = "Duration (minutes)",
                 onChange = function(next, event)
                     if not timer.canEditMinutes() or (next.state.timerMinutesRevision or 0) ~= revision then return end
                     next.state.timerMinutes = event.text
@@ -224,12 +224,12 @@ local function countdownEditor(ctx, record, label)
                 end,
                 onCommit = function(next, event) commit(next, event.text) end, onCancel = clearDurationDraft },
             ui.column{ key = "duration-stepper", gap = 1, radius = 6, fill = "surface",
-                arrow("increase-duration", "chevron.up", omniwm.l10n("Increase duration"), 1),
-                arrow("decrease-duration", "chevron.down", omniwm.l10n("Decrease duration"), -1) },
-            look.text{ text = omniwm.l10n("min"), size = 12, role = "secondary" },
+                arrow("increase-duration", "chevron.up", "Increase duration", 1),
+                arrow("decrease-duration", "chevron.down", "Decrease duration", -1) },
+            look.text{ text = "min", size = 12, role = "secondary" },
             ui.box{ grow = 1 },
             if record.minutes then ui.stack{ key = "default-duration", w = 24, h = 26, radius = 6, hover = look.hover,
-                help = omniwm.l10n("Use default duration"),
+                help = "Use default duration",
                 onClick = function(next)
                     if timer.setMinutes(nil) then refreshField(next) end
                 end, look.glyph{ name = "arrow.counterclockwise", size = 12, color = "secondaryForeground" } }
@@ -237,37 +237,37 @@ local function countdownEditor(ctx, record, label)
             button("action", label, function(next)
                 if commit(next, next.state.timerMinutes) then timer.toggle(next) end
             end, 72, true) },
-        if ctx.state.timerMinutesError then look.text{ text = omniwm.l10n("Enter a whole number from 1 to 180."),
+        if ctx.state.timerMinutesError then look.text{ text = "Enter a whole number from 1 to 180.",
             size = 11, color = "error", maxWidth = 284, lines = 2 } else nil }
 end
 
 local function timerControls(ctx)
     local record, seconds = timer.read(ctx)
     local pomo = record.mode == "Pomodoro"
-    local label = if record.deadline then omniwm.l10n("Pause") elseif record.remaining then omniwm.l10n("Resume") else omniwm.l10n("Start")
+    local label = if record.deadline then "Pause" elseif record.remaining then "Resume" else "Start"
     local canCancel = timer.canCancel()
-    local phaseName = if record.phase == "Focus" then omniwm.l10n("Focus") elseif record.phase == "Break" then omniwm.l10n("Break") else omniwm.l10n("Long break")
-    local phase = if pomo then omniwm.l10n("%@ · Round %lld of 4", phaseName, record.round)
-        elseif record.done then omniwm.l10n("Timer complete") else omniwm.l10n("Countdown")
+    local phaseName = if record.phase == "Focus" then "Focus" elseif record.phase == "Break" then "Break" else "Long break"
+    local phase = if pomo then string.format("%s · Round %d of 4", phaseName, record.round)
+        elseif record.done then "Timer complete" else "Countdown"
     return animated("timer", ui.column{ gap = 7, center = false,
-        ui.row{ gap = 4, button("pomodoro", omniwm.l10n("Pomodoro"), function(next)
+        ui.row{ gap = 4, button("pomodoro", "Pomodoro", function(next)
             clearDurationDraft(next)
             timer.mode("Pomodoro")
         end, 140, pomo),
-            button("standard", omniwm.l10n("Timer"), function() timer.mode("Timer") end, 140, not pomo) },
+            button("standard", "Timer", function() timer.mode("Timer") end, 140, not pomo) },
         if pomo then roundSelector(phase) else animated(phase, look.text{ text = phase, size = 11, role = "secondary" }),
         if timer.canEditMinutes() then countdownEditor(ctx, record, label) else ui.row{ w = 284, gap = 4,
             look.text{ text = clock(seconds), size = if canCancel and seconds >= 6000 then 32 else 36,
                 style = "mono", weight = "medium" },
             ui.box{ grow = 1 }, button("action", label, timer.toggle, 72, true),
-            if canCancel then button("cancel", omniwm.l10n("Cancel"), timer.cancel, 72) else nil },
-        if pomo then look.text{ text = omniwm.l10n("Completed Pomodoros · %lld", record.completedPomodoros),
+            if canCancel then button("cancel", "Cancel", timer.cancel, 72) else nil },
+        if pomo then look.text{ text = string.format("Completed Pomodoros · %d", record.completedPomodoros),
             size = 12, role = "secondary" } else nil,
         if pomo then ui.row{ w = 284, h = 26, gap = 7, radius = 6, hover = look.hover,
-            onClick = timer.togglePhone, help = omniwm.l10n("Ping my iPhone"),
+            onClick = timer.togglePhone, help = "Ping my iPhone",
             look.glyph{ name = if record.ping ~= false then "checkmark.square.fill" else "square",
                 color = if record.ping ~= false then "accent" else "secondaryForeground", size = 14 },
-            look.text{ text = omniwm.l10n("Ping my iPhone"), size = 12 } } else nil,
+            look.text{ text = "Ping my iPhone", size = 12 } } else nil,
         if timer.phoneError then look.text{ text = timer.phoneError, size = 11, color = "error", maxWidth = 284, lines = 3 } else nil })
 end
 
@@ -279,18 +279,18 @@ local function radio(ctx)
         next.state.radioError = nil
         if playingStation then omniwm.run("media toggle"); return end
         local handle = omniwm.open("kaset://play?v=rFZHOHl-L8A", function(result)
-            if not result.ok then next.state.radioError = omniwm.l10n("Couldn’t open Kaset.") end
+            if not result.ok then next.state.radioError = "Couldn’t open Kaset." end
         end)
-        if not handle then next.state.radioError = omniwm.l10n("Couldn’t open Kaset.") end
+        if not handle then next.state.radioError = "Couldn’t open Kaset." end
     end
     local station = animated("radio", ui.row{ w = 284, gap = 9, pad = 8, radius = 10, fill = "surface", onClick = play,
         look.glyph{ name = "radio", size = 16 }, ui.column{ gap = 2, center = false,
-            look.text{ text = omniwm.l10n("Lofi hip hop radio"), size = 13, weight = "medium" },
+            look.text{ text = "Lofi hip hop radio", size = 13, weight = "medium" },
             look.text{ text = ctx.state.radioError or "Kaset", size = 11, color = if ctx.state.radioError then "error" else "secondaryForeground" } },
         ui.box{ grow = 1 }, animated(if pause then "pause" else "play", look.glyph{ name = if pause then "pause.fill" else "play.fill", size = 13 }) })
     if ctx.state.radioError then
         return ui.column{ gap = 4, center = false, station,
-            button("kaset-applications", omniwm.l10n("Open Applications"), "shell settings applications", 150) }
+            button("kaset-applications", "Open Applications", "shell settings applications", 150) }
     end
     return station
 end
@@ -298,23 +298,23 @@ end
 local function email(ctx)
     local unread, done = emailProgress(ctx, ctx.data.seconds)
     local known = unread ~= nil
-    local open = omniwm.l10n("Open Mail Client")
-    local status = if known then omniwm.l10n("%lld / %lld done", done, done + unread)
-        else omniwm.l10n("Unread count unavailable")
+    local open = "Open Mail Client"
+    local status = if known then string.format("%d / %d done", done, done + unread)
+        else "Unread count unavailable"
     local rows = { gap = 4, center = false,
         ui.row{ w = 284, gap = 8,
-            look.text{ text = omniwm.l10n("Today’s Emails"), size = 14, weight = "semibold" },
+            look.text{ text = "Today’s Emails", size = 14, weight = "semibold" },
             ui.box{ grow = 1 }, look.text{ text = status, size = 11 },
-            refreshButton(omniwm.l10n("Refresh email count"), "badges refresh") } }
+            refreshButton("Refresh email count", "badges refresh") } }
     if known then table.insert(rows, progressBar(done, done + unread)) end
     table.insert(rows, ui.row{ w = 284, gap = 7, h = 22, hover = look.hover, radius = 4, help = open,
         onClick = "notifications open " .. mailbox, checkbox(unread == 0), look.text{ text = open, size = 13 },
         ui.box{ grow = 1 },
-        if known then look.text{ text = omniwm.l10n("%lld unread", unread), size = 11, role = "secondary" } else nil })
+        if known then look.text{ text = string.format("%d unread", unread), size = 11, role = "secondary" } else nil })
     return animated("email", ui.column(rows))
 end
 
 function popout(ctx)
     return animated("panel", look.panel(ctx, { w = 318, pad = 17, gap = 12, fill = "background/0.90", enter = { opacity = 0, dy = -4, scale = 0.98 },
-        animated("title", look.heading(omniwm.l10n("Productivity"))), email(ctx), tasks(ctx), timerControls(ctx), radio(ctx) }))
+        animated("title", look.heading("Productivity")), email(ctx), tasks(ctx), timerControls(ctx), radio(ctx) }))
 end

@@ -2,8 +2,10 @@
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
 import AppKit
+import Observation
 @testable import OmniWM
 import SwiftUI
+import Synchronization
 import XCTest
 
 @MainActor
@@ -46,6 +48,33 @@ final class WorkspaceBarInstanceTests: XCTestCase {
         instance.updateSnapshot(changed)
         XCTAssertEqual(instance.measuredLength(for: changed, slice: .all), 120)
         XCTAssertEqual(fixture.measurementView.measurementCount, 2)
+        XCTAssertEqual(instance.model.snapshot, changed)
+    }
+
+    func testSnapshotObservationFiresOnlyForChangedInput() {
+        let fixture = makeFixture()
+        let instance = fixture.instance
+        let snapshot = instance.model.snapshot
+        let changes = Mutex(0)
+        defer { instance.primary.panel.close() }
+
+        withObservationTracking {
+            _ = instance.model.snapshot
+        } onChange: {
+            changes.withLock { $0 += 1 }
+        }
+
+        instance.updateSnapshot(snapshot)
+        XCTAssertEqual(changes.withLock { $0 }, 0)
+
+        let changed = WorkspaceBarSnapshot(
+            projection: snapshot.projection,
+            backgroundOpacity: snapshot.backgroundOpacity,
+            barHeight: snapshot.barHeight,
+            secureInputActive: !snapshot.secureInputActive
+        )
+        instance.updateSnapshot(changed)
+        XCTAssertEqual(changes.withLock { $0 }, 1)
         XCTAssertEqual(instance.model.snapshot, changed)
     }
 
@@ -95,6 +124,51 @@ final class WorkspaceBarInstanceTests: XCTestCase {
         island.applyFrame(retargeted, using: apply)
         XCTAssertEqual(appliedFrames, [initial, retargeted])
         XCTAssertEqual(island.lastAppliedFrame, retargeted)
+    }
+
+    func testCrowdedSplitPanelStaysInsideItsAssignedFrame() throws {
+        guard let screen = NSScreen.screens.first else {
+            throw MissingTestPrerequisite("Requires an NSScreen to check the actual panel frame")
+        }
+        let fixture = makeFixture()
+        let instance = fixture.instance
+        let island = instance.primary
+        let panel = island.panel
+        defer { panel.close() }
+        panel.targetScreen = screen
+        let slot = WorkspaceBarShellWidget(
+            id: "workspaces", size: CGSize(width: 1400, height: 20), lane: .leading, island: .secondary
+        )
+        let content = NSView()
+        island.hostingView.rootView = WorkspaceBarView(
+            model: instance.model, slice: .secondary, motionPolicy: MotionPolicy(animationsEnabled: false),
+            shellSurface: { _ in content }
+        )
+        let zones = WorkspaceBarZones(notch: nil, mode: .off)
+        let edgeInsets = 2 * zones.outerInset
+        let panelSize = CGSize(width: 320, height: 24)
+        let frame = CGRect(
+            x: screen.frame.midX + edgeInsets,
+            y: screen.visibleFrame.maxY - panelSize.height,
+            width: panelSize.width,
+            height: panelSize.height
+        )
+        island.applyFrame(frame) { $0.setFrame($1, display: true) }
+        instance.updateSnapshot(instance.model.snapshot.replacingShellWidgets([slot]))
+        island.applyFrame(frame, fittingWidth: slot.size.width + edgeInsets) { _, _ in
+            XCTFail("The panel frame did not change")
+        }
+        panel.layoutIfNeeded()
+        island.hostingView.layoutSubtreeIfNeeded()
+        XCTAssertEqual(panel.frame, frame)
+        XCTAssertEqual(island.hostingView.frame.width, frame.width)
+        let clip = try XCTUnwrap(content.superview as? ShellWidgetClipView)
+        XCTAssertEqual(clip.bounds.width, frame.width - edgeInsets)
+        XCTAssertEqual(content.frame.width, slot.size.width)
+        island.applyFrame(frame, fittingWidth: frame.width) { _, _ in
+            XCTFail("The panel frame did not change")
+        }
+        XCTAssertFalse(island.hostingView.rootView.fitsOverflow)
     }
 
     func testFrameApplicationAllowsSynchronousIslandRead() {
@@ -251,7 +325,8 @@ final class WorkspaceBarInstanceTests: XCTestCase {
                 motionPolicy: MotionPolicy(animationsEnabled: false)
             ),
             resolved: makeResolved(),
-            monitor: makeMonitor()
+            monitor: makeMonitor(),
+            appearance: nil
         )
         return Fixture(
             instance: WorkspaceBarInstance(

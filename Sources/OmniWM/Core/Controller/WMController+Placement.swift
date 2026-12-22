@@ -6,9 +6,16 @@ import Foundation
 import OmniWMIPC
 
 extension WMController {
+    #if DEBUG
+        func testFloatingSpawnMonitorId(pid: pid_t) -> Monitor.ID? {
+            placementResolver.floatingSpawnMonitorId(pid: pid)
+        }
+    #endif
+
     func resolveWorkspaceForNewWindow(
         workspaceName: String? = nil,
-        axRef: AXWindowRef,
+        assignToWorkspaceForAllWindows: Bool = false,
+        axRef: AXWindowRef?,
         pid: pid_t,
         parentWindowId: UInt32? = nil,
         inheritTrackedParentWorkspace: Bool = false,
@@ -31,6 +38,7 @@ extension WMController {
             ),
             rules: WorkspacePlacementRules(
                 workspaceName: workspaceName,
+                assignToWorkspaceForAllWindows: assignToWorkspaceForAllWindows,
                 inheritTrackedParentWorkspace: inheritTrackedParentWorkspace,
                 structuralReplacementWorkspaceId: structuralReplacementWorkspaceId,
                 allowsFloatingSpawnPlacement: allowsFloatingSpawnPlacement
@@ -44,7 +52,7 @@ extension WMController {
         )
     }
 
-    func resolvedWorkspaceId(
+    func resolvedWorkspacePlacement(
         for evaluation: WindowDecisionEvaluation,
         axRef: AXWindowRef?,
         existingEntry: WindowState?,
@@ -52,7 +60,7 @@ extension WMController {
         placementMode: TrackedWindowMode,
         placementContext: WorkspacePlacementContext,
         appKitFrame: CGRect? = nil
-    ) -> WorkspaceDescriptor.ID {
+    ) -> WorkspacePlacementResolution {
         let inheritTrackedParentWorkspace = shouldInheritTrackedParentWorkspace(for: evaluation)
         let placementFrame = appKitFrame ?? WindowAdmissionGeometryEvidence.usableAppKitFrame(
             fromWindowServer: evaluation.facts.windowServer?.frame
@@ -68,6 +76,7 @@ extension WMController {
             ),
             rules: WorkspacePlacementRules(
                 workspaceName: evaluation.decision.workspaceName,
+                assignToWorkspaceForAllWindows: evaluation.decision.assignToWorkspaceForAllWindows,
                 inheritTrackedParentWorkspace: inheritTrackedParentWorkspace,
                 structuralReplacementWorkspaceId: structuralReplacementWorkspaceId,
                 allowsFloatingSpawnPlacement: allowsFloatingSpawnPlacement(
@@ -76,6 +85,6 @@ extension WMController {
                 )
             ),
             context: placementContext
-        ).workspaceId
+        )
     }
 }

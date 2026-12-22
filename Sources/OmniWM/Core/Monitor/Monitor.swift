@@ -58,6 +58,10 @@ struct Monitor: Identifiable, Hashable {
     struct ID: Hashable {
         let displayId: CGDirectDisplayID
 
+        var displayIdentifier: String {
+            "display:\(displayId)"
+        }
+
         static let fallback = ID(displayId: CGMainDisplayID())
     }
 
@@ -71,6 +75,7 @@ struct Monitor: Identifiable, Hashable {
     var notchRange: ClosedRange<CGFloat>?
     let notchHeight: CGFloat
     let backingScale: CGFloat
+    let physicalSize: CGSize?
 
     let name: String
     let displayUUID: String?
@@ -84,6 +89,7 @@ struct Monitor: Identifiable, Hashable {
         notchRange: ClosedRange<CGFloat>? = nil,
         notchHeight: CGFloat = 0,
         backingScale: CGFloat = 1,
+        physicalSize: CGSize? = nil,
         name: String,
         displayUUID: String? = nil,
         isMain: Bool? = nil,
@@ -98,6 +104,7 @@ struct Monitor: Identifiable, Hashable {
         self.notchRange = notchRange
         self.notchHeight = notchHeight
         self.backingScale = backingScale
+        self.physicalSize = physicalSize
         self.name = name
         self.displayUUID = DisplayUUID.canonical(displayUUID)
         self.isMain = isMain ?? Self.isMain(displayId: displayId, frame: frame, mainDisplayId: Self.mainDisplayId())
@@ -105,29 +112,46 @@ struct Monitor: Identifiable, Hashable {
 
     static func current() -> [Monitor] {
         let screens = NSScreen.screens
+        var menuBar = MenuBarInsetSample(autoHides: MenuBarInsetSample.autohidePreference == true)
         let mainDisplayId = Self.mainDisplayId { screens.first { $0.frame.origin == .zero }?.displayId }
         let monitors = screens.compactMap { screen -> Monitor? in
             guard let displayId = screen.displayId else {
                 FallbackFiringRecorder.shared.note(.monitor, "nsScreenDisplayIdNil")
                 return nil
             }
-            let hasNotch = screen.safeAreaInsets.top > 0
+            let safeAreaTop = screen.safeAreaInsets.top
             return Monitor(
                 id: ID(displayId: displayId),
                 displayId: displayId,
                 frame: screen.frame,
-                visibleFrame: screen.visibleFrame,
-                hasNotch: hasNotch,
+                visibleFrame: menuBar.visibleFrame(
+                    screen.visibleFrame,
+                    screen: screen.frame,
+                    safeAreaTop: safeAreaTop,
+                    displayBounds: CGDisplayBounds(displayId)
+                ),
+                hasNotch: safeAreaTop > 0,
                 notchRange: notchRange(of: screen),
-                notchHeight: screen.safeAreaInsets.top,
+                notchHeight: safeAreaTop,
                 backingScale: screen.backingScaleFactor,
+                physicalSize: physicalSize(reported: CGDisplayScreenSize(displayId), logical: screen.frame.size),
                 name: screen.localizedName,
                 displayUUID: SkyLight.displayUUID(for: displayId),
                 isMain: isMain(displayId: displayId, frame: screen.frame, mainDisplayId: mainDisplayId),
-                hasNativeDynamicIsland: hasNotch && TouchDisplay.isPROLEDMac && CGDisplayIsBuiltin(displayId) != 0
+                hasNativeDynamicIsland: safeAreaTop > 0 && TouchDisplay.isPROLEDMac && CGDisplayIsBuiltin(displayId) != 0
             )
         }
         return discardingAmbiguousDisplayUUIDs(in: monitors)
+    }
+
+    static func physicalSize(reported: CGSize, logical: CGSize) -> CGSize? {
+        guard reported.width.isFinite, reported.height.isFinite, reported.width > 0, reported.height > 0 else {
+            return nil
+        }
+        if logical.width != logical.height, (reported.width < reported.height) != (logical.width < logical.height) {
+            return CGSize(width: reported.height, height: reported.width)
+        }
+        return reported
     }
 
     static func mainDisplayId(
@@ -171,6 +195,7 @@ struct Monitor: Identifiable, Hashable {
                 notchRange: monitor.notchRange,
                 notchHeight: monitor.notchHeight,
                 backingScale: monitor.backingScale,
+                physicalSize: monitor.physicalSize,
                 name: monitor.name,
                 isMain: monitor.isMain,
                 hasNativeDynamicIsland: monitor.hasNativeDynamicIsland
@@ -225,7 +250,7 @@ struct MonitorNeighborAxes: Equatable {
 }
 
 extension Monitor {
-    enum Orientation: String, Codable, Equatable {
+    enum Orientation: String, Codable, CaseIterable, Equatable {
         case horizontal
         case vertical
     }

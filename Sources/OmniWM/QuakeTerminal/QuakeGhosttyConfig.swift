@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
+import AppKit
 import Foundation
 import GhosttyKit
 
@@ -143,7 +144,10 @@ struct QuakeGhosttyConfigBuilder: Sendable {
             } ?? ""
             try withConfigFile(content: Self.overrideContent(
                 opacity: opacity,
-                backgroundEffect: backgroundEffect
+                backgroundEffect: backgroundEffect,
+                ghosttyApplication: NSWorkspace.shared.urlForApplication(
+                    withBundleIdentifier: AppThemeGhosttyApp.bundleIdentifier
+                )
             ) + colors + (explicitCommand ? "\ninitial-command =\n" : "")) { url in
                 operations.loadFile(config, url.path)
             }
@@ -158,14 +162,23 @@ struct QuakeGhosttyConfigBuilder: Sendable {
 
     static func overrideContent(
         opacity: Double,
-        backgroundEffect: QuakeTerminalBackgroundEffect
+        backgroundEffect: QuakeTerminalBackgroundEffect,
+        ghosttyApplication: URL? = nil
     ) -> String {
         let value = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), opacity)
-        return """
+        var content = """
         background-opacity = \(value)
         background-blur = \(backgroundEffect.ghosttyBackgroundBlurValue)
 
         """
+        if let executable = ExternalTerminalProcess.bundledExecutable("ghostty", in: ghosttyApplication),
+           let values = try? executable.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]),
+           values.isRegularFile == true,
+           !executable.path.contains(where: \.isNewline)
+        {
+            content += "env = GHOSTTY_BIN_DIR=\(executable.deletingLastPathComponent().path)\n"
+        }
+        return content
     }
 
     func keepingCommandOutput(in config: ghostty_config_t) -> ghostty_config_t? {

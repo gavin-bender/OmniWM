@@ -11,8 +11,12 @@ struct BorderPresentation: Equatable {
     var otherDisplayFrames: [CGRect] = []
     var isMoving = false
 
+    var clipsToSourceDisplay = false
+
     func displayClip(for frame: CGRect) -> CGRect? {
-        NiriEdgePictureGeometry.overlapsDisplay(frame, otherDisplayFrames: otherDisplayFrames) ? displayFrame : nil
+        if clipsToSourceDisplay { return displayFrame }
+        return NiriEdgePictureGeometry
+            .overlapsDisplay(frame, otherDisplayFrames: otherDisplayFrames) ? displayFrame : nil
     }
 }
 
@@ -82,6 +86,7 @@ struct DesiredParkingEdgeMask: Equatable {
     let key: ParkingEdgeMaskKey
     let frame: CGRect
     var navigation: ParkingEdgeNavigation?
+    var drawsMask = true
 }
 
 struct ParkingEdgeNavigation: Equatable {
@@ -100,6 +105,7 @@ struct DesiredSurfaceScene: Equatable {
     var immersiveBackdrops: [Monitor] = []
     var parkingEdgeMasks: [DesiredParkingEdgeMask] = []
     var niriColumns: [WorkspaceDescriptor.ID: NiriColumnSummary] = [:]
+    var niriColumnsAreFlexOnly = false
 
     static let empty = DesiredSurfaceScene()
 }

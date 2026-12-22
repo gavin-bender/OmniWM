@@ -15,9 +15,9 @@ enum TitleMatcherMode: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .none: String(localized: "None")
-        case .substring: String(localized: "Contains")
-        case .regex: String(localized: "Regex")
+        case .none: "None"
+        case .substring: "Contains"
+        case .regex: "Regex"
         }
     }
 }
@@ -46,6 +46,7 @@ struct AppRuleDraft: Identifiable, Equatable {
     var layoutAction: WindowRuleLayoutAction
     var assignToWorkspaceEnabled: Bool
     var assignToWorkspace: String
+    var assignToWorkspaceForAllWindows: Bool
     var scratchpadEnabled: Bool
     var scratchpad: Int
     var initialContainerPrimarySpanEnabled: Bool
@@ -54,6 +55,8 @@ struct AppRuleDraft: Identifiable, Equatable {
     var minWidth: Double
     var minHeightEnabled: Bool
     var minHeight: Double
+    var borderPlacement: BorderPlacement?
+    var exemptFromInactiveDimming: Bool
     var appNameMatcherEnabled: Bool
     var appNameSubstring: String
     var titleMatcherMode: TitleMatcherMode
@@ -63,6 +66,7 @@ struct AppRuleDraft: Identifiable, Equatable {
     var axRole: String
     var axSubroleEnabled: Bool
     var axSubrole: String
+    private var passThrough: AppRuleShortcutPassThrough = .unspecified
 
     init(id: UUID = UUID(), bundleId: String = "") {
         self.id = id
@@ -70,6 +74,7 @@ struct AppRuleDraft: Identifiable, Equatable {
         layoutAction = .auto
         assignToWorkspaceEnabled = false
         assignToWorkspace = ""
+        assignToWorkspaceForAllWindows = false
         scratchpadEnabled = false
         scratchpad = 1
         initialContainerPrimarySpanEnabled = false
@@ -78,6 +83,8 @@ struct AppRuleDraft: Identifiable, Equatable {
         minWidth = 400
         minHeightEnabled = false
         minHeight = 300
+        borderPlacement = nil
+        exemptFromInactiveDimming = false
         appNameMatcherEnabled = false
         appNameSubstring = ""
         titleMatcherMode = .none
@@ -95,6 +102,8 @@ struct AppRuleDraft: Identifiable, Equatable {
         layoutAction = rule.effectiveLayoutAction
         assignToWorkspaceEnabled = rule.assignToWorkspace != nil
         assignToWorkspace = rule.assignToWorkspace ?? ""
+        assignToWorkspaceForAllWindows = rule.assignedWorkspaceName != nil && rule
+            .assignToWorkspaceForAllWindows == true
         scratchpadEnabled = rule.scratchpad != nil
         scratchpad = rule.scratchpad ?? 1
         initialContainerPrimarySpanEnabled = rule.initialContainerPrimarySpan != nil
@@ -103,6 +112,8 @@ struct AppRuleDraft: Identifiable, Equatable {
         minWidth = rule.minWidth ?? 400
         minHeightEnabled = rule.minHeight != nil
         minHeight = rule.minHeight ?? 300
+        borderPlacement = rule.borderPlacement
+        exemptFromInactiveDimming = rule.exemptFromInactiveDimming == true
         appNameMatcherEnabled = rule.appNameSubstring?.isEmpty == false
         appNameSubstring = rule.appNameSubstring ?? ""
         if rule.titleRegex?.isEmpty == false {
@@ -118,6 +129,7 @@ struct AppRuleDraft: Identifiable, Equatable {
         axRole = rule.axRole ?? ""
         axSubroleEnabled = rule.axSubrole?.isEmpty == false
         axSubrole = rule.axSubrole ?? ""
+        passThrough = rule.passThrough
     }
 
     static func == (lhs: AppRuleDraft, rhs: AppRuleDraft) -> Bool {
@@ -126,6 +138,7 @@ struct AppRuleDraft: Identifiable, Equatable {
             lhs.layoutAction == rhs.layoutAction &&
             lhs.assignToWorkspaceEnabled == rhs.assignToWorkspaceEnabled &&
             lhs.assignToWorkspace == rhs.assignToWorkspace &&
+            lhs.assignToWorkspaceForAllWindows == rhs.assignToWorkspaceForAllWindows &&
             lhs.scratchpadEnabled == rhs.scratchpadEnabled &&
             lhs.scratchpad == rhs.scratchpad &&
             lhs.initialContainerPrimarySpanEnabled == rhs.initialContainerPrimarySpanEnabled &&
@@ -134,6 +147,8 @@ struct AppRuleDraft: Identifiable, Equatable {
             nanStableEqual(lhs.minWidth, rhs.minWidth) &&
             lhs.minHeightEnabled == rhs.minHeightEnabled &&
             nanStableEqual(lhs.minHeight, rhs.minHeight) &&
+            lhs.borderPlacement == rhs.borderPlacement &&
+            lhs.exemptFromInactiveDimming == rhs.exemptFromInactiveDimming &&
             lhs.appNameMatcherEnabled == rhs.appNameMatcherEnabled &&
             lhs.appNameSubstring == rhs.appNameSubstring &&
             lhs.titleMatcherMode == rhs.titleMatcherMode &&
@@ -142,16 +157,17 @@ struct AppRuleDraft: Identifiable, Equatable {
             lhs.axRoleEnabled == rhs.axRoleEnabled &&
             lhs.axRole == rhs.axRole &&
             lhs.axSubroleEnabled == rhs.axSubroleEnabled &&
-            lhs.axSubrole == rhs.axSubrole
+            lhs.axSubrole == rhs.axSubrole &&
+            lhs.passThrough == rhs.passThrough
     }
 
     static func guided(from snapshot: WindowDecisionDebugSnapshot) -> AppRuleDraft? {
-        let bundleId = trimmedRuleValue(snapshot.bundleId)
-        let appName = trimmedRuleValue(snapshot.appName)
+        let bundleId = matchableBundleId(snapshot.bundleId)
+        let appName = bundleId == nil ? trimmedRuleValue(snapshot.appName) : nil
         guard bundleId != nil || appName != nil else { return nil }
 
         var draft = AppRuleDraft(bundleId: bundleId ?? "")
-        if bundleId == nil, let appName {
+        if let appName {
             draft.appNameMatcherEnabled = true
             draft.appNameSubstring = appName
         }
@@ -179,7 +195,7 @@ struct AppRuleDraft: Identifiable, Equatable {
     }
 
     var bundleIdError: String? {
-        AppRuleDraftValidation.bundleIdError(for: bundleId)
+        IPCRuleValidator.bundleIdError(for: bundleId)
     }
 
     var titleRegexError: String? {
@@ -189,15 +205,15 @@ struct AppRuleDraft: Identifiable, Equatable {
 
     var identifierHint: String? {
         guard hasAnyRule, !makeRule().hasIdentifyingMatcher else { return nil }
-        return String(localized: "Add a bundle ID, app name, or title — AX role/subrole alone match too broadly.")
+        return "Add a bundle ID, app name, or title — AX role/subrole alone match too broadly."
     }
 
     var minSizeError: String? {
         if minWidthEnabled, !(minWidth.isFinite && minWidth > 0) {
-            return String(localized: "Minimum width must be a positive number.")
+            return "Minimum width must be a positive number."
         }
         if minHeightEnabled, !(minHeight.isFinite && minHeight > 0) {
-            return String(localized: "Minimum height must be a positive number.")
+            return "Minimum height must be a positive number."
         }
         return nil
     }
@@ -215,9 +231,7 @@ struct AppRuleDraft: Identifiable, Equatable {
     var effectHint: String? {
         let rule = makeRule()
         guard rule.hasIdentifyingMatcher, !rule.hasEffect else { return nil }
-        return String(
-            localized: "This rule matches windows but has no effect — set a layout, workspace, initial container primary span, or minimum size."
-        )
+        return "This rule matches windows but has no effect — set a layout, workspace, initial container primary span, or minimum size."
     }
 
     var isValid: Bool {
@@ -232,7 +246,7 @@ struct AppRuleDraft: Identifiable, Equatable {
     }
 
     mutating func selectApplication(bundleId: String?, appName: String) {
-        if let bundleId {
+        if let bundleId = matchableBundleId(bundleId) {
             self.bundleId = bundleId
             appNameMatcherEnabled = false
             appNameSubstring = ""
@@ -243,8 +257,29 @@ struct AppRuleDraft: Identifiable, Equatable {
         }
     }
 
+    var passThroughShortcuts: [String] {
+        passThrough.chords
+    }
+
+    var canAddPassThroughShortcut: Bool {
+        passThroughShortcuts.count < AppRuleShortcutPassThrough.maximumCount
+    }
+
+    mutating func addPassThroughShortcut(_ trigger: HotkeyTrigger) -> Bool {
+        guard canAddPassThroughShortcut, let chord = trigger.chordBinding,
+              let updated = try? AppRuleShortcutPassThrough(passThroughShortcuts + [chord.humanReadableString])
+        else { return false }
+        passThrough = updated
+        return true
+    }
+
+    mutating func removePassThroughShortcut(at index: Int) {
+        passThrough = passThrough.removingChord(at: index)
+    }
+
     func makeRule(id: UUID? = nil) -> AppRule {
-        AppRule(
+        let workspace = assignToWorkspaceEnabled ? trimmedRuleValue(assignToWorkspace) : nil
+        return AppRule(
             id: id ?? self.id,
             bundleId: bundleId.trimmingCharacters(in: .whitespacesAndNewlines),
             appNameSubstring: appNameMatcherEnabled ? trimmedRuleValue(appNameSubstring) : nil,
@@ -253,11 +288,15 @@ struct AppRuleDraft: Identifiable, Equatable {
             axRole: axRoleEnabled ? trimmedRuleValue(axRole) : nil,
             axSubrole: axSubroleEnabled ? trimmedRuleValue(axSubrole) : nil,
             layout: layoutAction == .auto ? nil : layoutAction,
-            assignToWorkspace: assignToWorkspaceEnabled ? trimmedRuleValue(assignToWorkspace) : nil,
+            assignToWorkspace: workspace,
+            assignToWorkspaceForAllWindows: workspace != nil && assignToWorkspaceForAllWindows ? true : nil,
             initialContainerPrimarySpan: initialContainerPrimarySpanEnabled ? initialContainerPrimarySpan : nil,
             minWidth: minWidthEnabled ? minWidth : nil,
             minHeight: minHeightEnabled ? minHeight : nil,
-            scratchpad: scratchpadEnabled ? scratchpad : nil
+            borderPlacement: borderPlacement,
+            exemptFromInactiveDimming: exemptFromInactiveDimming ? true : nil,
+            scratchpad: scratchpadEnabled ? scratchpad : nil,
+            passThrough: passThrough
         )
     }
 
@@ -267,28 +306,20 @@ struct AppRuleDraft: Identifiable, Equatable {
 }
 
 enum AppRuleDraftValidation {
-    static func bundleIdError(for bundleId: String) -> String? {
-        let trimmed = bundleId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, IPCRuleValidator.bundleIdError(for: trimmed) != nil else { return nil }
-        return String(localized: "Invalid bundle ID format")
-    }
-
     static func initialContainerPrimarySpanError(for value: Double?) -> String? {
         guard IPCRuleValidator.initialContainerPrimarySpanError(for: value) != nil else { return nil }
-        return String(
-            localized: "Initial container primary span must be a finite proportion from 0.05 through 1.0 (5% through 100%)"
-        )
+        return "Initial container primary span must be a finite proportion from 0.05 through 1.0 (5% through 100%)"
     }
 
     static func scratchpadError(for rule: AppRule) -> String? {
         if let scratchpad = rule.scratchpad, ScratchpadIndex(scratchpad) == nil {
-            return String(localized: "Scratchpad must be a slot from 1 to 10")
+            return "Scratchpad must be a slot from 1 to 10"
         }
         switch rule.scratchpadConflict {
         case .assignToWorkspace:
-            return String(localized: "Choose a scratchpad or a workspace, not both")
+            return "Choose a scratchpad or a workspace, not both"
         case .tileLayout:
-            return String(localized: "Scratchpad windows float, so the layout can't be Tile")
+            return "Scratchpad windows float, so the layout can't be Tile"
         case nil:
             return nil
         }
@@ -297,6 +328,11 @@ enum AppRuleDraftValidation {
     static func titleRegexError(for pattern: String?) -> String? {
         IPCRuleValidator.invalidRegexMessage(for: trimmedRuleValue(pattern))
     }
+}
+
+private func matchableBundleId(_ value: String?) -> String? {
+    guard let id = trimmedRuleValue(value), IPCRuleValidator.bundleIdError(for: id) == nil else { return nil }
+    return id
 }
 
 private func trimmedRuleValue(_ value: String?) -> String? {

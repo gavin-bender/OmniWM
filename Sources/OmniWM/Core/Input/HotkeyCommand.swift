@@ -2,6 +2,7 @@
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
 import Foundation
+import OmniWMAutomation
 import OmniWMIPC
 
 struct PhysicalHotkeyTrigger: Equatable, Hashable, Sendable {
@@ -30,15 +31,9 @@ enum LayoutCompatibility: String {
     }
 
     private static let localizedNames: [LayoutCompatibility: String] = [
-        .shared: String(localized: LocalizedStringResource(
-            "command.scope.shared", defaultValue: "Shared", table: "Commands", bundle: .omniWM
-        )),
-        .niri: String(localized: LocalizedStringResource(
-            "command.scope.niri", defaultValue: "Niri", table: "Commands", bundle: .omniWM
-        )),
-        .dwindle: String(localized: LocalizedStringResource(
-            "command.scope.dwindle", defaultValue: "Dwindle", table: "Commands", bundle: .omniWM
-        ))
+        .shared: "Shared",
+        .niri: "Niri",
+        .dwindle: "Dwindle"
     ]
 }
 
@@ -56,6 +51,9 @@ enum HotkeyCommand: Equatable, Hashable {
 
     case openCommandPalette
     case openCommandPaletteMode(IPCCommandPaletteMode)
+    case paletteShortcut(PaletteShortcut)
+    case overviewShortcut(OverviewShortcut)
+    case windowSwitcher(direction: IPCWindowSwitcherDirection, scope: WindowSwitcherScope?)
 
     case raiseAllFloatingWindows
     case toggleFloatingFocus
@@ -63,9 +61,14 @@ enum HotkeyCommand: Equatable, Hashable {
     case windowState(IPCWindowStateCommand)
 
     case openMenuAnywhere
+    case openSettings
+    case openCommunity
+    case openWelcome
     case windowMark(WindowMarkHotkeyAction)
+    case renameWorkspace
 
     case presentation(IPCPresentationCommand)
+    case inactiveDimming(IPCInactiveDimmingCommand)
     case media(IPCMediaCommand)
     case keyboardMode(IPCKeyboardModeCommand)
     case shellToggle(String)
@@ -79,20 +82,34 @@ enum HotkeyCommand: Equatable, Hashable {
     case sizing(SizingAction)
     case dwindle(DwindleAction)
     case scratchpad(ScratchpadAction)
+    case configFunction(Int)
+    case namedKeyMode(Int)
+    case runProgram([String])
+    case showNotice(String)
 
-    var displayName: String {
-        ActionCatalog.title(for: self) ?? String(describing: self)
+    var isPresentationLocal: Bool {
+        switch self {
+        case .paletteShortcut,
+             .overviewShortcut: true
+        default: false
+        }
     }
 
-    var localizedDisplayName: String {
-        ActionCatalog.localizedTitle(for: self) ?? displayName
+    var displayName: String {
+        if case .configFunction = self { return "Script Function" }
+        return ActionCatalog.title(for: self) ?? String(describing: self)
     }
 
     var layoutCompatibility: LayoutCompatibility {
-        if case let .sizing(action) = self {
-            return action.compatibility
+        switch self {
+        case .configFunction,
+             .namedKeyMode,
+             .runProgram,
+             .showNotice: .shared
+        case let .sizing(action): action.compatibility
+        case let .workspace(action): action.compatibility
+        default: ActionCatalog.layoutCompatibility(for: self) ?? .shared
         }
-        return ActionCatalog.layoutCompatibility(for: self) ?? .shared
     }
 
     var repeatsInPrefix: Bool {
@@ -107,7 +124,8 @@ enum HotkeyCommand: Equatable, Hashable {
              .sizing(.resizeWindowPrimarySpan),
              .sizing(.resizeWindowSecondarySpan),
              .dwindle(.resizeAlongAxis),
-             .dwindle(.resizeFocusedWindow):
+             .dwindle(.resizeFocusedWindow),
+             .dwindle(.resizeInDirection):
             true
         default:
             false

@@ -9,6 +9,7 @@ struct ViewportColumnTarget {
     let position: CGFloat
     let span: CGFloat
     let mode: SizingMode
+    var columnCount = 0
 }
 
 struct ViewportFittingAreas {
@@ -16,6 +17,7 @@ struct ViewportFittingAreas {
     let parent: CGRect
     let orientation: Monitor.Orientation
     let scale: CGFloat
+    var edgePeeks: EdgePeekSpans?
 
     var viewSpan: CGFloat {
         span(of: parent)
@@ -95,6 +97,7 @@ extension ViewportFittingAreas {
             orientation: orientation,
             scale: geometry.scale
         )
+        edgePeeks = geometry.edgePeeks
     }
 
     private func computeFitOffset(
@@ -140,7 +143,7 @@ extension ViewportFittingAreas {
             return 0
         }
 
-        let area = self.area(for: target.mode)
+        let area = fittingArea(for: target)
         let areaStart = origin(of: area)
         let padding = target.mode.isMaximized ? 0 : gap
         let newOffset = computeFitOffset(
@@ -153,7 +156,8 @@ extension ViewportFittingAreas {
         return newOffset - areaStart
     }
 
-    func centeredOffset(
+    func alignedOffset(
+        _ alignment: ColumnAlignment,
         currentViewStart: CGFloat,
         target: ViewportColumnTarget,
         gap: CGFloat
@@ -166,7 +170,7 @@ extension ViewportFittingAreas {
             )
         }
 
-        let area = self.area(for: target.mode)
+        let area = alignment == .center ? self.area(for: target.mode) : fittingArea(for: target)
         let areaSpan = span(of: area)
         let areaStart = origin(of: area)
         if areaSpan <= target.span {
@@ -177,7 +181,13 @@ extension ViewportFittingAreas {
             )
         }
 
-        return -(areaSpan - target.span) / 2 - areaStart
+        let slack = areaSpan - target.span
+        let padding = target.mode.isMaximized ? 0 : min(gap, slack / 2)
+        return switch alignment {
+        case .left: -padding - areaStart
+        case .center: -slack / 2 - areaStart
+        case .right: -(slack - padding) - areaStart
+        }
     }
 }
 
@@ -209,10 +219,15 @@ extension Monitor.Orientation {
 
 extension NiriContainer {
     var effectiveSizingMode: SizingMode {
+        Self.effectiveSizingMode(of: windowNodes)
+    }
+
+    @inline(__always)
+    static func effectiveSizingMode(of windows: borrowing [NiriWindow]) -> SizingMode {
         var anyFullscreen = false
         var anyMaximized = false
-        for window in windowNodes {
-            switch window.sizingMode {
+        for index in windows.indices {
+            switch windows[index].sizingMode {
             case .normal:
                 continue
             case .maximized:
@@ -243,12 +258,15 @@ extension ViewportState {
         gap: CGFloat,
         sizeKeyPath: KeyPath<NiriContainer, CGFloat>
     ) -> CGFloat {
-        var pos: CGFloat = 0
+        containerPosition(at: min(index, containers.count), gap: gap) { containers[$0][keyPath: sizeKeyPath] }
+    }
+
+    private func containerPosition(at index: Int, gap: CGFloat, spanAt: (Int) -> CGFloat) -> CGFloat {
+        var position: CGFloat = 0
         for i in 0 ..< index {
-            guard i < containers.count else { break }
-            pos += containers[i][keyPath: sizeKeyPath] + gap
+            position += spanAt(i) + gap
         }
-        return pos
+        return position
     }
 
     func totalSpan(containers: [NiriContainer], gap: CGFloat, sizeKeyPath: KeyPath<NiriContainer, CGFloat>) -> CGFloat {
@@ -258,12 +276,14 @@ extension ViewportState {
         return sizeSum + gapSum
     }
 
-    func computeCenteredOffset(
+    func computeAlignedOffset(
+        _ alignment: ColumnAlignment,
         containerIndex: Int,
         containers: [NiriContainer],
         context: NiriInteractionContext,
         viewFrame: CGRect? = nil,
-        scale: CGFloat = 2.0
+        scale: CGFloat = 2.0,
+        edgePeeks: EdgePeekSpans? = nil
     ) -> CGFloat {
         guard !containers.isEmpty, containerIndex >= 0, containerIndex < containers.count else { return 0 }
 
@@ -272,7 +292,7 @@ extension ViewportState {
         case .horizontal: context.workingFrame.width
         case .vertical: context.workingFrame.height
         }
-        let areas = ViewportFittingAreas(geometry: NiriViewportGeometry(
+        var areas = ViewportFittingAreas(geometry: NiriViewportGeometry(
             gap: context.gaps,
             viewportSpan: viewportSpan,
             orientation: context.orientation,
@@ -280,6 +300,7 @@ extension ViewportState {
             viewFrame: viewFrame,
             scale: scale
         ))
+        areas.edgePeeks = edgePeeks
         let target = ViewportColumnTarget(
             index: containerIndex,
             position: containerPosition(
@@ -289,10 +310,12 @@ extension ViewportState {
                 sizeKeyPath: sizeKeyPath
             ),
             span: containers[containerIndex][keyPath: sizeKeyPath],
-            mode: containers[containerIndex].effectiveSizingMode
+            mode: containers[containerIndex].effectiveSizingMode,
+            columnCount: containers.count
         )
 
-        return areas.centeredOffset(
+        return areas.alignedOffset(
+            alignment,
             currentViewStart: target.position,
             target: target,
             gap: context.gaps
@@ -307,82 +330,71 @@ extension ViewportState {
         centerMode: CenterFocusedColumn,
         alwaysCenterSingleColumn: Bool = false,
         fromContainerIndex: Int? = nil,
+        edges: ViewportEdgeRules = .init(),
         scale: CGFloat = 2.0,
         viewFrame: CGRect? = nil
     ) -> CGFloat {
         guard !containers.isEmpty, containerIndex >= 0, containerIndex < containers.count else { return 0 }
 
-        let sizeKeyPath = context.orientation.settledSpanKeyPath
-        let viewportSpan: CGFloat = switch context.orientation {
-        case .horizontal: context.workingFrame.width
-        case .vertical: context.workingFrame.height
+        let columns = containers.span
+        let horizontal = context.orientation == .horizontal
+        func span(at index: Int) -> CGFloat {
+            horizontal ? columns[index].settledWidth : columns[index].settledHeight
         }
-        let areas = ViewportFittingAreas(geometry: NiriViewportGeometry(
+
+        let geometry = NiriViewportGeometry(
             gap: context.gaps,
-            viewportSpan: viewportSpan,
+            viewportSpan: context.primarySpan,
             orientation: context.orientation,
             workingArea: context.workingFrame,
             viewFrame: viewFrame,
             scale: scale
-        ))
-        let effectiveCenterMode = (containers.count == 1 && alwaysCenterSingleColumn) ? .always : centerMode
-        let target = ViewportColumnTarget(
-            index: containerIndex,
-            position: containerPosition(
-                at: containerIndex,
-                containers: containers,
-                gap: context.gaps,
-                sizeKeyPath: sizeKeyPath
+        )
+        let position = containerPosition(at: containerIndex, gap: context.gaps, spanAt: span)
+        return geometry.visibleOffset(
+            NiriViewportVisibility(
+                index: containerIndex, count: columns.count, position: position, fromIndex: fromContainerIndex,
+                viewStart: currentViewStart,
+                centerMode: alwaysCenterSingleColumn && columns.count == 1 ? .always : centerMode,
+                edges: edges
             ),
-            span: containers[containerIndex][keyPath: sizeKeyPath],
-            mode: containers[containerIndex].effectiveSizingMode
+            mode: columns[containerIndex].effectiveSizingMode,
+            positionAt: { containerPosition(at: $0, gap: context.gaps, spanAt: span) },
+            spanAt: span
         )
-
-        let shouldCenter = switch effectiveCenterMode {
-        case .always: true
-        case .never: false
-        case .onOverflow:
-            shouldCenterAdjacentPair(
-                target: target,
-                fromIndex: fromContainerIndex,
-                containers: containers,
-                context: context,
-                areas: areas
-            )
-        }
-        if shouldCenter {
-            return areas.centeredOffset(currentViewStart: currentViewStart, target: target, gap: context.gaps)
-        }
-        return areas.fitOffset(currentViewStart: currentViewStart, target: target, gap: context.gaps)
     }
 
-    private func shouldCenterAdjacentPair(
-        target: ViewportColumnTarget,
-        fromIndex: Int?,
-        containers: [NiriContainer],
+    static func centredStripStart(
+        of containers: [NiriContainer],
         context: NiriInteractionContext,
-        areas: ViewportFittingAreas
-    ) -> Bool {
-        guard let fromIndex, fromIndex != target.index, containers.indices.contains(fromIndex) else { return false }
-        let sourceIndex = if fromIndex > target.index {
-            min(target.index + 1, containers.count - 1)
-        } else {
-            max(target.index - 1, 0)
-        }
+        scale: CGFloat
+    ) -> CGFloat? {
+        guard !containers.isEmpty else { return nil }
         let sizeKeyPath = context.orientation.settledSpanKeyPath
-        let sourcePosition = containerPosition(
-            at: sourceIndex,
-            containers: containers,
-            gap: context.gaps,
-            sizeKeyPath: sizeKeyPath
-        )
-        let sourceSpan = containers[sourceIndex][keyPath: sizeKeyPath]
-        let pairSpan = if sourcePosition < target.position {
-            target.position - sourcePosition + target.span
-        } else {
-            sourcePosition - target.position + sourceSpan
+        let viewportSpan = switch context.orientation {
+        case .horizontal: context.workingFrame.width
+        case .vertical: context.workingFrame.height
         }
-        return (pairSpan + context.gaps * 2).roundedToPhysicalPixel(scale: areas.scale)
-            > areas.span(of: areas.working).roundedToPhysicalPixel(scale: areas.scale)
+        let stripSpan = containers.reduce(0) { $0 + $1[keyPath: sizeKeyPath] }
+            + CGFloat(containers.count - 1) * context.gaps
+        return centredStripOffset(stripSpan: stripSpan, viewSpan: viewportSpan, gap: context.gaps, scale: scale)
     }
+
+    static func centredStripOffset(stripSpan: CGFloat, viewSpan: CGFloat, gap: CGFloat, scale: CGFloat) -> CGFloat? {
+        guard stripSpan + gap * 2 <= viewSpan + FrameTolerance.screenMatch else { return nil }
+        return ((stripSpan - viewSpan) / 2).roundedToPhysicalPixel(scale: scale)
+    }
+
+    static func stripEndOffsets(stripSpan: CGFloat, viewSpan: CGFloat, gap: CGFloat) -> ClosedRange<CGFloat>? {
+        let earliest = -gap
+        let latest = stripSpan + gap - viewSpan
+        guard latest >= earliest - FrameTolerance.screenMatch else { return nil }
+        return earliest ... max(earliest, latest)
+    }
+}
+
+struct ViewportEdgeRules: Equatable {
+    var keepsStripEndsOnScreen = false
+    var centersFittingStrip = false
+    var peeks: EdgePeekSpans?
 }

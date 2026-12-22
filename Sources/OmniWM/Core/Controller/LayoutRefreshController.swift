@@ -44,6 +44,7 @@ import QuartzCore
     }
 
     var layoutState = LayoutRefreshState()
+    var carriedWindowDrawStamp: CarriedWindowDrawStamp?
     private var layoutBuildMetrics = LayoutBuildMetrics()
     var displayTickMetrics = DisplayTickMetrics()
     var performanceCounters: PerformanceCounters?
@@ -60,6 +61,9 @@ import QuartzCore
     var closingAnimationIdsByObjectId: [ObjectIdentifier: UUID] = [:]
     var lastSubmittedClosingFramesByAnimationId: [UUID: CGRect] = [:]
     var nativeFullscreenRestoredFrameApplyTokens: Set<WindowToken> = []
+    var steamBootstrapForPID = SteamUpdaterWindow.bootstrap(for:)
+    var steamUpdaterWindow: SteamUpdaterWindow?
+    var pendingSteamUpdaterRestoration: (updater: SteamUpdaterWindow, task: Task<Void, Never>?)?
 
     var fastFrameProvider: (WindowToken, AXWindowRef) -> CGRect? = { _, axRef in
         AXWindowService.framePreferFast(axRef)
@@ -70,9 +74,26 @@ import QuartzCore
     }
 
     var windowBoundsProvider: ([UInt32]) -> [UInt32: CGRect] = { SkyLight.shared.getWindowBounds($0) }
+    var parkFrameRegistrationsAvailableForTesting: Bool?
 
-    func primeFrames(for targets: [HideTarget], skipping isKnown: (WindowState) -> Bool) {
+    func primeFrames(for targets: [HideTarget], skipping isKnown: (HideTarget) -> Bool) {
         activeFrameContext?.prime(targets, skipping: isKnown, using: windowBoundsProvider)
+    }
+
+    @inline(never)
+    func withTerminalHideBounds(
+        for targets: borrowing [HideTarget],
+        eligible: Bool,
+        _ apply: ([UInt32: CGRect]?) -> Void
+    ) {
+        guard eligible, targets.count > 1, activeFrameContext == nil, SkyLight.shared.isTransactionScopeActive else {
+            return apply(nil)
+        }
+        let ids = targets.compactMap { target in
+            target.entry.axRef == nil ? nil : UInt32(exactly: target.entry.windowId)
+        }
+        guard ids.count > 1 else { return apply(nil) }
+        apply(windowBoundsProvider(ids))
     }
 
     func fastFrame(for token: WindowToken, axRef: AXWindowRef?) -> CGRect? {
@@ -85,7 +106,7 @@ import QuartzCore
     lazy var workspaceSwipe = WorkspaceSwipePresentation(refreshController: self)
     private var deferredSwipeDisplays: Set<Monitor.ID> = []
     private(set) lazy var dwindleHandler = DwindleLayoutHandler(controller: controller)
-    private lazy var diffExecutor = LayoutDiffExecutor(refreshController: self)
+    private(set) lazy var diffExecutor = LayoutDiffExecutor(refreshController: self)
 
     var isDiscoveryInProgress: Bool {
         layoutState.activeFullEnumerationCount > 0
@@ -137,6 +158,7 @@ import QuartzCore
     }
 
     func resetState() {
+        retireSteamUpdaterWindow()
         workspaceSwipe.cancelAll(reason: "reset")
         let discardedScratchpadIndices = revealGroups.indices()
         layoutState.activeRefreshTask?.cancel()
@@ -241,6 +263,10 @@ extension LayoutRefreshController {
 }
 
 extension LayoutRefreshController {
+    var isRefreshQueued: Bool {
+        layoutState.activeRefresh != nil || layoutState.pendingRefresh != nil || layoutState.pendingDebounceTask != nil
+    }
+
     func hasPendingRevealTransaction(for windowId: Int) -> Bool {
         pendingRevealTransactionsByWindowId[windowId] != nil
     }
@@ -280,9 +306,7 @@ extension LayoutRefreshController {
         for entry: WindowState,
         hiddenState: HiddenState
     ) -> Bool {
-        entry.axRef != nil && !hiddenState.workspaceInactive
-            && entry.mode == .floating
-            && hiddenState.restoresViaFloatingState
+        entry.axRef != nil && entry.mode == .floating && hiddenState.isScratchpad
     }
 
     func beginPendingRevealTransaction(

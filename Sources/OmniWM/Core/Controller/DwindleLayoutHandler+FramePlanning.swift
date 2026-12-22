@@ -8,7 +8,8 @@ import QuartzCore
 extension DwindleLayoutHandler {
     func buildOnDemandLayoutPlan(
         snapshot: DwindleWorkspaceSnapshot,
-        engine: DwindleLayoutEngine
+        engine: DwindleLayoutEngine,
+        isInteractiveMove: Bool = false
     ) -> WorkspaceLayoutPlan {
         let frames = engine.calculateLayout(
             for: snapshot.workspaceId,
@@ -23,7 +24,9 @@ extension DwindleLayoutHandler {
         var diff = layoutDiff(
             windows: snapshot.windows,
             frames: frames,
-            context: layoutDiffContext(snapshot: snapshot, engine: engine, reassertHidden: true, animationTime: nil)
+            context: layoutDiffContext(
+                snapshot: snapshot, engine: engine, reassertHidden: !isInteractiveMove, animationTime: nil
+            )
         )
         let isInteractiveResize = engine.interactiveResize?.workspaceId == snapshot.workspaceId
         if isInteractiveResize, let axManager = controller?.axManager {
@@ -39,6 +42,7 @@ extension DwindleLayoutHandler {
             ),
             diff: diff,
             isInteractiveResize: isInteractiveResize,
+            isInteractiveMove: isInteractiveMove,
             isActiveWorkspace: snapshot.isActiveWorkspace
         )
     }
@@ -60,6 +64,7 @@ extension DwindleLayoutHandler {
                 animationTime: targetTime
             )
         )
+        let controller = controller
         if let axManager = controller?.axManager {
             for index in diff.frameChanges.indices {
                 diff.frameChanges[index] = isAnimationTick
@@ -71,7 +76,8 @@ extension DwindleLayoutHandler {
             engine: engine,
             workspaceId: snapshot.workspaceId,
             monitor: snapshot.monitor,
-            targetTime: targetTime
+            targetTime: targetTime,
+            mode: controller?.settings.tabRailModeUntracked ?? .reserved
         )
 
         return WorkspaceLayoutPlan(

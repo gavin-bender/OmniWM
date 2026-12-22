@@ -24,6 +24,7 @@ extension ShellWidgetHost {
         connectResourceDrop(surface, key: ShellTreeKey(bar: key, view: .bar), widget: name)
         connectResourceDrag(surface, key: ShellTreeKey(bar: key, view: .bar), widget: name)
         surface.drawsRootMaterial = key.placement == .island
+        surface.allowsFlexCommands = key.placement == .bar
         surface.onAction = { [weak self, weak state, weak surface] click in
             guard let self, let state else { return }
             perform(click, view: .bar, key: key, for: state, from: surface)
@@ -48,6 +49,7 @@ extension ShellWidgetHost {
             surface.sequence = instance.sequences[ShellWidgetView.bar.rawValue]
             surface.apply(instance.nodes, text: state.text)
         }
+        surface.followedTarget = followedTarget(on: key)
         instance.surface = surface
         return surface.view
     }
@@ -72,26 +74,6 @@ extension ShellWidgetHost {
         return targets
     }
 
-    func removeSurfaces(for monitor: Monitor.ID) {
-        removeBarShaders(monitor: monitor)
-        if popout?.key.placement == .bar { closePopout() }
-        for state in widgets.values {
-            for (key, instance) in state.instances where key.monitor == monitor && key.placement == .bar {
-                if let surface = instance.surface { releaseShellFocus(from: surface, restore: true) }
-                instance.surface = nil
-            }
-        }
-    }
-
-    func removeSurfaces(for monitor: Monitor.ID, island: WorkspaceBarIslandSlice) {
-        removeBarShaders(monitor: monitor, island: island)
-        for state in widgets.values {
-            let instance = state.instances[ShellBarKey(monitor: monitor, island: island)]
-            if let surface = instance?.surface { releaseShellFocus(from: surface, restore: true) }
-            instance?.surface = nil
-        }
-    }
-
     func updateWorld() {
         feed?.setWorld(world())
     }
@@ -101,13 +83,26 @@ extension ShellWidgetHost {
     }
 
     func updateBars() {
-        guard !widgets.isEmpty else { return }
+        guard !widgets.isEmpty || hasBarComponentPackages else { return }
         let next = barData()
+        if hasBarComponentPackages, next.isEmpty != bars.isEmpty {
+            rescan(reloadConfiguration: false, barSnapshot: next)
+        } else {
+            syncBars(next)
+        }
+    }
+
+    func syncBars(_ next: [ShellBarKey: ShellBarData]) {
         guard next != bars else { return }
+        let dark = darkBarKeys()
         bars = next
+        syncFollowedTargets()
         syncBarPalettes()
+        if darkBarKeys() != dark { refreshBarShaders() }
         refreshIslandData()
         if let popout, popout.key.placement == .bar, headless == nil, next[popout.key] == nil {
+            closePopout()
+        } else if let popoutOpener = popout?.opener, popoutOpener.placement == .bar, next[popoutOpener] == nil {
             closePopout()
         }
         if let drawer, drawer.sections.contains(where: { next[$0.key] == nil && drawerKeys[$0.widget] != $0.key }) {
@@ -137,6 +132,14 @@ extension ShellWidgetHost {
         wallpaperIsDark = values
         widgetWallpaperIsDark = widgets
         syncBarPalettes()
+    }
+
+    private func darkBarKeys() -> Set<ShellBarKey> {
+        var keys: Set<ShellBarKey> = []
+        for (key, data) in bars where key.placement == .bar && (data.style.solidBlack || data.style.dark) {
+            keys.insert(key)
+        }
+        return keys
     }
 
     func syncBarPalettes() {
@@ -179,6 +182,7 @@ extension ShellWidgetHost {
                 }
             }
         } ?? [:]
+        if state.isBarComponent { return placed }
         if let headless, headless.widget == state.name, placed[headless.key] == nil {
             placed[headless.key] = ShellBarData()
         }
@@ -214,13 +218,11 @@ extension ShellWidgetHost {
         layoutChanged: inout Bool,
         recovered: inout Bool
     ) {
-        if let package = [state.package, state.loadingPackage].compactMap({ $0 })
-            .first(where: { $0.generation == delivery.generation })
-        {
-            deliverDesktop(delivery.desktopRequests, package: package)
-            recordNetworkApprovals(delivery.networkApprovals)
-            recordProviderApprovals(delivery.providerApprovals)
-        }
+        if let effects = delivery.serviceEffects { deliverServiceEffects(
+            effects,
+            generation: delivery.generation,
+            for: state
+        ) }
         guard delivery.generation == state.generation else { return }
         let previousDemand = demand(of: state)
         defer {
@@ -231,10 +233,11 @@ extension ShellWidgetHost {
             }
         }
         if let background = delivery.backgroundDemand { state.backgroundDemand = background }
-        if tripsAfter(delivery, of: state) { return }
         if let failure = delivery.failure {
+            deliverFlexCommandsAfterRenderFailure(delivery, for: state)
+            if tripsAfter(delivery, of: state) { return }
             report(state, failure)
-        }
+        } else if tripsAfter(delivery, of: state) { return }
         runRequests(of: delivery, for: state)
         enqueueConfigurationRequests(delivery.configurationRequests, to: state)
         if delivery.reload {
@@ -256,6 +259,17 @@ extension ShellWidgetHost {
         acknowledge(delivery, for: state, excludingTrees: true)
     }
 
+    private func deliverServiceEffects(
+        _ effects: borrowing ShellWidgetDelivery.ServiceEffects, generation: Int, for state: WidgetState
+    ) {
+        guard let package = [state.package, state.loadingPackage].compactMap({ $0 })
+            .first(where: { $0.generation == generation })
+        else { return }
+        if !effects.desktop.isEmpty { deliverDesktop(effects.desktop, package: package) }
+        recordNetworkApprovals(effects.network)
+        recordProviderApprovals(effects.providers)
+    }
+
     private func applyTrees(
         _ delivery: ShellWidgetDelivery,
         for state: WidgetState,
@@ -273,7 +287,7 @@ extension ShellWidgetHost {
                         tree,
                         text: state.text,
                         gestureAcknowledgement: delivery.acknowledgements[key]?.invocationID ?? 0
-                    ) == true, bars[bar] != nil {
+                    ) == true, bars.index(forKey: bar) != nil {
                         layoutChanged = true
                     }
                 case .window:
@@ -311,27 +325,6 @@ extension ShellWidgetHost {
         for instance in state.instances.values { instance.surface?.cancelInput() }
         if popout?.widget == state.name { popout?.surface.cancelInput() }
         for section in drawer?.sections ?? [] where section.widget == state.name { section.surface.cancelInput() }
-    }
-
-    private func runRequests(of delivery: ShellWidgetDelivery, for state: WidgetState) {
-        for request in delivery.requests {
-            guard let action = ShellAction(request.text) else {
-                report(state, ShellScriptFailure(
-                    kind: .runtime,
-                    message: "omniwm.run command is not an omniwmctl, shell or volume command"
-                ))
-                continue
-            }
-            run(
-                action,
-                origin: ShellCommandOrigin(
-                    monitor: request.bar?.monitor ?? Monitor
-                        .ID(displayId: NSScreen.main?.displayId ?? CGMainDisplayID()),
-                    widget: state.name, command: request.text
-                ),
-                for: state
-            )
-        }
     }
 
     private func resetIfStale(_ state: WidgetState, for delivery: ShellWidgetDelivery) {
@@ -384,10 +377,10 @@ extension ShellWidgetHost {
 
     func refreshSlots() {
         var placed: [Monitor.ID: [(rank: (lane: Int, rank: Int), widget: WorkspaceBarShellWidget)]] = [:]
-        let priorities = config.priorityRanks()
+        let priorities = ShellConfig.priorityRanks(config.priority, config.leading, config.center, config.trailing)
         for state in widgets.values {
             let placement = config.lane(of: state.name)
-            for (key, instance) in state.instances where bars[key] != nil {
+            for (key, instance) in state.instances where bars.index(forKey: key) != nil {
                 let failure = failure(of: state, at: instance)
                 guard failure != nil || (instance.size.width > 0 && instance.size.height > 0) else { continue }
                 placed[key.monitor, default: []].append((
@@ -398,7 +391,8 @@ extension ShellWidgetHost {
                         lane: placement.lane,
                         island: key.island,
                         failure: failure,
-                        priority: priorities[state.name] ?? .max
+                        priority: priorities[state.name] ?? .max,
+                        stops: failure == nil ? stops(of: instance, on: key, lane: placement.lane) : nil
                     )
                 ))
             }
@@ -487,6 +481,7 @@ extension ShellWidgetHost {
             onLayoutChange()
         } else {
             report(state, failure)
+            pruneApprovals()
         }
         publishDemand()
     }

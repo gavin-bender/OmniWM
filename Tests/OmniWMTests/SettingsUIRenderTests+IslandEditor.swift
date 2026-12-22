@@ -19,8 +19,10 @@ import XCTest
                     do {
                         let configuration = fixture.controller.workspaceBarManager.shellConfiguration
                         try await prepareIslandFixture(fixture, state: state)
-                        let original = try Data(contentsOf: configuration.shellDirectory
-                            .appendingPathComponent("shell.toml"))
+                        let original = try Data(
+                            contentsOf: configuration.shellDirectory
+                                .appendingPathComponent("shell.luau")
+                        )
                         let navigation = SettingsNavigationModel()
                         navigation.proceed(to: SettingsRoute(
                             section: .styles, tab: state == .bar ? nil : "island",
@@ -38,17 +40,17 @@ import XCTest
                             name: "settings-island-\(state.rawValue)-\(windowClass.suffix)",
                             requiredText: state.labels,
                             requiredObservations: state == .dirtyDraft ? [] : [
-                                String(localized: "Bar"),
-                                String(localized: "Island"), String(localized: "Drawers")
+                                "Bar",
+                                "Island", "Drawers"
                             ],
-                            editorFormScrollOffset: state.scrollOffset(dark: windowClass.dark)
+                            editorFormAnchor: state.formAnchor
                         ) { scale in
                             try await self.verifyIslandEditor(
                                 try await ready.value(), state: state, windowClass: windowClass, scale: scale
                             )
                         }
                         XCTAssertEqual(
-                            try Data(contentsOf: configuration.shellDirectory.appendingPathComponent("shell.toml")),
+                            try Data(contentsOf: configuration.shellDirectory.appendingPathComponent("shell.luau")),
                             original
                         )
                         XCTAssertNil(fixture.controller.workspaceBarManager.shellHost)
@@ -127,12 +129,12 @@ import XCTest
                 self == .component || self == .componentOptions || self == .dirtyDraft
             }
 
-            func scrollOffset(dark: Bool) -> CGFloat? {
+            var formAnchor: String? {
                 switch self {
-                case .inspector,
-                     .component: dark ? 415 : 390
-                case .componentOptions: dark ? 570 : 430
-                case .styleDefined: 160
+                case .inspector: "Expanded width"
+                case .component: "Enabled"
+                case .componentOptions: "Options"
+                case .styleDefined: "Placement"
                 default: nil
                 }
             }
@@ -148,16 +150,16 @@ import XCTest
 
             var labels: [String] {
                 let stateLabels = switch self {
-                case .widgets: [String(localized: "Island Widgets")]
-                case .inspector: [String(localized: "Appearance"), String(localized: "Expanded width")]
-                case .component: ["Clock", String(localized: "Enabled"), String(localized: "Placement")]
-                case .componentOptions: [String(localized: "Options"), "London"]
-                case .dirtyDraft: [String(localized: "Save"), String(localized: "Discard"), String(localized: "Cancel")]
-                case .focusRibbon: [String(localized: "Focus Ribbon")]
-                case .absent: [String(localized: "This style has no Dynamic Island.")]
-                case .styleDefined: [String(localized: "Placement")]
-                case .unavailable: [String(localized: "Island settings unavailable")]
-                case .bar: [String(localized: "Bar Widgets")]
+                case .widgets: ["Island Widgets"]
+                case .inspector: ["Appearance", "Expanded width"]
+                case .component: ["Clock", "Enabled"]
+                case .componentOptions: ["Placement", "Options", "London"]
+                case .dirtyDraft: ["Save", "Discard", "Cancel"]
+                case .focusRibbon: ["Focus Ribbon"]
+                case .absent: ["This style has no Dynamic Island."]
+                case .styleDefined: ["Placement"]
+                case .unavailable: ["Island settings unavailable"]
+                case .bar: ["Bar Widgets"]
                 }
                 return stateLabels + (fixtureCaption.map { [$0] } ?? [])
             }
@@ -168,20 +170,20 @@ import XCTest
             guard state == .focusRibbon || state.fixtureCaption != nil else { return }
             _ = try await configuration.selectProfile("default")
             guard state.fixtureCaption != nil else { return }
-            let source = configuration.shellDirectory.appendingPathComponent("default/shell.toml")
+            let source = configuration.shellDirectory.appendingPathComponent("default/shell.luau")
             let original = try String(contentsOf: source, encoding: .utf8)
             if state == .absent {
-                try Data(ShellTOMLText.settingNodes([(["island"], nil)], in: original).utf8).write(to: source)
+                try Data(ShellLuauFixture.editing([(["island"], nil)], in: original).utf8).write(to: source)
             } else {
                 let folder = configuration.shellDirectory.appendingPathComponent("default/widgets/fixture-island")
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 try Data("function render(ctx) return ui.text{text='Style island',size=18} end".utf8)
                     .write(to: folder.appendingPathComponent("init.luau"))
                 if state == .unavailable {
-                    try Data("[options.bad]\ntype = 'invalid'".utf8)
-                        .write(to: folder.appendingPathComponent("settings.toml"))
+                    try Data("return { options = { bad = { type = \"invalid\" } } }".utf8)
+                        .write(to: folder.appendingPathComponent("settings.luau"))
                 }
-                try Data(ShellTOMLText.settingNodes(
+                try Data(ShellLuauFixture.editing(
                     [(["island", "root"], .string("fixture-island"))], in: original
                 ).utf8).write(to: source)
             }

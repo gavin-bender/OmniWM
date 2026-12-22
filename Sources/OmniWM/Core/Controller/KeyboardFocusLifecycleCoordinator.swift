@@ -30,17 +30,27 @@ enum ManagedFocusOrigin: Equatable {
     case keyboardOrProgrammatic
     case workspaceSlide
     case pointerWorkspaceSlide
+    case primaryNavigation
+    case viewportGesture
     case pointerSelection
     case viewportSwipe
     case pointerHover
     case focusFollowsMouse
 
     var allowsMouseToFocusedWarp: Bool {
-        self == .keyboardOrProgrammatic || self == .workspaceSlide
+        self == .keyboardOrProgrammatic || self == .primaryNavigation || self == .workspaceSlide
+    }
+
+    var checksNiriLandingCoverage: Bool {
+        self == .primaryNavigation || self == .viewportGesture
+    }
+
+    var allowsSameAppHandoff: Bool {
+        self == .focusFollowsMouse || checksNiriLandingCoverage
     }
 
     var preservesViewportOnActivation: Bool {
-        self == .viewportSwipe || self == .pointerHover || self == .focusFollowsMouse
+        self == .viewportSwipe || self == .pointerHover || self == .viewportGesture || self == .focusFollowsMouse
     }
 
     func merged(with origin: ManagedFocusOrigin) -> ManagedFocusOrigin {
@@ -50,9 +60,9 @@ enum ManagedFocusOrigin: Equatable {
     private var mergeRank: Int {
         switch self {
         case .keyboardOrProgrammatic: 5
-        case .workspaceSlide, .pointerWorkspaceSlide: 4
+        case .primaryNavigation, .workspaceSlide, .pointerWorkspaceSlide: 4
         case .pointerSelection: 3
-        case .viewportSwipe: 2
+        case .viewportGesture, .viewportSwipe: 2
         case .pointerHover: 1
         case .focusFollowsMouse: 0
         }

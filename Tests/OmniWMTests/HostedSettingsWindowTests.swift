@@ -33,6 +33,47 @@ final class HostedSettingsWindowTests: XCTestCase {
         XCTAssertEqual(metadata.icon, HostedWindowMetadata.settingsIcon)
     }
 
+    func testSettingsCanOpenTiledAndKeepTheirModeUntilReopened() throws {
+        for layout in [LayoutType.niri, .dwindle] {
+            let fixture = try HostedSettingsWindowFixture(layout: layout)
+            defer { fixture.close() }
+            let controller = fixture.controller
+            controller.settings.tileSettingsWindow = true
+            let window = fixture.makeWindow()
+            let token = try XCTUnwrap(fixture.admit(window))
+            let entry = try XCTUnwrap(controller.workspaceManager.entry(for: token))
+            XCTAssertEqual(entry.mode, .tiling)
+            XCTAssertEqual(entry.workspaceId, fixture.first)
+            XCTAssertNil(entry.floatingState)
+            XCTAssertEqual(entry.target.hostedMetadata?.admitsFloating, false)
+            XCTAssertEqual(entry.target.hostedMetadata?.minimumSize, fixture.minimumSize)
+
+            controller.settings.tileSettingsWindow = false
+            fixture.manager.showSettingsWindow(window) { true }
+            XCTAssertEqual(controller.workspaceManager.entry(for: token)?.mode, .tiling)
+            XCTAssertTrue(fixture.manager.close(token))
+            XCTAssertNil(controller.workspaceManager.entry(for: token))
+            let reopened = try XCTUnwrap(fixture.admit(fixture.makeWindow()))
+            XCTAssertEqual(controller.workspaceManager.entry(for: reopened)?.mode, .floating)
+        }
+    }
+
+    func testSettingsOpenedBeforeStartupUseTiledAdmissionWhenServicesStart() throws {
+        let fixture = try HostedSettingsWindowFixture()
+        defer { fixture.close() }
+        let controller = fixture.controller
+        controller.settings.tileSettingsWindow = true
+        controller.hasStartedServices = false
+        let settings = fixture.makeSettingsController()
+        settings.show(settings: controller.settings, controller: controller)
+        let window = try XCTUnwrap(settings.window)
+        let token = WindowToken(ownWindow: window)
+        XCTAssertNil(controller.workspaceManager.entry(for: token))
+        controller.hasStartedServices = true
+        fixture.manager.admitPendingSettingsWindow()
+        XCTAssertEqual(controller.workspaceManager.entry(for: token)?.mode, .tiling)
+    }
+
     func testClosingTheSettingsWindowRemovesItsEntry() throws {
         let fixture = try HostedSettingsWindowFixture()
         defer { fixture.close() }
@@ -176,6 +217,51 @@ final class HostedSettingsWindowTests: XCTestCase {
         let unmanaged = fixture.makeWindow()
         unmanaged.orderFront(nil)
         XCTAssertTrue(fixture.controller.hasVisibleOwnedWindow)
+    }
+
+    func testHoveringManagedSettingsIgnoresEdgePictureButRespectsOtherOwnedSurfaces() throws {
+        let fixture = try HostedSettingsWindowFixture()
+        defer { fixture.close() }
+        let controller = fixture.controller
+        let window = fixture.makeWindow()
+        window.reportsMain = true
+        window.orderFront(nil)
+        let token = try XCTUnwrap(fixture.admit(window))
+        let frame = window.frame
+        let mouse = controller.mouseEventHandler
+        controller.setFocusFollowsMouse(true)
+
+        let edgePictureWindowId = token.windowId + 1
+        fixture.registry.registerWindowNumber(
+            surfaceId: "edge-picture",
+            policy: SurfacePolicy(
+                kind: .niriEdgePicture, hitTestPolicy: .interactive,
+                capturePolicy: .excluded, suppressesManagedFocusRecovery: false
+            ),
+            windowNumber: edgePictureWindowId,
+            frameProvider: { frame },
+            visibilityProvider: { true }
+        )
+        mouse.dispatchMouseMoved(at: frame.center, windowIdUnderPointer: edgePictureWindowId)
+        XCTAssertTrue(fixture.nativelyFocused.isEmpty)
+
+        fixture.registry.registerWindowNumber(
+            surfaceId: "covering-overlay",
+            policy: SurfacePolicy(
+                kind: .utility, hitTestPolicy: .interactive,
+                capturePolicy: .excluded, suppressesManagedFocusRecovery: false
+            ),
+            windowNumber: token.windowId + 2,
+            frameProvider: { frame },
+            visibilityProvider: { true }
+        )
+        mouse.dispatchMouseMoved(at: frame.center, windowIdUnderPointer: token.windowId)
+        XCTAssertTrue(fixture.nativelyFocused.isEmpty)
+
+        fixture.registry.unregister(surfaceId: "covering-overlay")
+        mouse.dispatchMouseMoved(at: frame.center, windowIdUnderPointer: token.windowId)
+        XCTAssertEqual(fixture.nativelyFocused, [token])
+        XCTAssertTrue(mouse.shouldBlockOwnWindowInput(at: frame.center, windowIdUnderPointer: token.windowId))
     }
 
     func testOwnActivationLeavesTheFocusedSettingsWindowToKeyConfirmation() throws {

@@ -38,10 +38,9 @@ if [[ -n "$ghostty" || ! -e Frameworks/GhosttyKit.xcframework ]]; then
 fi
 LIBRARY_PATH="$(Scripts/ghostty-preflight.sh print-library-dir)"
 export LIBRARY_PATH
-python3 Scripts/localization.py validate
 build_args=(--arch arm64)
 
-if [[ -z "$developer_dir" ]] && ! xcrun --find xcstringstool >/dev/null 2>&1; then
+if [[ -z "$developer_dir" ]] && ! xcrun --find xcodebuild >/dev/null 2>&1; then
   developer_dir="$HOME/Library/Caches/OmniWMBuild/Xcode.app/Contents/Applications/Xcode.app/Contents/Developer"
 fi
 if [[ -n "$developer_dir" ]]; then
@@ -50,10 +49,10 @@ if [[ -n "$developer_dir" ]]; then
 fi
 
 portable=false
-if ! xcrun --find xcstringstool >/dev/null 2>&1; then
+if ! xcrun --find xcodebuild >/dev/null 2>&1; then
   # Homelab has extracted Xcode developer tools but not a launchable Xcode.app.
-  # Use the native SwiftPM backend and compile the catalogs with the extracted tool.
-  [[ -x "$developer_dir/usr/bin/xcstringstool" && -x "${toolchain:-/nonexistent}/bin/swiftc" ]] ||
+  # Use the native SwiftPM backend with the extracted SDK and tools.
+  [[ -x "$developer_dir/Toolchains/XcodeDefault.xctoolchain/usr/bin/ld" && -x "${toolchain:-/nonexistent}/bin/swiftc" ]] ||
     fail "select full Xcode or set OMNIWM_REMOTE_DEVELOPER_DIR to the extracted Xcode developer tools"
   portable=true
   unset DEVELOPER_DIR
@@ -69,32 +68,20 @@ SHIM
   chmod +x .build/omniwm-remote-swiftc
   export SWIFT_EXEC="$PWD/.build/omniwm-remote-swiftc"
   build_args+=(--build-system native -Xswiftc -external-plugin-path \
-    -Xswiftc "$platform/usr/lib/swift/host/plugins#$xcodebin/swift-plugin-server")
+    -Xswiftc "$platform/usr/lib/swift/host/plugins#$xcodebin/swift-plugin-server"
+    -Xswiftc -Xcc -Xswiftc "-fmodule-map-file=$LIBRARY_PATH/Headers/module.modulemap")
 fi
 
 swift build "${build_args[@]}"
 products="$(swift build "${build_args[@]}" --show-bin-path)"
-if [[ "$portable" == true ]]; then
-  raw="$products/OmniWM_OmniWM.bundle"
-  # Keep the normalized macOS bundle separate from SwiftPM's flat output.
-  packaged="$PWD/.build/remote-products"
-  mkdir -p "$packaged"
-  for binary in OmniWM omniwmctl libOmniWMNowPlaying.dylib; do
-    ln -sfn "$products/$binary" "$packaged/$binary"
-  done
-  contents="$packaged/OmniWM_OmniWM.bundle/Contents"
-  mkdir -p "$contents/Resources"
-  rsync -rlt --delete --exclude=/Info.plist "$raw/" "$contents/Resources/"
-  cp "$raw/Info.plist" "$contents/Info.plist"
-  for catalog in Sources/OmniWM/Resources/*.xcstrings; do
-    "$developer_dir/usr/bin/xcstringstool" compile --output-directory "$contents/Resources" "$catalog"
-  done
-  products="$packaged"
-fi
-
 OMNIWM_APP_NAME="$app_name" OMNIWM_BUNDLE_ID=com.barut.OmniWM.dev OMNIWM_BUILD_REVISION="$revision" \
   OMNIWM_BEACON_SOURCE="$beacon" OMNIWM_BEACON_SOURCE_REVISION="$beacon_revision" \
   bash Scripts/package-app.sh debug remote-dev "$products" "$identity"
-"dist/$app_name.app/Contents/MacOS/OmniWM" --check-bundled-resources
+if [[ "$portable" == true ]]; then
+  DYLD_LIBRARY_PATH="$toolchain/lib/swift/macosx${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}" \
+    "dist/$app_name.app/Contents/MacOS/OmniWM" --check-bundled-resources
+else
+  "dist/$app_name.app/Contents/MacOS/OmniWM" --check-bundled-resources
+fi
 rm -f dist/OmniWM-Remote-Dev.zip
 ditto -c -k --keepParent "dist/$app_name.app" dist/OmniWM-Remote-Dev.zip

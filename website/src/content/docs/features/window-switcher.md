@@ -17,7 +17,7 @@ Configure **Command-Tab** and **Option-Tab** independently as **Active Workspace
 - Press `S` or click the scope button to move to the next scope: Active Workspace, then Visible Workspaces, then All Workspaces. The cycle skips Visible Workspaces when no monitor shows a workspace other than the active one, because it would list the same windows as Active Workspace.
 - Press `W` to close the selected window, or use the close button that appears when hovering over a preview. Press `Q` to quit the app that owns the selected window. These are normal close and quit requests, so the app can still ask about unsaved changes.
 
-**Active Workspace** uses the workspace on OmniWM's interaction monitor when the switcher opens. **Visible Workspaces** (**Unreleased — available when building from `main`**) uses the workspace shown on each connected monitor when the switcher opens and leaves out workspaces that no monitor is showing. **All Workspaces** includes tracked windows across monitors, including floating windows and hidden applications. Minimized windows remain selectable; selecting one restores it. Natively withdrawn and untracked windows are omitted.
+**Active Workspace** uses the workspace on OmniWM's interaction monitor when the switcher opens. **Visible Workspaces** uses the workspace shown on each connected monitor when the switcher opens and leaves out workspaces that no monitor is showing; the switcher itself still opens on the interaction monitor. **All Workspaces** includes tracked windows across monitors, including floating windows and hidden applications. Minimized windows remain selectable with dimmed previews; selecting one restores it. Natively withdrawn and untracked windows are omitted.
 
 Each shortcut opens its assigned scope. **Last Used Scope** remembers the choice made with S or the scope button. For a single shortcut with a remembered scope, set Command-Tab to Last Used Scope and Option-Tab to Disabled.
 
@@ -27,7 +27,7 @@ A scope with one or two windows uses the same preview panel and controls as a la
 
 ## From the command line
 
-**Unreleased — available when building from `main`.** `omniwmctl command window-switcher next` and `omniwmctl command window-switcher previous` let an external hotkey manager, such as skhd, Hammerspoon or Karabiner-Elements, drive the switcher. Only **Enable Window Switcher** has to be on. Command-Tab and Option-Tab can both be set to **Disabled**, and `hotkeysEnabled` can be `false`.
+`omniwmctl command window-switcher next` and `omniwmctl command window-switcher previous` let an external hotkey manager, such as skhd, Hammerspoon or Karabiner-Elements, drive the switcher. Only **Enable Window Switcher** has to be on. Command-Tab and Option-Tab can both be set to **Disabled**, and `hotkeysEnabled` can be `false`.
 
 ```sh
 # ~/.skhdrc
@@ -36,9 +36,11 @@ alt + shift - tab : omniwmctl command window-switcher previous
 ```
 
 - When the command runs, OmniWM checks which of Command, Option and Control are held. It keeps the switcher open until one of them is released, then focuses the selected window. This also works with Control and Hyper chords.
-- While it is open, more `next` or `previous` calls move the selection in the same session. `Tab`, the arrow keys, `Return`, `Escape`, `S`, `W` and `Q` work as they do with the built-in shortcuts. Other keys pass through, so the hotkey manager still receives its own chord.
+- While it is open, more `next` or `previous` calls move the selection in the same session. Hotkey managers such as skhd get the first chance to handle their bindings. The switcher handles `Tab`, the arrow keys, `Return`, `Escape`, `S`, `W` and `Q` when those keys reach it.
 - If no modifier is held, as in a script, or the key is released before the command arrives, the command switches once and leaves no panel open.
 - An optional third word sets the scope for that opening: `active-workspace`, `visible-workspaces` or `all-workspaces`. Without it, the switcher uses the remembered scope. While it is open, the scope word is ignored.
+- A one-shot call with no target returns `not_found`. An unchanged selection, an already focused target with no pending focus change, or an open Command Palette returns `no_change`.
+- For a one-shot switch, `executed` means OmniWM accepted the request. When restoring a minimized window or unhiding an app, OmniWM can return before macOS gives the window focus. If the window does not reappear in time or you move focus elsewhere, the request can expire or be superseded. Scripts that depend on focus can check `omniwmctl query windows --fields id,is-focused` before continuing.
 
 Watching for the modifier release uses OmniWM's input event tap, which needs Input Monitoring permission. Without it, the command switches once.
 
@@ -69,15 +71,18 @@ Choosing **Live capture** in **Settings → Appearance → Screen capture** and 
 
 ## Configuration
 
-```toml
-[windowSwitcher]
-enabled = true
-commandTab = "activeWorkspace"
-optionTab = "allWorkspaces"
-showFooter = true
-parallelGrids = true
-order = "omniLayout"
-scope = "allWorkspaces"
+```lua
+return {
+    windowSwitcher = {
+        enabled = true,
+        commandTab = "activeWorkspace",
+        optionTab = "allWorkspaces",
+        showFooter = true,
+        parallelGrids = true,
+        order = "omniLayout",
+        scope = "allWorkspaces",
+    },
+}
 ```
 
 `commandTab` and `optionTab` accept `"activeWorkspace"`, `"visibleWorkspaces"`, `"allWorkspaces"`, `"remembered"`, or `"disabled"`. `scope` stores the last chosen workspace scope: `"activeWorkspace"`, `"visibleWorkspaces"`, or `"allWorkspaces"`. Changing shortcut assignments cancels an open switcher.
@@ -85,3 +90,5 @@ scope = "allWorkspaces"
 `order` accepts `"omniLayout"` or `"lastUsed"`. Existing configurations keep Omni layout ordering.
 
 Enabled shortcuts use OmniWM's existing input event tap and require Input Monitoring permission. Close Overview or the command palette before opening the switcher.
+
+If Command-Tab opens the macOS app switcher, OmniWM may have been unable to capture keyboard input at login. OmniWM retries automatically. If the warning persists, open **Settings → Diagnostics** and choose **Try Again**. Check any permission named there. If permissions are enabled and shortcuts still fail, restart OmniWM.

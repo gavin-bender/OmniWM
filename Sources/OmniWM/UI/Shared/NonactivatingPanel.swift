@@ -4,13 +4,48 @@
 import AppKit
 
 @MainActor
-final class NonactivatingPanel: NSPanel {
+class NonactivatingPanel: NSPanel {
     override var canBecomeKey: Bool {
         true
     }
 
     override var canBecomeMain: Bool {
         false
+    }
+}
+
+@MainActor
+final class NoticePanel: NSPanel {
+    override var canBecomeKey: Bool {
+        false
+    }
+
+    override var canBecomeMain: Bool {
+        false
+    }
+
+    convenience init(contentRect: CGRect, registry: OwnedWindowRegistry, surfaceID: String) {
+        self.init(
+            contentRect: contentRect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        self.isFloatingPanel = true
+        self.hidesOnDeactivate = false
+        self.isReleasedWhenClosed = false
+        self.level = .popUpMenu
+        self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        self.isOpaque = false
+        self.backgroundColor = .clear
+        self.hasShadow = true
+        self.animationBehavior = .none
+        registry.register(self, surfaceId: surfaceID, policy: SurfacePolicy(
+            kind: .utility,
+            hitTestPolicy: .interactive,
+            capturePolicy: .excluded,
+            suppressesManagedFocusRecovery: false
+        ))
     }
 }
 
@@ -25,6 +60,7 @@ final class PanelDismissalMonitor {
     private var panels: [NSPanel] = []
     private var isExemptWindow: ((NSWindow) -> Bool)?
     private var isExemptPoint: ((CGPoint) -> Bool)?
+    private var promptExemption: UInt64?
     private var containsPanelPoint: ((NSPanel, CGPoint) -> Bool)?
     private var onEscape: (() -> Void)?
     private var shouldHandleEscape: (() -> Bool)?
@@ -94,6 +130,18 @@ final class PanelDismissalMonitor {
         self.panels = panels
     }
 
+    func allowInteraction(with window: NSWindow) -> () -> Void {
+        guard let previous = isExemptWindow else { return {} }
+        let token = ShellInvocation.next()
+        promptExemption = token
+        isExemptWindow = { [weak window] candidate in window === candidate || previous(candidate) }
+        return { [weak self] in
+            guard let self, promptExemption == token else { return }
+            promptExemption = nil
+            isExemptWindow = previous
+        }
+    }
+
     func stop() {
         for monitor in eventMonitors {
             NSEvent.removeMonitor(monitor)
@@ -106,6 +154,7 @@ final class PanelDismissalMonitor {
         panels = []
         isExemptWindow = nil
         isExemptPoint = nil
+        promptExemption = nil
         containsPanelPoint = nil
         onEscape = nil
         shouldHandleEscape = nil

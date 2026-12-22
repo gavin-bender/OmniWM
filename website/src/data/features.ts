@@ -20,7 +20,7 @@ export const features: Feature[] = [
     title: 'Hyprland layout',
     kicker: 'Dwindle BSP',
     blurb:
-      'Hyprland-style dwindle tiling: every new window bisects the focused tile along its wider axis, spiraling naturally — half, quarter, eighth. Tune split ratios, preselect where the next window lands, group tiles into tabs, and take any tile fullscreen and back with one key.',
+      'Hyprland-style Dwindle fits new windows into a tree of splits. Tune split ratios, preselect where the next window lands, group tiles into tabs, and take any tile fullscreen and back with one key.',
     kbHref: '/guides/layouts/',
   },
   {
@@ -44,15 +44,15 @@ export const features: Feature[] = [
     title: 'Quake terminal',
     kicker: 'Ghostty built in',
     blurb:
-      'A real terminal — Ghostty’s libghostty rendering inside OmniWM, not a wrapper around another app. One key drops it over any screen with tabs, splits, and an optional glass background — and it sticks: workspaces switch and layouts re-tile beneath it while it stays exactly where you left it.',
+      'Summon a terminal with tabs, splits, and an optional glass background, powered by Ghostty’s libghostty. It fades in at the center by default or slides in from a screen edge. Switch workspaces and retile windows while the terminal stays in place.',
     kbHref: '/features/quake-terminal/',
   },
   {
     id: 'gestures',
     title: 'Trackpad gestures',
-    kicker: 'Two fingers, three, four',
+    kicker: 'Scroll, switch, move, resize',
     blurb:
-      'Swipe with 2, 3, or 4 fingers to drive the Niri strip — Snap to Columns lands you on the nearest column, or switch to Momentum for free inertial glides with rubber-band edges. Opt in to workspace swipe and another gesture flips workspaces on the monitor under your cursor, one switch per swipe.',
+      'Scroll the Niri strip with three or four fingers. Snap to Columns settles on the nearest column, and Momentum glides with rubber-band edges. Opt in to separate gestures for switching workspaces, opening Overview, or moving and resizing tiled windows.',
     kbHref: '/guides/tips/#trackpad-gestures',
   },
   {
@@ -84,7 +84,7 @@ export const features: Feature[] = [
     title: 'Hidden Bar',
     kicker: 'Ice-style, built in',
     blurb:
-      'Tick the apps whose menu-bar icons you never need — they vanish and the bar goes quiet. Right-click the OmniWM icon and a floating panel drops below the workspace bar with live captures of the real items; click one to use its actual menu, and everything re-hides itself seconds later.',
+      'On macOS 27 or later, grant Full Disk Access and choose which menu-bar icons to hide. Right-click or Option-click the OmniWM icon to reveal them in a floating panel. Click an icon to use its menu, then the icons hide again automatically.',
     kbHref: '/features/hidden-bar/',
   },
   {
@@ -113,7 +113,7 @@ export interface ToggleTile {
 }
 
 export const toggleTiles: ToggleTile[] = [
-  { name: 'Borders', detail: 'Colored outline around the focused window', defaultOn: true },
+  { name: 'Borders', detail: 'Focused-window outline with optional gradients and glow', defaultOn: true },
   { name: 'Workspace Bar', detail: 'Per-display clickable workspace island', defaultOn: true },
   { name: 'Keep Awake', detail: 'Blocks idle display sleep', defaultOn: false },
   { name: 'Focus Mouse', detail: 'Focus follows mouse, no click needed', defaultOn: false },
@@ -122,7 +122,8 @@ export const toggleTiles: ToggleTile[] = [
   { name: 'Follow Monitor', detail: 'Follow windows you move to another workspace', defaultOn: false },
   { name: 'Move Edge', detail: 'Move crosses to the adjacent display at a layout edge', defaultOn: false },
   { name: 'Mouse Warp', detail: 'Pointer crosses displays via your routing map', defaultOn: true },
-  { name: 'Hide Menu Icons', detail: 'Conceal menu-bar icons, Ice-style', defaultOn: true, requires: 'macOS 27' },
+  { name: 'Hide Menu Icons', detail: 'Conceal menu-bar icons, Ice-style', defaultOn: true, requires: 'macOS 27+' },
+  { name: 'Dim Inactive', detail: 'Dims other windows so the focused one stands out', defaultOn: false },
 ];
 
 export interface ExtraFeature {
@@ -132,10 +133,12 @@ export interface ExtraFeature {
 }
 
 export const extraFeatures: ExtraFeature[] = [
-  { name: 'Live TOML reload', detail: 'settings.toml re-applies the moment you save it', href: '/config/configuration/' },
+  { name: 'Live settings reload', detail: 'settings.luau re-applies the moment you save it', href: '/config/configuration/' },
   { name: 'Hyper key', detail: 'One held key or mouse button becomes ⌃⌥⇧⌘', href: '/guides/keyboard-shortcuts/' },
   { name: 'Clipboard history', detail: 'Local, deduplicated history inside the palette', href: '/features/command-palette/' },
   { name: 'App rules', detail: 'Route apps to workspaces, float them, size them', href: '/features/app-rules/' },
   { name: 'Native tabs', detail: 'macOS window tabs, fully managed' },
-  { name: 'IPC & CLI', detail: 'Script everything with omniwmctl', href: '/reference/cli/overview/' },
+  { name: 'OmniShell', detail: 'Build bars, widgets and apps in Luau', href: '/features/luau-shell/' },
+  { name: 'OmniFlex', detail: 'Define shortcuts, commands and event handlers', href: '/config/init-luau/' },
+  { name: 'IPC & CLI', detail: 'Control windows and workspaces with omniwmctl', href: '/reference/cli/overview/' },
 ];

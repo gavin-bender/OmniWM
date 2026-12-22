@@ -12,14 +12,16 @@ extension WorkspaceSwipePresentation {
         from predecessor: Flight, into preparation: Preparation, toward destination: Workspace,
         using preview: WorkspaceSwipePreview
     ) -> Bool? {
-        guard preview.replace(
-            source: preparation.source.items,
-            destination: destination.items,
-            monitor: preparation.monitor,
-            workingFrame: preparation.frame,
-            sourceImmersive: preparation.source.immersive,
-            destinationImmersive: destination.immersive
-        ) else {
+        guard predecessor.preparation.frame == preparation.frame,
+              preview.replace(
+                  source: preparation.source.items,
+                  destination: destination.items,
+                  monitor: preparation.monitor,
+                  workingFrame: preparation.frame,
+                  sourceImmersive: preparation.source.immersive,
+                  destinationImmersive: destination.immersive
+              )
+        else {
             return fallBackWithoutAnimation(from: predecessor)
         }
         if !predecessor.committing { commit(predecessor) }
@@ -34,11 +36,13 @@ extension WorkspaceSwipePresentation {
               let preview = previews[preparation.monitor.id],
               let next = makePreparation(monitorId: preparation.monitor.id, chainedSource: flight.destination)
         else { return }
+        let forward = flight.visualSign > 0 ? next.next : next.previous
+        let reverse = flight.visualSign > 0 ? next.previous : next.next
         preview.prefetch(
             shown: preparation.source.items + flight.destination.items,
-            upcoming: (next.previous?.items ?? []) + (next.next?.items ?? []),
-            monitor: preparation.monitor,
-            workingFrame: preparation.frame
+            upcoming: (forward?.items ?? []) + (reverse?.items ?? []),
+            monitor: next.monitor,
+            workingFrame: next.frame
         )
     }
 

@@ -85,7 +85,6 @@ final class WindowSwitcherStageCard: NSView {
         toolTip = item.title
     }
 
-    @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
     private func addCaption(showWorkspace: Bool, palette: WindowSwitcherPalette) {

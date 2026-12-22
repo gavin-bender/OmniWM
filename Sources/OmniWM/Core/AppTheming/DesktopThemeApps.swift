@@ -337,7 +337,6 @@ final class DesktopThemeApps {
         var job = AppThemeJob(
             palette: selection.palette,
             dark: selection.dark,
-            appearanceChanged: true,
             targets: [target]
         )
         job.takeOver = approvals
@@ -636,7 +635,7 @@ final class DesktopThemeApps {
         else {
             return nil
         }
-        let preview = AppThemePreview(engine: fileEngine, values: .init(), dark: selection.dark) { selection.palette }
+        let preview = AppThemePreview(engine: fileEngine, dark: selection.dark) { selection.palette }
         let changes = try preview.changes(for: target, onlyExisting: true).filter { paths.contains($0.display) }
         guard !changes.isEmpty else { return nil }
         let approvals = Dictionary(uniqueKeysWithValues: changes.compactMap { change in

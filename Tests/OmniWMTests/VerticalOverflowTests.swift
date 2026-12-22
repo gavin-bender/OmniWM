@@ -267,11 +267,11 @@ final class VerticalOverflowTests: XCTestCase {
             time: 0, hiddenPlacementMonitor: portrait, hiddenPlacementMonitors: [portrait, laptop]
         )
         let viewport = NiriLayoutViewport(
-            area: area, orientation: orientation, workspaceOffset: 0, viewPositions: [0], revealMargin: 0
+            area: area, orientation: orientation, workspaceOffset: 0, revealMargin: 0
         )
         let pass = NiriColumnLayoutPass(
             context: context, viewport: viewport, activeIndex: isActive ? 1 : 0,
-            viewPosition: 0, selectedNodeId: nil, settledContentFrame: nil
+            viewPosition: 0, selectedNodeId: nil, isSettled: false, tuckContentFrame: nil
         )
         var result = LayoutResult(frames: [:], hiddenHandles: [:])
         engine.layoutProjectedColumn(
@@ -293,7 +293,7 @@ final class VerticalOverflowTests: XCTestCase {
                 workingFrame: workingFrame,
                 viewFrame: portrait.frame, scale: 1
             ),
-            orientation: .vertical, workspaceOffset: 0, viewPositions: samples,
+            orientation: .vertical, workspaceOffset: 0, settledViewPosition: samples.count > 1 ? samples.first : nil,
             revealMargin: portrait.frame.height - workingFrame.height
         ).columnVisibility(
             for: NiriPreparedLayoutColumn(span: workingFrame.height, renderOffset: .zero, position: position),

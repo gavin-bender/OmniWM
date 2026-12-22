@@ -124,7 +124,7 @@ final class WorkspaceMoveIPCIntegrationTests: XCTestCase {
         let workspace = fixture.sourceWorkspaceId
         _ = manager.setInteractionMonitor(fixture.left.id)
         controller.motionPolicy.animationsEnabled = false
-        XCTAssertTrue(controller.commandHandler.setWorkspaceLayout(.tabbed))
+        XCTAssertEqual(controller.commandHandler.setWorkspaceLayout(.tabbed), .executed)
         controller.enableDwindleLayout()
         let engine = try XCTUnwrap(controller.dwindleEngine)
         let tokens = (1...3).map { WindowToken(pid: 94_510, windowId: $0) }

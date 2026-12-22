@@ -23,7 +23,10 @@ extension ShellDesktopEditor {
     }
 
     func inherited(for monitor: Monitor) -> ResolvedBarSettings {
-        barSettings.resolved(for: monitor, includingProfileMonitor: false)
+        settings.workspaceBar.isolated(profileOverride: barOverride).resolved(
+            for: monitor,
+            includingProfileMonitor: false
+        )
     }
 
     func monitorSettings(for monitor: Monitor) -> MonitorBarSettings {
@@ -32,18 +35,64 @@ extension ShellDesktopEditor {
     }
 
     func schema(for widget: String) -> ShellRootSettings? {
-        snapshot?.schemas[widget]
+        snapshot?.schemas[widget] ?? snapshot?.schemas[ShellSlotID.base(widget)]
+    }
+
+    func componentOptions(for widget: String) -> [String: ShellComponentOption]? {
+        let base = ShellSlotID.base(widget)
+        guard let options = schema(for: widget)?.options, !options.isEmpty,
+              layout?.widgets.contains(where: { $0.name == base && $0.isBarComponent }) == true
+        else { return nil }
+        return options
     }
 
     func values(for widget: String) -> [String: ShellComponentValue] {
         snapshot.map { ShellWidgetSettingsModel.values(widget: widget, config: $0.config) } ?? [:]
     }
 
+    func displayTitle(for widget: String) -> String {
+        let configured = values(for: widget)
+        if case let .string(label)? = configured["label"] {
+            let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        if ShellSlotID.base(widget) == "status-item",
+           case let .string(bundle)? = configured["bundleID"]
+        {
+            let trimmed = bundle.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                let name = StatusItemBridgeController.appName(for: trimmed)
+                if case let .number(raw)? = configured["ordinal"], let ordinal = Int(exactly: raw.rounded(.down)),
+                   ordinal > 0, ordinal < Int.max
+                {
+                    return "\(name) #\(ordinal + 1)"
+                }
+                return name
+            }
+        }
+        return ShellBarLayout.title(of: widget)
+    }
+
+    @discardableResult
+    func addStatusItem(_ item: DiscoveredStatusItem, to lane: ShellLane) async -> Bool {
+        var options: [String: ShellComponentValue] = [
+            "bundleID": .string(item.key.bundleID),
+            "ordinal": .number(Double(item.key.ordinal)),
+            "display": .string("themed")
+        ]
+        if !item.identifier.isEmpty {
+            options["identifier"] = .string(item.identifier)
+        }
+        let hint = item.key.ordinal > 0 ? "\(item.appName)-\(item.key.ordinal + 1)" : item.appName
+        return await addConfiguredSlot(base: "status-item", hint: hint, options: options, to: lane) != nil
+    }
+
     func status(for widget: String) -> (state: String, error: String?)? {
-        guard scope == .active, let report = controller.workspaceBarManager.shellHost?.widgetReport,
-              report.profile == selectedStyle, let entry = report.widgets.first(where: { $0.name == widget })
+        guard scope == .active, let host = controller.workspaceBarManager.shellHost,
+              host.config.profile == selectedStyle, let entry = host.widgets[widget]
         else { return nil }
-        return (entry.state, entry.error)
+        let status = entry.runtimeStatus
+        return (status.state.rawValue, status.error)
     }
 
     func barTarget(_ key: String, table: String = "workspaceBar") -> ShellSettingsWriteQueue.Target {
@@ -79,6 +128,11 @@ extension ShellDesktopEditor {
         perform { [configuration] in try await configuration.reset(table: table, profile: profile) }
     }
 
+    func resetWidgetOptions(_ widget: String) {
+        let profile = selectedStyle
+        perform { [configuration] in try await configuration.resetWidgetOptions(widget: widget, profile: profile) }
+    }
+
     func setDisplay<Value: Sendable>(
         _ monitor: Monitor, key: String, value: Value, continuous: Bool = false,
         apply: @escaping @MainActor (inout MonitorBarSettings, Value) -> Void
@@ -95,6 +149,20 @@ extension ShellDesktopEditor {
     func resetDisplay(_ monitor: Monitor) {
         let profile = selectedStyle
         perform { [configuration] in try await configuration.updateMonitor(monitor, profile: profile, change: nil) }
+    }
+
+    func resetSavedDisplay(_ row: MonitorBarSettings, key: String?, profile: String) {
+        perform { [configuration] in try await configuration.resetSavedMonitor(row, key: key, profile: profile) }
+    }
+
+    func resetSharedDisplay(_ target: MonitorOverrideTarget, change: ((inout MonitorBarSettings) -> Void)?) {
+        guard var row = target.settings(in: settings.workspaceBar.monitorOverrides) else { return }
+        change?(&row)
+        target.store(
+            change == nil || row.overriddenKeys.isEmpty ? nil : row,
+            in: &settings.workspaceBar.monitorOverrides
+        )
+        controller.updateWorkspaceBarSettings()
     }
 
     func setWidget(_ value: ShellComponentValue?, widget: String, key: String, continuous: Bool = false) {
@@ -175,11 +243,40 @@ extension ShellDesktopEditor {
     @discardableResult
     func add(_ name: String, to lane: ShellLane) async -> Bool {
         let profile = selectedStyle
+        var placedName = name
         let added = await run { [configuration] in
-            try await configuration.editBar(profile: profile) { $0.add(name, to: lane) }
+            try await configuration.editBar(profile: profile) { layout in
+                let base = ShellSlotID.base(name)
+                if layout.lane(of: name) != nil, ShellBarLayout.repeatableWidgets.contains(base) {
+                    let existing = Set(layout.leading + layout.center + layout.trailing)
+                    placedName = ShellSlotID.make(base: base, hint: "copy", existing: existing)
+                }
+                layout.add(placedName, to: lane)
+            }
         }
-        if added { focus(name) }
+        if added { focus(placedName) }
         return added
+    }
+
+    @discardableResult
+    func addConfiguredSlot(
+        base: String,
+        hint: String,
+        options: [String: ShellComponentValue],
+        to lane: ShellLane
+    ) async -> String? {
+        let profile = selectedStyle
+        var created: String?
+        let added = await run { [configuration] in
+            created = try await configuration.addConfiguredSlot(
+                base: base, hint: hint, options: options, to: lane, profile: profile
+            )
+        }
+        if added, let created {
+            focus(created)
+            return created
+        }
+        return nil
     }
 
     func remove(_ name: String) {
@@ -241,13 +338,15 @@ extension ShellDesktopEditor {
     @discardableResult
     func run(_ operation: @escaping @MainActor () async throws -> Void) async -> Bool {
         guard await writes.drain() else {
-            problem = String(localized: "A change could not be saved. Retry or discard it first.")
+            problem = "A change could not be saved. Retry or discard it first."
             return false
         }
         do {
             try await operation()
             await reload()
             return true
+        } catch is CancellationError {
+            return false
         } catch {
             problem = error.localizedDescription
             return false

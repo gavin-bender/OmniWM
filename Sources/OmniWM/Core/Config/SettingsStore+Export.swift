@@ -3,7 +3,7 @@
 
 extension SettingsStore {
     func toExport() -> SettingsExport {
-        SettingsExport(
+        var export = SettingsExport(
             hotkeysEnabled: hotkeysEnabled,
             focus: focus.export(),
             mouseWarp: pointer.export(),
@@ -17,13 +17,12 @@ extension SettingsStore {
             overview: overview.export(),
             windowSwitcher: windowSwitcher.export(),
             keyboardModes: keyboardModes.export(),
-            workspaceAutoBackAndForth: workspaces.autoBackAndForth,
             hotkeyBindings: hotkeyBindings,
             systemHyperTrigger: systemHyperTrigger,
             hyperKeyModifiers: hyperKeyModifiers,
             workspaceBar: workspaceBar.export(),
             island: island.export(),
-            scratchpads: SettingsExport.Scratchpads(labels: scratchpadLabels),
+            scratchpads: SettingsExport.Scratchpads(labels: scratchpadLabels, autoHide: scratchpadAutoHide),
             monitorBarSettings: workspaceBar.monitorOverrides,
             appRules: appRules,
             monitorOrientationSettings: monitors.orientationOverrides,
@@ -31,6 +30,7 @@ extension SettingsStore {
             dwindle: dwindle.export(),
             monitorDwindleSettings: dwindle.monitorOverrides,
             monitorGapSettings: gaps.monitorOverrides.filter(\.hasOverrides),
+            monitorBorderSettings: borders.monitorOverrides,
             preventSleepEnabled: preventSleepEnabled,
             updateChecksEnabled: updateChecksEnabled,
             ipcEnabled: ipcEnabled,
@@ -44,15 +44,54 @@ extension SettingsStore {
             slideWorkspaceSwitchesFromMenuBar: slideWorkspaceSwitchesFromMenuBar,
             captureFreeWorkspaceSwipes: captureFreeWorkspaceSwipes,
             pausePalettePasteDuringSecureInput: pausePalettePasteDuringSecureInput,
-            language: language,
+            showSecureInputExplanation: showSecureInputExplanation,
             launcher: launcher,
             commandPalette: commandPalette.export(),
             clipboard: clipboard.export(),
             quakeTerminal: quakeTerminal.export(),
             appTheming: appTheming.export(),
-            tabRailAppIcons: tabRailAppIcons,
-            tabbedBar: tabbedBar,
             shellPermissions: shellPermissions.export()
         )
+        workspaces.exportBehavior(into: &export)
+        exportWindowBehavior(into: &export)
+        return export
+    }
+
+    private func exportWindowBehavior(into export: inout SettingsExport) {
+        export.tabbedBar = tabbedBar
+        export.tabRailAppIcons = tabRailAppIcons
+        export.tabRailMode = tabRailMode
+        export.tileSettingsWindow = tileSettingsWindow
+        export.workspaceSlideDirection = workspaceSlideDirection
+    }
+
+    func applyServiceSettings(_ export: SettingsExport) {
+        preventSleepEnabled = export.preventSleepEnabled
+        updateChecksEnabled = export.updateChecksEnabled
+        tileSettingsWindow = export.tileSettingsWindow
+        ipcEnabled = export.ipcEnabled
+        gestures.apply(export.gestures)
+        statusBar.apply(export.statusBar)
+        statusMenu.apply(export.statusMenu)
+        hiddenBar.apply(export.hiddenBar)
+        animationsEnabled = export.animationsEnabled
+        animationSpeed = export.animationSpeed
+        slideWorkspaceSwitches = export.slideWorkspaceSwitches
+        slideWorkspaceSwitchesFromMenuBar = export.slideWorkspaceSwitchesFromMenuBar
+        captureFreeWorkspaceSwipes = export.captureFreeWorkspaceSwipes
+        workspaceSlideDirection = export.workspaceSlideDirection
+        pausePalettePasteDuringSecureInput = export.pausePalettePasteDuringSecureInput
+        showSecureInputExplanation = export.showSecureInputExplanation
+        clipboard.apply(export.clipboard)
+        launcher = export.launcher
+        commandPalette.apply(export.commandPalette)
+
+        quakeTerminal.apply(export.quakeTerminal, baseline: SettingsStore.defaultExport.quakeTerminal)
+
+        tabbedBar = export.tabbedBar
+        tabRailAppIcons = export.tabRailAppIcons
+        tabRailMode = export.tabRailMode
+        shellPermissions.apply(export.shellPermissions)
+        appTheming.apply(export.appTheming)
     }
 }

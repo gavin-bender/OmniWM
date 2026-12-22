@@ -37,7 +37,58 @@ final class WorkspaceBarHostingView: NSHostingView<WorkspaceBarView> {
         if let event = NSApp.currentEvent, event.type == .leftMouseDown,
            event.modifierFlags.contains(.command), panel?.widgetProfile?() != nil,
            slot(at: convert(point, from: superview)) != nil { return self }
-        return super.hitTest(point)
+        return hitTestResizingWidget(point)
+    }
+
+    private var resizingWidgets: [ShellSurfaceView] = []
+
+    func trackResize(of view: ShellSurfaceView) {
+        resizingWidgets.append(view)
+    }
+
+    func endResize(of view: ShellSurfaceView) {
+        resizingWidgets.removeAll { $0 === view }
+    }
+
+    private func hitTestResizingWidget(_ point: NSPoint) -> NSView? {
+        guard let recent = resizingWidgets.last, bounds.contains(convert(point, from: superview)) else {
+            return super.hitTest(point)
+        }
+        if recent.subviews.isEmpty, isFrontmost(recent), hits(recent, at: point) { return recent }
+        let hit = super.hitTest(point)
+        guard !resizingWidgets.isEmpty, hit == nil || hit === self || hit is ShellSurfaceView else { return hit }
+        var target = hit as? ShellSurfaceView
+        for index in resizingWidgets.indices.reversed() {
+            let view = resizingWidgets[index]
+            guard view !== target, hits(view, at: point) else { continue }
+            if let target, !above(view, target) { continue }
+            target = view
+        }
+        return target ?? hit
+    }
+
+    private func hits(_ view: ShellSurfaceView, at point: NSPoint) -> Bool {
+        guard let clip = view.superview, !clip.clipsToBounds, !view.isHiddenOrHasHiddenAncestor else { return false }
+        return view.hitsResizingWidget(at: view.convert(point, from: superview))
+    }
+
+    private func isFrontmost(_ view: NSView) -> Bool {
+        var child = view
+        while let parent = child.superview {
+            guard parent.subviews.last === child else { return false }
+            if parent === self { return true }
+            child = parent
+        }
+        return false
+    }
+
+    private func above(_ candidate: NSView, _ other: NSView) -> Bool {
+        guard let parent = candidate.ancestorShared(with: other) else { return false }
+        for child in parent.subviews.reversed() {
+            if candidate.isDescendant(of: child) { return true }
+            if other.isDescendant(of: child) { return false }
+        }
+        return false
     }
 
     override func mouseDown(with event: NSEvent) {

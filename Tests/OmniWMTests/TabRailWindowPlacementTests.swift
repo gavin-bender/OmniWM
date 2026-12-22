@@ -78,6 +78,29 @@ final class TabRailWindowPlacementTests: XCTestCase {
         )
     }
 
+    func testAnimatedRailFollowsTheWholePointMovementOfAnOddHeightAppWindow() {
+        let rail = makeRail()
+        defer { rail.close() }
+        var oddTile = tile
+        oddTile.size.height += 1
+        rail.update(info: info(tile: oddTile), forceOrdering: false)
+        let initialFrame = rail.appliedFrame
+        let initialMoves = rail.moves.count
+        let halfPoint: CGFloat = 0.5
+        XCTAssertEqual(oddTile.midY - initialFrame.midY, halfPoint)
+
+        let higher = oddTile.offsetBy(dx: 0, dy: halfPoint)
+        rail.updateAnimationGeometry(.init(key: key, tileFrame: higher, visibleTileFrame: higher))
+        XCTAssertEqual(rail.appliedFrame, initialFrame)
+        XCTAssertEqual(rail.moves.count, initialMoves)
+
+        let lower = oddTile.offsetBy(dx: 0, dy: -halfPoint)
+        rail.updateAnimationGeometry(.init(key: key, tileFrame: lower, visibleTileFrame: lower))
+        let travel = lower.minY.rounded(.down) - oddTile.minY
+        XCTAssertEqual(rail.appliedFrame, initialFrame.offsetBy(dx: 0, dy: travel))
+        XCTAssertEqual(rail.moves.count, initialMoves + 1)
+    }
+
     func testVisibleRailOrdersDirectlyAgainstItsTargetWithoutAppKit() {
         let rail = makeRail()
         defer { rail.close() }
@@ -105,6 +128,21 @@ final class TabRailWindowPlacementTests: XCTestCase {
         rail.update(info: info(activeWindowId: other), forceOrdering: false)
 
         XCTAssertEqual(rail.directOrders, [ring, UInt32(other)])
+    }
+
+    func testCoveredRailOnlyUsesTheRingWhenItIsStillAboveTheApplication() {
+        let rail = makeRail()
+        defer { rail.close() }
+        let target = UInt32(windowId)
+        let ring = target + 1
+        rail.ringOrderedAbove = { _ in ring }
+        rail.update(info: info(activeWindowId: windowId), forceOrdering: false)
+        rail.directOrders.removeAll()
+
+        rail.restoreOrdering(coveredRing: ring)
+        rail.restoreOrdering(coveredRing: nil)
+
+        XCTAssertEqual(rail.directOrders, [target, ring])
     }
 
     func testRailOrdersAgainstThePictureStandingInForItsWindow() {
@@ -166,19 +204,27 @@ final class TabRailWindowPlacementTests: XCTestCase {
     func testRailStraddlingADisplayEdgeStaysOutOfAppKit() throws {
         let rail = makeRail()
         defer { rail.close() }
-        let display = try XCTUnwrap(NSScreen.screens.first).frame
-        rail.update(info: info(activeWindowId: windowId), forceOrdering: false)
-        let moved = tile.offsetBy(dx: tile.width, dy: 0)
+        let displays = NSScreen.screens.map(\.frame)
+        let display = try XCTUnwrap(displays.min(by: { $0.minX < $1.minX }))
+        let startingTile = tile.offsetBy(dx: display.midX - tile.minX, dy: display.midY - tile.midY)
+        rail.update(info: info(tile: startingTile, activeWindowId: windowId), forceOrdering: false)
+        let moved = startingTile.offsetBy(dx: display.width / 4, dy: 0)
         rail.updateAnimationGeometry(TabRailGeometryCommand(key: key, tileFrame: moved, visibleTileFrame: moved))
         let writes = rail.frameWrites
         let moves = rail.moves
-        var atEdge = tile
+        var atEdge = startingTile
         atEdge.origin.x = display.minX
+        atEdge.origin.y = atEdge.minY.rounded(.down) + 0.5
 
         rail.update(info: info(tile: atEdge, activeWindowId: windowId), forceOrdering: false)
 
-        let frame = TabRailPlacement.frame(for: atEdge, tabCount: 2, style: .compact)
-        XCTAssertFalse(display.contains(frame.center))
+        let nearby = atEdge.offsetBy(dx: 0, dy: 0.25)
+        rail.update(info: info(tile: nearby, activeWindowId: windowId), forceOrdering: false)
+
+        var frame = TabRailPlacement.frame(for: atEdge, tabCount: 2, style: .compact)
+        frame.origin.y.round(.down)
+        XCTAssertTrue(display.intersects(frame))
+        XCTAssertFalse(displays.contains { $0.contains(frame.center) })
         XCTAssertEqual(rail.frameWrites, writes)
         XCTAssertEqual(rail.moves, moves + [frame])
     }

@@ -73,9 +73,11 @@ extension WMController {
 
     private func updateAppThemeService(reloadsEnabledApps: Bool) {
         guard settings.appTheming.values.anyEnabled else {
+            let wasEnabled = appThemeService != nil
             appThemeService?.stop()
             appThemeService = nil
             pendingAppThemeApprovals = []
+            if wasEnabled { workspaceBarManager.stopShellThemeObservationIfUnused() }
             return
         }
         guard appThemeService == nil else { return }
@@ -96,7 +98,6 @@ extension WMController {
         let values = settings.appTheming.values
         return AppThemePreview(
             engine: appThemeEngine,
-            values: values,
             dark: AppThemeService.liveSystemIsDark()
         ) { [weak self] in
             self

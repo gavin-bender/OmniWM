@@ -3,6 +3,7 @@
 
 import AppKit
 @testable import OmniWM
+import OmniWMAutomation
 import OmniWMIPC
 import SwiftUI
 import XCTest
@@ -14,8 +15,7 @@ final class WorkspaceBarManagerTests: XCTestCase {
 
     override func setUp() async throws {
         try await super.setUp()
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let root = TestTemporaryDirectory.make()
         let settings = SettingsStore(
             persistence: SettingsFilePersistence(
                 directory: root.appendingPathComponent("config", isDirectory: true),
@@ -30,8 +30,8 @@ final class WorkspaceBarManagerTests: XCTestCase {
         )
         let shell = root.appendingPathComponent("config/shell", isDirectory: true)
         try FileManager.default.createDirectory(at: shell, withIntermediateDirectories: true)
-        try Data("profiles.default.leading = []\nprofiles.default.center = []\nprofiles.default.trailing = []\n".utf8)
-            .write(to: shell.appendingPathComponent("shell.toml"))
+        try Data("return { profiles = { default = { leading = {}, center = {}, trailing = {} } } }\n".utf8)
+            .write(to: shell.appendingPathComponent("shell.luau"))
         controller = WMController(settings: settings)
     }
 
@@ -68,6 +68,131 @@ final class WorkspaceBarManagerTests: XCTestCase {
         XCTAssertEqual(menu.preference, false)
     }
 
+    func testFillBarTakesTheMenuBarAppearanceInsteadOfTheAppAppearance() throws {
+        try Data(
+            """
+            return {
+                profiles = {
+                    default = {
+                        leading = {},
+                        center = {},
+                        trailing = {},
+                        workspaceBar = { fullWidth = false, notchMode = "fillLeftOfNotch" },
+                    },
+                },
+            }
+
+            """
+            .utf8
+        )
+        .write(
+            to: controller.settings.settingsFileURL.deletingLastPathComponent()
+                .appendingPathComponent("shell/shell.luau")
+        )
+        let manager = makeManager()
+        defer { manager.cleanup() }
+
+        manager.menuBarIsDark = true
+        manager.apply([barSurface(itemCount: 1)])
+        let fill = controller.settings.workspaceBar.resolved(for: monitor)
+        XCTAssertEqual(fill.notchMode, .fillLeftOfNotch)
+        let panel = try XCTUnwrap(manager.barsByMonitor[monitor.id]?.primary.panel)
+        XCTAssertEqual(panel.appearance?.name, .darkAqua)
+        XCTAssertTrue(manager.usesDarkPalette(fill, on: monitor))
+
+        manager.menuBarIsDark = false
+        manager.refreshMenuBarAppearance()
+        XCTAssertEqual(panel.appearance, NSApplication.shared.appearance)
+        XCTAssertFalse(manager.usesDarkPalette(fill, on: monitor))
+    }
+
+    func testOnlyBarsDrawnOnTheVisibleMenuBarTakeItsAppearance() {
+        let previous = NSApplication.shared.appearance
+        NSApplication.shared.appearance = NSAppearance(named: .aqua)
+        defer { NSApplication.shared.appearance = previous }
+        let manager = makeManager()
+        defer { manager.cleanup() }
+        manager.menuBarIsDark = true
+        let bar = controller.settings.workspaceBar
+        func appearance(on monitor: Monitor) -> NSAppearance.Name? {
+            manager.barAppearance(for: bar.resolved(for: monitor), on: monitor)?.name
+        }
+        let external = Monitor(
+            id: .init(displayId: 92_202), displayId: 92_202,
+            frame: CGRect(x: 0, y: 0, width: 3440, height: 1440),
+            visibleFrame: CGRect(x: 0, y: 0, width: 3440, height: 1410),
+            hasNotch: false, name: "External"
+        )
+
+        bar.position = .overlappingMenuBar
+        bar.fullWidth = false
+        bar.notchMode = .off
+        XCTAssertEqual(appearance(on: external), .darkAqua)
+
+        bar.notchMode = .moveBelowMenuBar
+        XCTAssertEqual(appearance(on: external), .darkAqua)
+        XCTAssertEqual(appearance(on: notchedMonitor), .aqua)
+
+        bar.fullWidth = true
+        XCTAssertEqual(appearance(on: external), .aqua)
+
+        bar.fullWidth = false
+        for position in [WorkspaceBarPosition.belowMenuBar, .bottom, .left, .right] {
+            bar.position = position
+            XCTAssertEqual(appearance(on: external), .aqua, "\(position)")
+        }
+
+        bar.position = .overlappingMenuBar
+        manager.menuBarIsDark = false
+        XCTAssertEqual(appearance(on: external), .aqua)
+    }
+
+    func testFillBarWithACustomWidthStepsAsideOnlyForItemsOverThatWidth() {
+        controller.settings.workspaceBar.notchMode = .fillLeftOfNotch
+        let watcher = NativeMenuBarOverflowWatcher()
+        controller.workspaceBarManager.menuBarOverflow = watcher
+        let bar = ScreenCoordinateSpace.toWindowServer(rect: automaticFillFrame)
+        let custom = bar.width / 2
+        let itemWidth = (bar.width - custom) / 4
+        func item(at offset: CGFloat) -> CGRect {
+            CGRect(x: bar.minX + offset, y: bar.minY, width: itemWidth, height: bar.height)
+        }
+        controller.settings.workspaceBar.fillLeftOfNotchWidth = .points(Double(custom))
+
+        watcher.overflow = NativeMenuBarOverflow(itemFrames: [item(at: custom + itemWidth)])
+        XCTAssertTrue(controller.isWorkspaceBarVisible(on: monitor))
+        controller.settings.workspaceBar.fillLeftOfNotchWidth = .auto
+        XCTAssertFalse(controller.isWorkspaceBarVisible(on: monitor))
+
+        controller.settings.workspaceBar.fillLeftOfNotchWidth = .points(Double(custom))
+        watcher.overflow = NativeMenuBarOverflow(itemFrames: [item(at: custom - 2 * itemWidth)])
+        XCTAssertFalse(controller.isWorkspaceBarVisible(on: monitor))
+    }
+
+    func testFillBarStepsAsideWhileNativeMenuBarItemsExpandOverIt() {
+        controller.settings.workspaceBar.notchMode = .fillLeftOfNotch
+        let watcher = NativeMenuBarOverflowWatcher()
+        controller.workspaceBarManager.menuBarOverflow = watcher
+        let fill = controller.settings.workspaceBar.resolved(for: monitor)
+        let bar = ScreenCoordinateSpace.toWindowServer(
+            rect: WorkspaceBarGeometry.resolve(monitor: monitor, resolved: fill, isVisible: true)
+                .frame(fittingLength: 0, monitor: monitor, resolved: fill)
+        )
+        XCTAssertTrue(controller.isWorkspaceBarVisible(on: monitor))
+
+        watcher.overflow = NativeMenuBarOverflow(itemFrames: [bar.offsetBy(dx: bar.width + 40, dy: 0)])
+        XCTAssertTrue(controller.isWorkspaceBarVisible(on: monitor))
+
+        watcher.overflow = NativeMenuBarOverflow(
+            itemFrames: [CGRect(x: bar.maxX - 60, y: bar.minY, width: 32, height: bar.height)]
+        )
+        XCTAssertFalse(controller.isWorkspaceBarVisible(on: monitor))
+        XCTAssertTrue(controller.isWorkspaceBarConfiguredVisible(on: monitor, resolved: fill))
+
+        controller.settings.workspaceBar.notchMode = .off
+        XCTAssertTrue(controller.isWorkspaceBarVisible(on: monitor))
+    }
+
     func testPrimaryBarFrameChangesWithContent() async throws {
         executionTimeAllowance = failureBound
         let widget = controller.settings.settingsFileURL.deletingLastPathComponent()
@@ -76,11 +201,25 @@ final class WorkspaceBarManagerTests: XCTestCase {
         try Data("function render(ctx) return ui.box{ w = 10 * #ctx.data.bar.workspaces, h = 10 } end".utf8)
             .write(to: widget.appendingPathComponent("init.luau"))
         try Data(
-            "profiles.default.leading = []\nprofiles.default.center = []\nprofiles.default.trailing = [\"count\"]\n[profiles.default.workspaceBar]\nfullWidth = false\n"
-                .utf8
+            """
+            return {
+                profiles = {
+                    default = {
+                        leading = {},
+                        center = {},
+                        trailing = { "count" },
+                        workspaceBar = { fullWidth = false },
+                    },
+                },
+            }
+
+            """
+            .utf8
         )
-        .write(to: widget.deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("shell.toml"))
+        .write(
+            to: widget.deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("shell.luau")
+        )
         let manager = makeManager()
         defer { manager.cleanup() }
         func width(after bar: DesiredBarSurface, is expected: CGFloat) async throws -> NSRect? {
@@ -336,7 +475,7 @@ final class WorkspaceBarManagerTests: XCTestCase {
         manager.frameApplier = { panel, frame in panel.setFrame(frame, display: false) }
         defer { manager.cleanup() }
         try await manager.shellConfiguration.set(true, key: "fullWidth")
-        try await manager.shellConfiguration.set(WorkspaceBarWindowLevel.normal, key: "windowLevel")
+        try await manager.shellConfiguration.set(WorkspaceBarWindowLevel.status, key: "windowLevel")
         try await manager.shellConfiguration.set(WorkspaceBarPosition.overlappingMenuBar, key: "position")
         let bar = barSurface(itemCount: 1)
         manager.apply([bar])
@@ -355,7 +494,7 @@ final class WorkspaceBarManagerTests: XCTestCase {
         XCTAssertEqual(below.maxY, monitor.frame.maxY - WorkspaceBarGeometry.hiddenMenuBarHeight)
         XCTAssertNotEqual(below, original)
         XCTAssertEqual(panel.frame, below)
-        XCTAssertEqual(panel.level, .normal)
+        XCTAssertEqual(panel.level, .statusBar)
 
         try await manager.shellConfiguration.set(WorkspaceBarPosition.overlappingMenuBar, key: "position")
         manager.apply([bar])
@@ -363,6 +502,44 @@ final class WorkspaceBarManagerTests: XCTestCase {
         XCTAssertEqual(instance.primary.lastAppliedFrame, original)
         XCTAssertEqual(panel.frame, original)
         XCTAssertGreaterThan(panel.level.rawValue, NSWindow.Level.statusBar.rawValue)
+    }
+
+    func testSavingAFillWidthDisplayRowReframesTheExistingPanelOnce() async throws {
+        let manager = makeManager()
+        var writes: [NSRect] = []
+        manager.frameApplier = { panel, frame in
+            writes.append(frame)
+            panel.setFrame(frame, display: false)
+        }
+        defer { manager.cleanup() }
+        try await manager.shellConfiguration.set(false, key: "fullWidth")
+        try await manager.shellConfiguration.set(WorkspaceBarNotchMode.fillLeftOfNotch, key: "notchMode")
+        let bar = barSurface(itemCount: 1)
+        manager.apply([bar])
+        let instance = try XCTUnwrap(manager.barsByMonitor[monitor.id])
+        let panel = instance.primary.panel
+        let automatic = automaticFillFrame
+        XCTAssertEqual(panel.frame, automatic)
+        var narrowed = automatic
+        narrowed.size.width /= 2
+        let custom = WorkspaceBarFillWidth.points(Double(narrowed.width))
+
+        try await manager.shellConfiguration.updateMonitor(monitor) { $0.fillLeftOfNotchWidth = custom }
+        XCTAssertEqual(controller.settings.workspaceBar.resolved(for: monitor).fillLeftOfNotchWidth, custom)
+        writes.removeAll()
+        manager.apply([bar])
+        manager.apply([bar])
+        XCTAssertTrue(manager.barsByMonitor[monitor.id] === instance)
+        XCTAssertTrue(instance.primary.panel === panel)
+        XCTAssertEqual(writes, [narrowed])
+        XCTAssertEqual(panel.frame, narrowed)
+
+        try await manager.shellConfiguration.updateMonitor(monitor) { $0.fillLeftOfNotchWidth = nil }
+        XCTAssertNil(controller.settings.workspaceBar.resolved(for: monitor).fillLeftOfNotchWidth)
+        manager.apply([bar])
+        XCTAssertTrue(instance.primary.panel === panel)
+        XCTAssertEqual(writes, [narrowed, automatic])
+        XCTAssertEqual(panel.frame, automatic)
     }
 
     func testSavingBelowWithVisibleMenusRepairsActualPanelDriftInBothWidthModes() async throws {
@@ -496,14 +673,19 @@ final class WorkspaceBarManagerTests: XCTestCase {
 
     func testFirstApplyAfterTheShellStartsWaitsForBarsProjectedFromItsProfile() throws {
         let shell = controller.settings.settingsFileURL.deletingLastPathComponent()
-            .appendingPathComponent("shell/shell.toml")
+            .appendingPathComponent("shell/shell.luau")
         let profilePosition = WorkspaceBarPosition.left
         try Data("""
-        profiles.default.leading = []
-        profiles.default.center = []
-        profiles.default.trailing = []
-        profiles.default.workspaceBar.position = "\(profilePosition.rawValue)"
-        profiles.default.workspaceBar.fullWidth = true
+        return {
+            profiles = {
+                default = {
+                    leading = {},
+                    center = {},
+                    trailing = {},
+                    workspaceBar = { position = "\(profilePosition.rawValue)", fullWidth = true },
+                },
+            },
+        }
         """.utf8).write(to: shell)
         let manager = makeManager()
         defer { manager.cleanup() }
@@ -907,14 +1089,11 @@ final class WorkspaceBarManagerTests: XCTestCase {
         controller.settings.workspaceBar.height = 44
         let shell = ShellWidgetHost.shellDirectory(in: controller.settings.settingsFileURL.deletingLastPathComponent())
         try Data("""
-        profiles.default.leading = []
-        profiles.default.center = []
-        profiles.default.trailing = []
-        [profiles.default.workspaceBar]
-        fullWidth = true
-        height = 44
-        transparentBackground = true
-        """.utf8).write(to: shell.appendingPathComponent("shell.toml"))
+        return { profiles = { default = {
+            leading = {}, center = {}, trailing = {},
+            workspaceBar = { fullWidth = true, height = 44, transparentBackground = true },
+        } } }
+        """.utf8).write(to: shell.appendingPathComponent("shell.luau"))
         let barManager = makeManager()
         let pointerOutsideBar = CGPoint(x: -100, y: -100)
         controller.currentMouseLocation = { pointerOutsideBar }
@@ -1026,13 +1205,11 @@ final class WorkspaceBarManagerTests: XCTestCase {
         _ = WindowAdmissionTestSupport.track(tiled, in: workspace.id, controller: controller)
         let shell = ShellWidgetHost.shellDirectory(in: controller.settings.settingsFileURL.deletingLastPathComponent())
         try Data("""
-        profiles.default.leading = []
-        profiles.default.center = []
-        profiles.default.trailing = []
-        [profiles.default.workspaceBar]
-        position = "left"
-        fullWidth = false
-        """.utf8).write(to: shell.appendingPathComponent("shell.toml"))
+        return { profiles = { default = {
+            leading = {}, center = {}, trailing = {},
+            workspaceBar = { position = "left", fullWidth = false },
+        } } }
+        """.utf8).write(to: shell.appendingPathComponent("shell.luau"))
         let outside = display.frame.center
         var pointer = outside
         controller.currentMouseLocation = { pointer }
@@ -1093,6 +1270,23 @@ final class WorkspaceBarManagerTests: XCTestCase {
         XCTAssertTrue(panel.isVisible)
         XCTAssertEqual(bar.model.snapshot.orientation, .vertical)
         XCTAssertEqual(controller.workspaceBarPresentation(for: display).position, .left)
+    }
+
+    func testAnAutoHiddenBarIsReportedHiddenToTheShellUntilItIsRevealed() throws {
+        controller.settings.workspaceBar.autoHide = true
+        controller.workspaceManager.applyMonitorConfigurationChange([monitor])
+        let manager = controller.workspaceBarManager
+        manager.setup(controller: controller, settings: controller.settings)
+        defer { manager.cleanup() }
+        var bar = barSurface(itemCount: 1)
+        bar.visible = false
+        bar.retainWhileHidden = true
+        manager.apply([bar])
+        let host = try XCTUnwrap(manager.shellHost)
+        XCTAssertEqual(host.hiddenBars, [monitor.id])
+        bar.visible = true
+        manager.apply([bar])
+        XCTAssertEqual(host.hiddenBars, [])
     }
 
     func testRevealAndFullscreenVisibilityLeaveTheMenuBarHoldAlone() throws {
@@ -1321,6 +1515,25 @@ final class WorkspaceBarManagerTests: XCTestCase {
         XCTAssertFalse(handler.mouseMovesNeeded)
     }
 
+    func testModifierOnlyRevealIgnoresTheEdgeAndHidesOnKeyRelease() throws {
+        let manager = try autoHidingManager { Self.edgePoint }
+        defer { manager.cleanup() }
+        manager.handleAutoHideMouseMoved(at: Self.edgePoint)
+        XCTAssertTrue(manager.isPointerRevealed(on: monitor.id))
+
+        let source = "return { workspaceBar = { autoHide = true, edgeReveal = false, revealModifier = 'control' } }"
+        let config = try SettingsLuauFixture.decode(Data(source.utf8))
+        controller.settings.workspaceBar.applyAppearance(config.workspaceBar, monitorOverrides: [])
+        manager.rebuildAutoHideTargets()
+        manager.handleAutoHideMouseMoved(at: Self.edgePoint)
+        XCTAssertFalse(manager.needsAutoHideMouseMoves)
+        XCTAssertFalse(controller.isWorkspaceBarVisible(on: monitor))
+        controller.setWorkspaceBarRevealHeld(true)
+        XCTAssertTrue(controller.isWorkspaceBarVisible(on: monitor))
+        controller.setWorkspaceBarRevealHeld(false)
+        XCTAssertFalse(controller.isWorkspaceBarVisible(on: monitor))
+    }
+
     func testAutoHideRevealDelayWaitsWhileThePointerRestsAtTheEdge() async throws {
         var pointer = monitor.frame.center
         let manager = try autoHidingManager { pointer }
@@ -1377,7 +1590,7 @@ final class WorkspaceBarManagerTests: XCTestCase {
         let manager = try autoHidingManager { Self.retentionPoint }
         defer { manager.cleanup() }
         controller.settings.workspaceBar.autoHideRevealDelayMilliseconds = 300
-        manager.autoHideTargets[0].isVisible = true
+        manager.autoHideState.setPresentation(at: 0, isVisible: true, isPinned: false)
 
         manager.handleAutoHideMouseMoved(at: Self.retentionPoint)
 
@@ -1529,6 +1742,26 @@ final class WorkspaceBarManagerTests: XCTestCase {
         )
     }
 
+    private var automaticFillFrame: CGRect {
+        XCTAssertEqual(monitor.visibleFrame.maxY, monitor.frame.maxY, "The fixture's menu bar is hidden")
+        let height = WorkspaceBarGeometry.hiddenMenuBarHeight
+        return CGRect(
+            x: monitor.frame.minX,
+            y: monitor.frame.maxY - height,
+            width: monitor.frame.midX - WorkspaceBarGeometry.notchGap - monitor.frame.minX,
+            height: height
+        )
+    }
+
+    private var notchedMonitor: Monitor {
+        Monitor(
+            id: .init(displayId: 92_201), displayId: 92_201,
+            frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 949),
+            hasNotch: true, notchRange: 663.5 ... 848.5, notchHeight: 33, name: "Notched"
+        )
+    }
+
     private var monitor: Monitor {
         Monitor(
             id: .init(displayId: 92_200), displayId: 92_200,
@@ -1580,9 +1813,8 @@ private final class WindowHeightEnforcingView: NSView {
         autoresizingMask = [.width, .height]
     }
 
-    @available(*, unavailable)
     required init?(coder _: NSCoder) {
-        fatalError("init(coder:) is not used")
+        nil
     }
 
     override func layout() {

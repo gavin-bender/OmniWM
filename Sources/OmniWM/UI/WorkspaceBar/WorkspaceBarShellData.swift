@@ -4,6 +4,27 @@
 import AppKit
 import OmniWMIPC
 
+struct ShellBitmapSet {
+    private(set) var live: Set<String> = []
+    private var retired: Set<String> = []
+
+    mutating func replace(with bitmaps: Set<String>) -> Set<String> {
+        let stale = retired.subtracting(bitmaps)
+        retired = live.subtracting(bitmaps)
+        live = bitmaps
+        return stale
+    }
+
+    mutating func publish(_ bitmaps: [String: CGImage], to set: (CGImage?, String) -> Void) {
+        for (id, image) in bitmaps where !live.contains(id) {
+            set(image, id)
+        }
+        for id in replace(with: Set(bitmaps.keys)) {
+            set(nil, id)
+        }
+    }
+}
+
 struct ShellDragState: Equatable {
     var sources: Set<WindowToken> = []
     var highlights: [WorkspaceBarDropHighlight] = []
@@ -32,7 +53,10 @@ extension ShellBarDrag {
 
 extension ShellBarStyle {
     @MainActor
-    init(_ resolved: ResolvedBarSettings, settings: WorkspaceBarSettings, snapshot: WorkspaceBarSnapshot) {
+    init(
+        _ resolved: ResolvedBarSettings, settings: WorkspaceBarSettings, snapshot: WorkspaceBarSnapshot,
+        menuBarHidden: Bool
+    ) {
         let hex = { (color: SettingsColor?) -> String? in
             color.map { color in
                 String(
@@ -70,7 +94,7 @@ extension ShellBarStyle {
             keyboardMode: snapshot.keyboardMode.rawValue,
             previews: settings.resolvedHoverPreviewsEnabled,
             hideInFullscreen: settings.resolvedHideInNativeFullscreen,
-            hidesMenuBar: WorkspaceBarManager.coversAppMenus(resolved)
+            hidesMenuBar: WorkspaceBarManager.coversAppMenus(resolved, menuBarHidden: menuBarHidden)
         )
     }
 }
@@ -86,6 +110,7 @@ extension ShellBarData {
         icons: inout [String: NSImage]
     ) {
         let projection = snapshot.projection
+        layoutWindowTargets = projection.layoutWindowTargets
         self.monitor = monitor.name
         self.monitorId = IPCDisplayRef.identifier(monitor.id)
         self.badges = badges.mode.rawValue
@@ -143,7 +168,8 @@ extension ShellBarData {
             count: window.windowCount,
             hidden: window.hiddenWindowCount,
             badge: badges.label(for: window.bundleId) ?? "",
-            windows: windows
+            windows: windows,
+            column: window.column
         )
     }
 

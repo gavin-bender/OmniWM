@@ -21,15 +21,18 @@ final class AppAXContext {
     let pid: pid_t
     let nsApp: NSRunningApplication
 
-    private let axApp: ThreadGuardedValue<AXUIElement>
+    let axApp: ThreadGuardedValue<AppAXEnhancedUISession>
     private let windows: ThreadGuardedValue<[Int: AXUIElement]>
     private var thread: Thread?
     var axThread: Thread? {
         thread
     }
 
+    let enhancedUIRestore: AppAXEnhancedUIRestore
     let frameDelivery = AppAXFrameDelivery()
+    private var retryRaiseQueue: DispatchQueue?
     private var pendingRetryRaise: PendingRetryRaise?
+    private let retryRaiseBinding = AppAXRetryRaiseBinding()
     private let windowBindingEpoch = LockedGenerationEpoch()
     private let axObserver: ThreadGuardedValue<AXObserver?>
     private let focusedWindowObserver: ThreadGuardedValue<AXObserver?>
@@ -53,7 +56,8 @@ final class AppAXContext {
     init(
         _ nsApp: NSRunningApplication,
         pid: pid_t,
-        _ axApp: ThreadGuardedValue<AXUIElement>,
+        _ axApp: ThreadGuardedValue<AppAXEnhancedUISession>,
+        enhancedUIRestore: AppAXEnhancedUIRestore,
         _ windows: ThreadGuardedValue<[Int: AXUIElement]>,
         _ observer: ThreadGuardedValue<AXObserver?>,
         _ focusedWindowObserver: ThreadGuardedValue<AXObserver?>,
@@ -67,6 +71,7 @@ final class AppAXContext {
         self.nsApp = nsApp
         self.pid = pid
         self.axApp = axApp
+        self.enhancedUIRestore = enhancedUIRestore
         self.windows = windows
         axObserver = observer
         self.focusedWindowObserver = focusedWindowObserver
@@ -113,6 +118,9 @@ final class AppAXContext {
         job: RunLoopJob,
         awaitingSubmittedFocus: @escaping @Sendable () -> Void,
         allowsLayoutHiddenWindow: Bool = false,
+        raiseWindow: @escaping @Sendable (AXUIElement) -> Bool = {
+            performAXAction($0, kAXRaiseAction as CFString, noteKey: "performRaiseFailed") == .success
+        },
         completion: @escaping @MainActor @Sendable () -> Void
     ) -> Bool {
         guard let thread, !job.isCancelled else { return false }
@@ -120,21 +128,19 @@ final class AppAXContext {
         pendingRetryRaise = PendingRetryRaise(
             window: window, job: job, allowsLayoutHiddenWindow: allowsLayoutHiddenWindow, completion: completion
         )
-        let frameWriteSuppression = frameDelivery.retryRaiseSuppression
-        let pid = pid
-        let postedNs = WindowFocusDispatchTrace.retryRaise.isActive ? DispatchTime.now().uptimeNanoseconds : 0
-        thread.runInLoopAsync(job: job) { [weak self, windows, frameWriteSuppression] job in
-            WindowFocusDispatchTrace
-                .traceRetryRaise(pid: pid, windowId: window.windowId, postedNs: postedNs) { waited in
-                    Self.performRetryRaise(
-                        window, windows: windows, suppression: frameWriteSuppression, job: job,
-                        awaitingSubmittedFocus: {
-                            awaitingSubmittedFocus()
-                            waited()
-                        },
-                        allowsLayoutHiddenWindow: allowsLayoutHiddenWindow
-                    )
-                }
+        let queue: DispatchQueue
+        if let retryRaiseQueue {
+            queue = retryRaiseQueue
+        } else {
+            queue = DispatchQueue(label: "OmniWM-AXRetryRaise-\(pid)", qos: .userInitiated)
+            retryRaiseQueue = queue
+        }
+        let suppression = frameDelivery.retryRaiseSuppression
+        AppAXRetryRaiseOperation(
+            window: window, pid: pid, job: job, binding: retryRaiseBinding,
+            isSuppressed: suppression.retryRaiseCheck(for: window.windowId, allowHidden: allowsLayoutHiddenWindow),
+            awaitingSubmittedFocus: awaitingSubmittedFocus, raiseWindow: raiseWindow
+        ).enqueue(on: queue, appThread: thread, windows: windows) { [weak self] in
             scheduleOnMainRunLoop { [weak self] in
                 self?.finishRetryRaise(job: job)
             }
@@ -187,13 +193,6 @@ final class AppAXContext {
         }
     }
 
-    func unsuppressFrameWrites(for windowIds: [Int]) {
-        guard !windowIds.isEmpty else { return }
-        for windowId in windowIds {
-            frameDelivery.unsuppressFrameWrite(for: windowId)
-        }
-    }
-
     func setMacOSAppHidden(_ hidden: Bool, for windowIds: [Int]) {
         frameDelivery.setHardSuppressed(hidden)
         if hidden {
@@ -211,20 +210,6 @@ final class AppAXContext {
             cancelRetryRaise(for: windowId)
         }
         frameDelivery.setWindowNativeSuppressed(suppressed, for: windowId)
-    }
-
-    func makeFrameDrainExecution(drainId: UInt64, lane: AppAXFrameLane) -> AppAXFrameDrainExecution {
-        AppAXFrameDrainExecution(
-            writer: frameDelivery.writer(
-                trace: .init(
-                    context: writeMetricsToken,
-                    bundleId: AXWriteLatencyTrace.shared.isActive ? nsApp.bundleIdentifier : nil,
-                    lane: lane,
-                    drainId: drainId
-                )
-            ),
-            axApp: axApp
-        )
     }
 
     func prepareForStopRestoration() {
@@ -263,7 +248,14 @@ final class AppAXContext {
             axApp: axApp,
             focusedWindowObserver: focusedWindowObserver
         )
-        appThread?.runInLoopAsync { _ in shutdown.perform() }
+        let stopWorker: @Sendable () -> Void = {
+            appThread?.runInLoopAsync { _ in shutdown.perform() }
+        }
+        if let retryRaiseQueue {
+            retryRaiseQueue.async(execute: stopWorker)
+        } else {
+            stopWorker()
+        }
         thread = nil
     }
 }
@@ -281,16 +273,15 @@ extension AppAXContext {
         includedWindowIds: Set<Int>?,
         deadline: TimeInterval
     ) -> AppAXWindowEnumerationOperation {
-        let enumerationCallbackGeneration = callbackGeneration
-        let enumerationBindingGeneration = windowBindingEpoch.current()
-        return AppAXWindowEnumerationOperation(
+        AppAXWindowEnumerationOperation(
             pid: pid,
             axApp: axApp,
             state: windowOperationState,
+            retryRaiseBinding: retryRaiseBinding,
             inspectionContext: inspectionContext,
             includedWindowIds: includedWindowIds,
-            enumerationCallbackGeneration: enumerationCallbackGeneration,
-            enumerationBindingGeneration: enumerationBindingGeneration,
+            enumerationCallbackGeneration: callbackGeneration,
+            enumerationBindingGeneration: windowBindingEpoch.current(),
             deadline: deadline
         )
     }

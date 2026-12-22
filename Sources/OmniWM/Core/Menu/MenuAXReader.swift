@@ -24,11 +24,10 @@ struct MenuAXDeadline {
     }
 }
 
-@MainActor
 struct MenuExtractorEnvironment {
-    var now: @MainActor () -> TimeInterval
-    var readAttribute: @MainActor (AXUIElement, CFString, Float) throws -> Any?
-    var readAttributes: @MainActor (AXUIElement, CFArray, Float) throws -> [Any]
+    var now: () -> TimeInterval
+    var readAttribute: (AXUIElement, CFString, Float) throws -> Any?
+    var readAttributes: (AXUIElement, CFArray, Float) throws -> [Any]
 
     static var live: MenuExtractorEnvironment {
         MenuExtractorEnvironment(
@@ -45,12 +44,12 @@ struct MenuItemSnapshot {
     let submenuRoot: AXUIElement?
 }
 
-@MainActor
 struct MenuAXReader {
-    static let itemAttributeKeys = [
-        "AXTitle", "AXIdentifier", "AXRole", "AXRoleDescription", "AXEnabled",
+    static let paletteAttributeKeys = [
+        "AXTitle", "AXRole", "AXRoleDescription", "AXEnabled",
         "AXMenuItemMarkChar", "AXMenuItemCmdChar", "AXMenuItemCmdModifiers", "AXChildren"
     ]
+    static let itemAttributeKeys = paletteAttributeKeys + ["AXIdentifier"]
 
     private let environment: MenuExtractorEnvironment
     private let submenuTimeout: TimeInterval
@@ -235,7 +234,6 @@ struct MenuAXReader {
     }
 }
 
-@MainActor
 private func readMenuAttribute(
     _ element: AXUIElement,
     _ attribute: CFString,
@@ -249,7 +247,6 @@ private func readMenuAttribute(
     }
 }
 
-@MainActor
 private func readMenuAttributes(
     _ element: AXUIElement,
     _ attributes: CFArray,
@@ -271,7 +268,6 @@ private func readMenuAttributes(
     }
 }
 
-@MainActor
 extension MenuAXReader {
     static func withMessagingTimeout<T>(
         on element: AXUIElement,

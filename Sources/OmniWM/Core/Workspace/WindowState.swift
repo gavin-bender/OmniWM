@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
+import ApplicationServices
 import CoreGraphics
 import Foundation
+
+enum TrackedWindowMode: Equatable, Hashable, Sendable {
+    case tiling
+    case floating
+}
 
 struct ManagedReplacementMetadata: Equatable, Sendable {
     var bundleId: String?
@@ -16,6 +22,7 @@ struct ManagedReplacementMetadata: Equatable, Sendable {
     var frame: CGRect?
     var transientWindowServerEvidence = false
     var degradedWindowServerChildEvidence = false
+    var isModal: Bool?
     var readOnlyAdmissionFrame: CGRect?
 
     func mergingNonNilValues(from overlay: ManagedReplacementMetadata) -> ManagedReplacementMetadata {
@@ -31,8 +38,18 @@ struct ManagedReplacementMetadata: Equatable, Sendable {
             frame: overlay.frame ?? frame,
             transientWindowServerEvidence: transientWindowServerEvidence || overlay.transientWindowServerEvidence,
             degradedWindowServerChildEvidence: degradedWindowServerChildEvidence
-                || overlay.degradedWindowServerChildEvidence
+                || overlay.degradedWindowServerChildEvidence,
+            isModal: overlay.isModal ?? isModal
         )
+    }
+}
+
+extension ManagedReplacementMetadata {
+    private static let utilitySubrole = kAXFloatingWindowSubrole as String
+    private static let systemUtilitySubrole = kAXSystemFloatingWindowSubrole as String
+
+    var isUtilityWindow: Bool {
+        subrole == Self.utilitySubrole || subrole == Self.systemUtilitySubrole
     }
 }
 
@@ -84,16 +101,6 @@ struct HiddenState: Equatable {
             return true
         }
         return false
-    }
-
-    var restoresViaFloatingState: Bool {
-        switch reason {
-        case .workspaceInactive,
-             .scratchpad:
-            true
-        case .layoutTransient:
-            false
-        }
     }
 
     init(
@@ -180,6 +187,7 @@ extension HostedWindowMetadata {
 enum WindowTarget: Equatable, Sendable {
     case external(AXWindowRef)
     case hosted(HostedWindowMetadata)
+    case steamUpdater
 
     var axRef: AXWindowRef? {
         guard case let .external(reference) = self else { return nil }
@@ -214,6 +222,7 @@ struct WindowState: Equatable {
     var lifetimeAuthority: ManagedWindowLifetimeAuthority
     var hiddenState: HiddenState?
     var layoutReason: LayoutReason = .standard
+    let admission: UInt64
 
     var pid: pid_t {
         token.pid
@@ -253,10 +262,12 @@ struct WindowState: Equatable {
         managedReplacementMetadata: ManagedReplacementMetadata?,
         ruleEffects: ManagedWindowRuleEffects,
         admissionHints: ManagedWindowAdmissionHints,
-        lifetimeAuthority: ManagedWindowLifetimeAuthority = .axTopLevelInventory
+        lifetimeAuthority: ManagedWindowLifetimeAuthority = .axTopLevelInventory,
+        admission: UInt64 = 0
     ) {
         self.token = token
         self.target = target
+        self.admission = admission
         self.workspaceId = workspaceId
         self.mode = mode
         lifecyclePhase = mode == .floating ? .floating : .tiled
@@ -273,5 +284,11 @@ struct WindowState: Equatable {
         self.ruleEffects = ruleEffects
         self.admissionHints = admissionHints
         self.lifetimeAuthority = lifetimeAuthority
+    }
+}
+
+extension WindowState {
+    func isModelVisible(workspaceShown: Bool, appHidden: Bool) -> Bool {
+        workspaceShown && hiddenState == nil && !appHidden && !observedState.isNativeSuppressed
     }
 }

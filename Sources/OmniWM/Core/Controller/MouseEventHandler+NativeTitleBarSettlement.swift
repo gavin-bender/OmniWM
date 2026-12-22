@@ -4,6 +4,12 @@
 import AppKit
 import Foundation
 
+extension MouseInputState.NativeTitleBarDrag {
+    fileprivate var resizeReferenceFrame: CGRect? {
+        adoptionStartFrame ?? pendingWriteStartFrame ?? liveStartFrame
+    }
+}
+
 extension MouseEventHandler {
     func handleNativeTitleBarDragFrameChanged(for entry: WindowState) -> Bool {
         guard entry.hiddenState == nil else {
@@ -27,11 +33,36 @@ extension MouseEventHandler {
         }
         guard var drag = state.nativeTitleBarDrag,
               drag.token == entry.token
-        else { return false }
+        else {
+            traceLiveDragDecline(
+                "no-title-bar-drag token=\(TraceFormat.token(entry.token)) drag=\(TraceFormat.token(state.nativeTitleBarDrag?.token)) "
+                    + "awaitsTarget=\(state.awaitsNativeTitleBarDragTarget) moveTap=\(state.moveTap != nil) "
+                    + "released=\(state.nativeTitleBarDragFallbackReleased) pressed=\(pressedMouseButtonsProvider()) "
+                    + "fallback=\(TraceFormat.token(state.nativeTitleBarDragFallbackToken)) mode=\(entry.mode)"
+            )
+            return false
+        }
+        return advanceNativeTitleBarDrag(&drag, on: entry)
+    }
+
+    private func advanceNativeTitleBarDrag(
+        _ drag: inout MouseInputState.NativeTitleBarDrag,
+        on entry: WindowState
+    ) -> Bool {
         switch drag.phase {
         case .armed:
+            traceLiveDragDecline("armed token=\(TraceFormat.token(entry.token))")
             return false
         case .dragging:
+            drag.receivedFrameChange = true
+            if drag.canStartLiveDwindleDrag,
+               handleLiveDwindleDragFrameChange(&drag, entry: entry)
+            {
+                return true
+            }
+            if handleLiveColumnDragFrameChange(&drag, entry: entry) {
+                return true
+            }
             return updateNativeTitleBarDraggingFrame(entry, drag: &drag)
         case .awaitingFrameChange:
             return settleAwaitedNativeTitleBarFrame(entry, drag: drag)
@@ -57,8 +88,7 @@ extension MouseEventHandler {
     ) -> Bool {
         drag.receivedFrameChange = true
         if drag.dwindleResizeWorkspaceId != nil
-            || (controller?.settings.gestures.adoptNativeResize == true
-                && controller?.workspaceManager.activeLayoutKind(for: entry.workspaceId).usesGroupedTiles == true)
+            || controller?.isNiriStrip(entry.workspaceId) == false
         {
             updateNativeDwindleResize(
                 &drag,
@@ -80,6 +110,8 @@ extension MouseEventHandler {
         let released = state.nativeTitleBarDragFallbackReleased
         let hasResizeStart = state.nativeResizeStart?.token == entry.token
             && state.nativeResizeStart?.wasDragged == true
+        let onNiriStrip = controller.isNiriStrip(entry.workspaceId)
+        let keepsBaseline = hasResizeStart || onNiriStrip
         if !released || state.moveTap != nil,
            state.nativeResizeStart?.token == entry.token,
            state.nativeResizeStart?.wasDragged == false || state.moveTap != nil
@@ -95,8 +127,7 @@ extension MouseEventHandler {
         if released {
             if settleNativeMoveIfNeeded(entry, observedFrame: observedFrame) { return true }
             if let pendingFrame = controller.axManager.pendingFrameWrite(for: entry.windowId),
-               !hasResizeStart || !controller.settings.gestures.adoptNativeResize
-               || controller.axManager.hasInFlightFrameWrite(for: entry.token)
+               !keepsBaseline || controller.axManager.hasInFlightFrameWrite(for: entry.token)
             {
                 awaitNativeTitleBarDragFrameWrite(
                     pendingFrame,
@@ -108,7 +139,7 @@ extension MouseEventHandler {
         }
         state.nativeTitleBarDrag = drag
         beginNativeTitleBarDragIfNeeded(button: .left)
-        if !hasResizeStart {
+        if !keepsBaseline {
             state.nativeTitleBarDrag?.adoptionStartFrame = nil
         }
         if released {
@@ -119,16 +150,32 @@ extension MouseEventHandler {
         return true
     }
 
+    func settleNativeFullscreenIfNeeded(
+        _ drag: borrowing MouseInputState.NativeTitleBarDrag,
+        entry: WindowState,
+        observedFrame: CGRect?,
+        controller: WMController
+    ) -> Bool {
+        guard drag.pointerWasDragged,
+              let observedFrame, let press = drag.pressLocation,
+              let start = drag.resizeReferenceFrame,
+              start.contains(press), !Self.isNativeResizePress(at: press, in: start),
+              controller.workspaceManager.matchesDisplayFrame(observedFrame),
+              controller.isNiriStrip(entry.workspaceId)
+        else { return false }
+        state.nativeTitleBarDrag = nil
+        return true
+    }
+
     private func settleAwaitedNativeTitleBarFrame(
         _ entry: WindowState, drag: MouseInputState.NativeTitleBarDrag
     ) -> Bool {
         var drag = drag
-        if controller?.niriLayoutHandler.hasScrollAnimation(for: entry.workspaceId) == true {
-            return false
-        }
+        guard let controller,
+              !controller.niriLayoutHandler.hasScrollAnimation(for: entry.workspaceId) else { return false }
         let observedFrame = terminalNativeWindowFrame(for: entry)
-        if settleNativeMoveIfNeeded(entry, observedFrame: observedFrame) { return true }
-        if let observedFrame,
+        let settledDisplay = settleNativeMoveIfNeeded(entry, observedFrame: observedFrame)
+        if !settledDisplay, let observedFrame,
            nativeWindowFrameMatchesManagedTarget(observedFrame, entry: entry)
         {
             drag.receivedFrameChange = false
@@ -136,7 +183,17 @@ extension MouseEventHandler {
             state.nativeTitleBarDrag = drag
             return true
         }
-        if let pendingFrame = controller?.axManager.pendingFrameWrite(for: entry.windowId) {
+        if drag.pointerWasDragged, state.scriptGeometryPress != nil {
+            observeReleasedTiledScriptGeometry(entry.token, frame: observedFrame, controller: controller)
+        }
+        if settledDisplay { return true }
+        if settleNativeFullscreenIfNeeded(drag, entry: entry, observedFrame: observedFrame, controller: controller) {
+            return true
+        }
+        if adoptLateNativeResizeIfNeeded(drag, entry: entry, observedFrame: observedFrame) {
+            return true
+        }
+        if let pendingFrame = controller.axManager.pendingFrameWrite(for: entry.windowId) {
             awaitNativeTitleBarDragFrameWrite(
                 pendingFrame,
                 entry: entry,
@@ -147,7 +204,7 @@ extension MouseEventHandler {
         if observedFrame == nil, drag.issuedUnreadableCorrection {
             drag.receivedFrameChange = true
             state.nativeTitleBarDrag = drag
-            controller?.axManager.invalidateAppliedFrame(for: entry.windowId)
+            controller.axManager.invalidateAppliedFrame(for: entry.windowId)
             return true
         }
         if adoptNativeResizeIfEligible(&drag, entry: entry, observedFrame: observedFrame) {
@@ -159,6 +216,32 @@ extension MouseEventHandler {
         drag.receivedFrameChange = false
         state.nativeTitleBarDrag = drag
         requestNativeTitleBarDragCorrection(for: entry)
+        return true
+    }
+
+    private func adoptLateNativeResizeIfNeeded(
+        _ drag: MouseInputState.NativeTitleBarDrag,
+        entry: WindowState,
+        observedFrame: CGRect?
+    ) -> Bool {
+        guard let controller,
+              controller.isNiriStrip(entry.workspaceId),
+              let observedFrame,
+              let start = drag.resizeReferenceFrame,
+              abs(observedFrame.width - start.width) > FrameTolerance.screenMatch
+              || abs(observedFrame.height - start.height) > FrameTolerance.screenMatch,
+              drag.pressLocation != nil, drag.releaseLocation != nil, entry.axRef != nil
+        else { return false }
+        let edges = Self.nativeResizeEdges(from: start, to: observedFrame, allowsCentred: true)
+        guard !edges.isEmpty else { return false }
+        var late = drag
+        late.lateResize = true
+        late.adoptionStartFrame = start
+        guard adoptNativeResizeIfEligible(&late, entry: entry, observedFrame: observedFrame) else { return false }
+        state.nativeTitleBarDrag = late
+        MouseTrace.record(
+            "title-bar drag adopted late token=\(TraceFormat.token(drag.token)) observed=\(TraceFormat.rect(observedFrame))"
+        )
         return true
     }
 

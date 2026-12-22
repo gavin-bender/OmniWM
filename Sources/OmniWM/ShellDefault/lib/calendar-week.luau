@@ -121,13 +121,13 @@ local function refreshResult(ctx, result)
 end
 
 local function errorLabel(error)
-    if error == "invalidTime" then return omniwm.l10n("Enter a valid date and time range.") end
-    if error == "missingTitle" then return omniwm.l10n("Enter an event title.") end
-    if error == "destination" then return omniwm.l10n("Choose a writable calendar.") end
-    if error == "access" then return omniwm.l10n("Allow Calendar Access") end
-    if error == "readOnly" then return omniwm.l10n("This event is read-only.") end
-    if error == "unavailable" or error == "moved" then return omniwm.l10n("This event changed in Calendar.") end
-    return omniwm.l10n("Couldn’t update Calendar.")
+    if error == "invalidTime" then return "Enter a valid date and time range." end
+    if error == "missingTitle" then return "Enter an event title." end
+    if error == "destination" then return "Choose a writable calendar." end
+    if error == "access" then return "Allow Calendar Access" end
+    if error == "readOnly" then return "This event is read-only." end
+    if error == "unavailable" or error == "moved" then return "This event changed in Calendar." end
+    return "Couldn’t update Calendar."
 end
 
 local function browseWeek(ctx, command)
@@ -152,22 +152,22 @@ local function nav(ctx, model, width)
     end
     return ui.row{ w = width, gap = 4,
         look.text{ text = model.title, size = 17, weight = "semibold", grow = 1, maxWidth = width - 188 },
-        look.button("chevron.left", browse("calendar week previous"), { help = omniwm.l10n("Previous week") }),
-        action(omniwm.l10n("Today"), browse("calendar week today"), 52),
-        look.button("chevron.right", browse("calendar week next"), { help = omniwm.l10n("Next week") }),
+        look.button("chevron.left", browse("calendar week previous"), { help = "Previous week" }),
+        action("Today", browse("calendar week today"), 52),
+        look.button("chevron.right", browse("calendar week next"), { help = "Next week" }),
         look.button(if ctx.state.weekWide then "arrow.down.right.and.arrow.up.left" else "arrow.up.left.and.arrow.down.right",
             function(next) next.state.weekWide = not next.state.weekWide end,
-            { help = if ctx.state.weekWide then omniwm.l10n("Compact calendar") else omniwm.l10n("Expand calendar") }),
-        look.button("arrow.up.forward.app", "calendar open", { help = omniwm.l10n("Open Calendar") }) }
+            { help = if ctx.state.weekWide then "Compact calendar" else "Expand calendar" }),
+        look.button("arrow.up.forward.app", "calendar open", { help = "Open Calendar" }) }
 end
 
 local function spanLabel(event)
-    if event.allDay then return omniwm.l10n("All day") end
+    if event.allDay then return "All day" end
     return if event.time ~= "" then event.time else event.day
 end
 
 local function eventTitle(event)
-    return if event.title ~= "" then event.title else omniwm.l10n("Untitled event")
+    return if event.title ~= "" then event.title else "Untitled event"
 end
 
 local function measureTitle(ctx, fit, title)
@@ -519,7 +519,7 @@ local function grid(ctx, model, width)
     local headers = { w = width, gap = 0, ui.stack{ w = LABEL, h = HEADER_HEIGHT,
         look.text{ text = model.zone, size = 10, color = "secondaryForeground", maxWidth = LABEL - 4 } } }
     local allDays = { w = width, gap = 0, ui.stack{ w = LABEL, h = ALL_DAY_HEIGHT,
-        look.text{ text = omniwm.l10n("All day"), size = 10, color = "secondaryForeground", maxWidth = LABEL - 3 } } }
+        look.text{ text = "All day", size = 10, color = "secondaryForeground", maxWidth = LABEL - 3 } } }
     local marks = { w = LABEL, gap = 0 }
     for index = 1, 24 do
         marks[#marks + 1] = ui.stack{ w = LABEL, h = HOUR,
@@ -539,7 +539,7 @@ local function grid(ctx, model, width)
         local entries = {}
         for _, entry in day.events do if entry.event.allDay then entries[#entries + 1] = entry end end
         if #entries > 1 then
-            allDay[#allDay + 1] = action(omniwm.l10n("%lld all-day events", #entries),
+            allDay[#allDay + 1] = action(string.format("%d all-day events", #entries),
                 function(next) showDay(next, day) end, metrics.cell - 4, false, 21)
         elseif entries[1] then
             addCard(ctx, allDayCards, entries[1], day.date,
@@ -548,7 +548,7 @@ local function grid(ctx, model, width)
         elseif #model.destinations > 0 then
             allDay.onClick = function(next) startDraft(next, model, day, 0, 0, true) end
             allDay.hover = look.hover
-            allDay.help = omniwm.l10n("Create all-day event")
+            allDay.help = "Create all-day event"
         end
         allDays[#allDays + 1] = ui.stack(allDay)
         rows[#rows + 1] = lane(ctx, model, day, index, metrics, timedCards, timelineBounds)
@@ -592,16 +592,16 @@ local function editor(ctx, model, width)
     local inner = w - 20
     local half = (inner - 6) / 2
     local title = if draft.mode == "edit" then
-            (if draft.event then omniwm.l10n("Edit Event") else omniwm.l10n("New Event"))
+            (if draft.event then "Edit Event" else "New Event")
         elseif draft.mode == "day" then draft.day.label
-        elseif draft.mode == "remove" then omniwm.l10n("Delete Event?")
-        else if draft.entry.event.title == "" then omniwm.l10n("Untitled event") else draft.entry.event.title
+        elseif draft.mode == "remove" then "Delete Event?"
+        else if draft.entry.event.title == "" then "Untitled event" else draft.entry.event.title
     local rows = { key = "week-inspector", w = w, align = "topTrailing", dx = -7, dy = 7, pad = 10, gap = 6,
         center = false, fill = "surface", radius = look.radius(10), border = "border", borderWidth = 1,
         shadow = "#00000055", shadowRadius = 12, onClick = function() end,
         ui.row{ w = inner, gap = 4, look.text{ text = title, size = 14, weight = "semibold", maxWidth = inner - 30, grow = 1 },
             look.button("xmark", function(next) if not next.state.weekPending then clearEditor(next) end end,
-                { help = omniwm.l10n("Close") }) } }
+                { help = "Close" }) } }
     if draft.mode == "day" then
         local events = { w = inner, gap = 2, center = false, scroll = true,
             h = math.min(250, math.max(28, #draft.day.events * 31)) }
@@ -609,52 +609,52 @@ local function editor(ctx, model, width)
             local title = entry.event.title .. " · " .. spanLabel(entry.event)
             events[#events + 1] = actions.row("calendar", title, function(next) showEvent(next, entry) end, inner, true)
         end
-        if #events == 0 then events[1] = look.text{ text = omniwm.l10n("No events"), size = 12 } end
+        if #events == 0 then events[1] = look.text{ text = "No events", size = 12 } end
         rows[#rows + 1] = ui.column(events)
     elseif draft.mode == "detail" then
         local entry = draft.entry
         local event = entry.event
-        rows[#rows + 1] = look.text{ text = entry.startDay .. (if event.allDay then " · " .. omniwm.l10n("All day")
+        rows[#rows + 1] = look.text{ text = entry.startDay .. (if event.allDay then " · " .. "All day"
             else " · " .. displayTime(entry.startTime) .. " – " .. (if entry.endDay ~= entry.startDay then entry.endDay .. " " else "")
                 .. displayTime(entry.endTime)), size = 12, maxWidth = inner }
         rows[#rows + 1] = look.text{ text = event.calendar, size = 12, maxWidth = inner, color = "secondaryForeground" }
         if event.location then rows[#rows + 1] = look.text{ text = event.location, size = 12, maxWidth = inner, lines = 2 } end
         rows[#rows + 1] = ui.row{ w = inner, gap = 6,
-            action(omniwm.l10n("Open Calendar"), "calendar open " .. event.id, 110),
+            action("Open Calendar", "calendar open " .. event.id, 110),
             ui.box{ grow = 1, h = 1 },
-            if event.canEdit then action(omniwm.l10n("Edit"), function(next) editEvent(next, entry) end, 60, true) else nil }
+            if event.canEdit then action("Edit", function(next) editEvent(next, entry) end, 60, true) else nil }
     elseif draft.mode == "remove" then
         rows[#rows + 1] = look.text{ text = if draft.entry.event.recurring then
-            omniwm.l10n("Delete this occurrence?") else draft.title, size = 12, lines = 2, maxWidth = inner }
+            "Delete this occurrence?" else draft.title, size = 12, lines = 2, maxWidth = inner }
         rows[#rows + 1] = ui.row{ w = inner, gap = 6, ui.box{ grow = 1, h = 1 },
-            action(omniwm.l10n("Cancel"), function(next) if not pending then draft.mode = "edit" end end, 72),
-            action(omniwm.l10n("Delete"), function(next) send(next, { kind = "remove", event = draft.event }) end, 72, true) }
+            action("Cancel", function(next) if not pending then draft.mode = "edit" end end, 72),
+            action("Delete", function(next) send(next, { kind = "remove", event = draft.event }) end, 72, true) }
     else
         local destinations = model.destinations
         local index = 0
         for i, destination in destinations do if draft.destination == destination.id then index = i break end end
         local destination = destinations[index]
-        rows[#rows + 1] = field(ctx, draft, "title", omniwm.l10n("Title"), inner, 160)
+        rows[#rows + 1] = field(ctx, draft, "title", "Title", inner, 160)
         rows[#rows + 1] = ui.row{ w = inner, gap = 6,
-            field(ctx, draft, "startDay", omniwm.l10n("Start date"), half, 10),
-            field(ctx, draft, "endDay", omniwm.l10n("End date"), half, 10) }
+            field(ctx, draft, "startDay", "Start date", half, 10),
+            field(ctx, draft, "endDay", "End date", half, 10) }
         if not draft.allDay then
             rows[#rows + 1] = ui.row{ w = inner, gap = 6,
-                field(ctx, draft, "startTime", omniwm.l10n("Start time (AM/PM)"), half, 8),
-                field(ctx, draft, "endTime", omniwm.l10n("End time (AM/PM)"), half, 8) }
+                field(ctx, draft, "startTime", "Start time (AM/PM)", half, 8),
+                field(ctx, draft, "endTime", "End time (AM/PM)", half, 8) }
         end
         rows[#rows + 1] = ui.row{ w = inner, gap = 6,
-            action((if draft.allDay then "✓ " else "○ ") .. omniwm.l10n("All day"),
+            action((if draft.allDay then "✓ " else "○ ") .. "All day",
                 function() if not pending then draft.allDay = not draft.allDay end end, half),
-            action((destination and destination.title or omniwm.l10n("Calendar")) .. " ↻", function()
+            action((destination and destination.title or "Calendar") .. " ↻", function()
                 if not pending and #destinations > 0 then draft.destination = destinations[index % #destinations + 1].id end
             end, half) }
-        rows[#rows + 1] = field(ctx, draft, "location", omniwm.l10n("Location"), inner, 256)
+        rows[#rows + 1] = field(ctx, draft, "location", "Location", inner, 256)
         rows[#rows + 1] = ui.row{ w = inner, gap = 5,
-            if draft.event then action(omniwm.l10n("Delete"), function() if not pending then draft.mode = "remove" end end, 70) else nil,
+            if draft.event then action("Delete", function() if not pending then draft.mode = "remove" end end, 70) else nil,
             ui.box{ grow = 1, h = 1 },
-            action(omniwm.l10n("Cancel"), function(next) if not pending then clearEditor(next) end end, 70),
-            action(if pending then omniwm.l10n("Saving…") else omniwm.l10n("Save"), commit, 75, true) }
+            action("Cancel", function(next) if not pending then clearEditor(next) end end, 70),
+            action(if pending then "Saving…" else "Save", commit, 75, true) }
     end
     if ctx.state.weekError then
         rows[#rows + 1] = look.text{ text = errorLabel(ctx.state.weekError), size = 11, color = "error", maxWidth = inner, lines = 2 }
@@ -675,9 +675,9 @@ function weekView.content(ctx, data, width)
     local error = ctx.state.weekError
     if not ctx.state.weekEditor and (error or ctx.state.weekUndo) then
         rows[#rows + 1] = ui.row{ w = width, gap = 6,
-            look.text{ text = if error then errorLabel(error) else omniwm.l10n("Event moved"),
+            look.text{ text = if error then errorLabel(error) else "Event moved",
                 size = 11, color = if error then "error" else "secondaryForeground", grow = 1, maxWidth = width - 74 },
-            if ctx.state.weekUndo then action(omniwm.l10n("Undo"),
+            if ctx.state.weekUndo then action("Undo",
                 function(next) send(next, { kind = "undo", event = next.state.weekUndo }) end, 63) else nil }
     end
     return ui.column(rows)

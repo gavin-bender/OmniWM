@@ -118,78 +118,115 @@ final class LockedWindowGenerationMap: @unchecked Sendable {
 }
 
 final class LockedEnhancedUIStateMap: @unchecked Sendable {
-    // Staging a swipe and writing an ordinary frame can overlap in the same app.
-    // The last writer restores the app-wide flag, regardless of completion order.
     final class Override: Sendable {
-        private let writers = Mutex(0)
+        private struct Holding {
+            var owners: Set<ObjectIdentifier> = []
+            var disabledAtActivation: UInt64?
+        }
 
-        func acquire(disable: () -> Bool) -> Bool {
-            writers.withLock { count in
-                guard count > 0 || disable() else { return false }
-                count += 1
+        private let holding = Mutex(Holding())
+
+        func acquire(owner: ObjectIdentifier, activation: UInt64, disable: () -> Bool) {
+            holding.withLock { state in
+                state.owners.insert(owner)
+                guard state.disabledAtActivation != activation else { return }
+                state.disabledAtActivation = disable() ? activation : nil
+            }
+        }
+
+        func release(owner: ObjectIdentifier, restore: () -> Bool) -> Bool {
+            holding.withLock { state in
+                guard state.owners.contains(owner) else { return true }
+                if state.owners.count == 1 {
+                    state.disabledAtActivation = nil
+                    guard restore() else { return false }
+                }
+                state.owners.remove(owner)
                 return true
             }
         }
 
-        func release(restore: () -> Void) {
-            writers.withLock { count in
-                count -= 1
-                if count == 0 { restore() }
+        func abandon(owner: ObjectIdentifier) {
+            holding.withLock { state in
+                state.owners.remove(owner)
+                if state.owners.isEmpty { state.disabledAtActivation = nil }
             }
         }
     }
 
-    private enum State {
-        case enabled(Override)
-        case disabled(expiresAt: ContinuousClock.Instant)
+    private struct State {
+        var enabled: Bool?
+        var expiresAt: ContinuousClock.Instant?
+        var activation: UInt64 = 0
     }
 
     static let shared = LockedEnhancedUIStateMap()
 
-    private static let disabledStateLifetime: Duration = .seconds(1)
+    static let disabledStateLifetime: Duration = .seconds(1)
 
     private let clock: @Sendable () -> ContinuousClock.Instant
     private let lock = NSLock()
     private var statesByPid: [pid_t: State] = [:]
+    private var overridesByPid: [pid_t: Override] = [:]
+
+    func override(for pid: pid_t) -> Override {
+        lock.withLock {
+            if let current = overridesByPid[pid] { return current }
+            let created = Override()
+            overridesByPid[pid] = created
+            return created
+        }
+    }
 
     init(clock: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }) {
         self.clock = clock
     }
 
     func state(for pid: pid_t) -> Bool? {
+        observation(for: pid).enabled
+    }
+
+    func observation(for pid: pid_t) -> (enabled: Bool?, activation: UInt64) {
         lock.lock()
         defer { lock.unlock() }
-        guard let state = statesByPid[pid] else { return nil }
-        switch state {
-        case .enabled:
-            return true
-        case let .disabled(expiresAt):
-            guard clock() < expiresAt else {
-                statesByPid.removeValue(forKey: pid)
-                return nil
-            }
-            return false
+        guard let state = statesByPid[pid] else {
+            statesByPid[pid] = State()
+            return (nil, 0)
         }
+        if let expiresAt = state.expiresAt, clock() >= expiresAt {
+            return (nil, state.activation)
+        }
+        return (state.enabled, state.activation)
     }
 
-    func store(_ enabled: Bool, for pid: pid_t) {
-        lock.withLock {
-            if case .enabled? = statesByPid[pid] { return }
-            statesByPid[pid] = enabled ? .enabled(Override()) : .disabled(expiresAt: clock().advanced(by: Self.disabledStateLifetime))
+    func store(_ enabled: Bool, for pid: pid_t, observedAt activation: UInt64? = nil) {
+        let expiresAt = enabled ? nil : clock().advanced(by: Self.disabledStateLifetime)
+        lock.lock()
+        defer { lock.unlock() }
+        let state = statesByPid[pid] ?? State()
+        if !enabled {
+            guard state.enabled != true, activation == nil || activation == state.activation else { return }
         }
-    }
-
-    func enabledOverride(for pid: pid_t) -> Override? {
-        lock.withLock {
-            guard case let .enabled(override)? = statesByPid[pid] else { return nil }
-            return override
-        }
+        statesByPid[pid] = State(enabled: enabled, expiresAt: expiresAt, activation: state.activation)
     }
 
     func invalidate(_ pid: pid_t) {
         lock.lock()
         statesByPid.removeValue(forKey: pid)
+        overridesByPid.removeValue(forKey: pid)
         lock.unlock()
+    }
+
+    func invalidateDisabled(_ pid: pid_t) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var state = statesByPid[pid] else { return }
+        state.activation &+= 1
+        if state.enabled == false {
+            state.enabled = nil
+            state.expiresAt = nil
+        }
+        statesByPid[pid] = state
     }
 }
 

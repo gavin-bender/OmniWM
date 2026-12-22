@@ -22,7 +22,7 @@ struct DesktopThemeSystemColorsSection: View {
             Text("macOS Colors")
         } footer: {
             SettingsCaption(
-                localized: "Controls use the closest system accent color. Choose the icon style in OmniWM’s Appearance settings."
+                "Controls use the closest system accent color. Choose the icon style in OmniWM’s Appearance settings."
             )
         }
     }
@@ -39,7 +39,7 @@ struct DesktopThemeSystemColorsSection: View {
         if settings.appTheming.values.systemColors[keyPath: path] {
             switch controller.desktopThemeSystemColors.results[control] {
             case let .failed(message): SettingsCaption(message)
-            case .applied: SettingsCaption(localized: "Applied")
+            case .applied: SettingsCaption("Applied")
             case nil: EmptyView()
             }
         }

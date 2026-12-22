@@ -24,6 +24,13 @@ struct ShellCommandOrigin {
     var widget: String?
     var command: String?
     var island = false
+    var isCurrent: (@MainActor @Sendable () -> Bool)?
+    var report: (@MainActor @Sendable (String) -> Void)?
+}
+
+enum StatusItemClickMode: String, Sendable {
+    case menu
+    case native
 }
 
 enum ShellRequest: Equatable, Sendable {
@@ -36,6 +43,7 @@ enum ShellRequest: Equatable, Sendable {
     case menu(MenuContent)
     case moveFocusedWindow(target: String)
     case hiddenBarActivate(item: String)
+    case statusItemActivate(target: String, mode: StatusItemClickMode, reanchor: Bool)
 
     init?(words: [String]) {
         if words == ["shell", "menu"] {
@@ -48,6 +56,16 @@ enum ShellRequest: Equatable, Sendable {
             self = .menu(.application)
         } else if words.count == 3, words[0] == "hidden-bar", words[1] == "activate" {
             self = .hiddenBarActivate(item: words[2])
+        } else if words.count >= 3, words.count <= 5, words[0] == "status-item", words[1] == "activate" {
+            let mode: StatusItemClickMode
+            if words.count >= 4 {
+                guard let choice = StatusItemClickMode(rawValue: words[3]) else { return nil }
+                mode = choice
+            } else {
+                mode = .menu
+            }
+            let reanchor = words.count >= 5 ? words[4] != "0" : true
+            self = .statusItemActivate(target: words[2], mode: mode, reanchor: reanchor)
         } else if words.first == "window" {
             guard let request = IPCWindowRequest(actionWords: Array(words.dropFirst())) else { return nil }
             self = .window(request)
@@ -106,6 +124,7 @@ enum ShellAction: Equatable, Sendable {
     case ambient(ShellAmbientCommand)
     case microphone(ShellMicrophoneCommand)
     case brightness(ShellBrightnessCommand)
+    case nightShift(ShellNightShiftCommand)
     case awake(ShellAwakeCommand)
     case pomodoroReminder(PomodoroReminderCommand)
     case stopRingtone
@@ -149,6 +168,7 @@ enum ShellAction: Equatable, Sendable {
             guard words.count == 1, let tone = ShellRingtone(rawValue: words[0]) else { return nil }
             return .ringtone(tone)
         },
+        "night-shift": { ShellNightShiftCommand(words: $0).map(ShellAction.nightShift) },
         "media": { ShellMediaCommand(words: $0).map(ShellAction.media) },
         "calendar": { ShellCalendarCommand(words: $0).map(ShellAction.calendar) },
         "reminders": { ShellRemindersCommand(words: $0).map(ShellAction.reminders) },
@@ -169,6 +189,10 @@ enum ShellAction: Equatable, Sendable {
         if text.hasPrefix("calendar edit ") {
             guard let command = ShellCalendarCommand(editJSON: text.dropFirst("calendar edit ".count)) else { return nil }
             self = .calendar(command)
+            return
+        }
+        if text == ShellRequest.statusMenuCommand {
+            self = .wm(.statusMenu)
             return
         }
         let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
@@ -244,6 +268,7 @@ final class ShellWidgetHost {
         var nodes: [UInt8] = []
         private(set) var unmountedLayout: ShellWidgetLayout?
         var size: CGSize = .zero
+        var parts = ShellWidgetParts()
         var sequences = InlineArray<2, Int>(repeating: 0)
         var deps: UInt64 = 0
         var popoutDeps: UInt64 = 0
@@ -258,21 +283,21 @@ final class ShellWidgetHost {
         func apply(_ tree: ShellWidgetDelivery.Tree, text: ShellTextStore, gestureAcknowledgement: UInt64 = 0) -> Bool {
             nodes = tree.nodes
             deps = tree.demand
-            let nextSize: CGSize
+            let layout: ShellWidgetLayout
             if let surface {
                 surface.sequence = tree.sequence
                 guard surface.apply(tree.nodes, text: text, gestureAcknowledgement: gestureAcknowledgement)
                 else { return false }
-                nextSize = surface.naturalSize
+                layout = surface.layout
             } else {
-                let layout = unmountedLayout ?? ShellWidgetLayout()
+                layout = unmountedLayout ?? ShellWidgetLayout()
                 unmountedLayout = layout
                 guard layout.apply(tree.nodes, text: text) else { return false }
-                nextSize = layout.naturalSize
             }
             sequences[ShellWidgetView.bar.rawValue] = tree.sequence
-            guard nextSize != size else { return false }
-            size = nextSize
+            let next = (size: layout.naturalSize, parts: layout.parts)
+            guard next != (size, parts) else { return false }
+            (size, parts) = next
             return true
         }
 
@@ -301,6 +326,7 @@ final class ShellWidgetHost {
         var mailbox: AsyncStream<ShellWidgetMessage>.Continuation?
         var generation = 0
         var loadingGeneration = 0
+        var loadingAdmissionGeneration: UInt64 = 0
         var renderedGeneration = 0
         var renderedEpoch = 0
         var fingerprint: [String: SettingsFileAccess.Fingerprint] = [:]
@@ -315,10 +341,14 @@ final class ShellWidgetHost {
         var assetPackages: [String: URL] = [:]
         var declaredHosts: Set<String> = []
         var componentDescriptors: [ShellComponentDescriptor] = []
+        var rootConsent: ShellConsentIdentity?
+        var rootNetworkSubject: ShellNetworkSubject?
+        let isBarComponent: Bool
 
         init(name: String, sourceURL: URL) {
             self.name = name
             self.sourceURL = sourceURL
+            isBarComponent = sourceURL.lastPathComponent == ShellComponentCatalog.sourceName
         }
     }
 
@@ -326,7 +356,15 @@ final class ShellWidgetHost {
     let widgetsDirectory: URL
     let resources: ShellResources
     let resourceStore: ShellResourceStore
-    lazy var desktopServices = ShellDesktopServices(resources: resourceStore)
+    private let desktopPresentations: ShellDesktopPresentations?
+    lazy var desktopServices: ShellDesktopServices = {
+        let services = ShellDesktopServices(
+            resources: resourceStore, presentations: desktopPresentations ?? ShellDesktopPresentations()
+        )
+        services.linkAccess = { [weak self] consent in self?.allowsLink(consent) ?? false }
+        return services
+    }()
+
     lazy var dropIngress = ShellDropIngress(resources: resourceStore)
     let focusPolicyEngine: FocusPolicyEngine?
     let sessionToken: String
@@ -339,7 +377,12 @@ final class ShellWidgetHost {
         didSet { if providerApprovals != oldValue { onApprovalsChange?() } }
     }
 
+    var linkApprovals: Set<ShellWidgetPrincipal> = [] {
+        didSet { if linkApprovals != oldValue { onApprovalsChange?() } }
+    }
+
     var onApprovalsChange: (@MainActor () -> Void)?
+    weak var desktopPrompts: ShellPermissionPrompts?
     var config = ShellConfig()
     let configurationCatalogLoader = ShellConfigurationCatalogLoader()
     var configurationCatalog: ShellConfigurationCatalog?
@@ -362,12 +405,16 @@ final class ShellWidgetHost {
     let barData: @MainActor () -> [ShellBarKey: ShellBarData]
     let onLayoutChange: @MainActor () -> Void
     let onCommand: @MainActor (ShellRequest, ShellCommandOrigin) -> Void
+    var onFlexCommand: (@MainActor (String) -> ConfigScriptWidgetCommandAdmission)?
     let onMenu: @MainActor (ShellMenuRequest) -> Void
     let onPreview: @MainActor (ShellPreviewRequest) -> Void
     let onDrag: @MainActor (ShellDragRequest) -> Void
     let onPopoutChange: @MainActor () -> Void
     let onTitleDemandChange: @MainActor (Bool) -> Void
     var demandsWindowTitles = false
+    var demandsBarWindowLayout = false
+    var demandsVisibleContainers = false
+    var shownStatusItems: Set<String> = []
     var layoutGeneration: UInt64 = 0
     var widgets: [String: WidgetState] = [:]
     var trips: [String: Trip] = [:]
@@ -384,21 +431,22 @@ final class ShellWidgetHost {
     var changingPowerMode = false
     var feed: ShellDataFeed?
     var observation: ShellDirectoryObservation?
-    var wallpaperPalette: ShellWallpaperPaletteWriter?
     var systemColorsObserver: NSObjectProtocol?
     var powerStateObserver: NSObjectProtocol?
-    var displaySleepObservers: [NSObjectProtocol] = []
     var watchedPaths: [URL] = []
+    var failedConfigHelpers: Set<URL> = []
     var barColors: (accent: SettingsColor?, foreground: SettingsColor?) = (nil, nil)
     let latestData = ShellLatestWidgetData()
     var outbox: ShellWidgetOutbox?
     var wallpaperIsDark: [ShellBarKey: Bool] = [:]
     var widgetWallpaperIsDark: [ShellBarKey: [String: Bool]] = [:]
     var bars: [ShellBarKey: ShellBarData] = [:]
+    var hasBarComponentPackages = false
     var barShaderViews: [ShellBarKey: ShellBarShaderView] = [:]
     let allowsIsland: Bool
     var desiredIslands: [DesiredIslandSurface] = []
     var islandData: [ShellBarKey: ShellBarData] = [:]
+    var hiddenBars: Set<Monitor.ID> = []
     var pickerFocus: ShellPickerFocus?
     weak var focusedSurface: ShellWidgetSurface?
     weak var focusedWindow: NSWindow?
@@ -417,7 +465,9 @@ final class ShellWidgetHost {
     }
     var directTouch: DirectTouch?
     var hiddenBarMenu: ShellHiddenBarMenu?
+    var hiddenBarMenuProgramKeys: Set<ShellProviderApproval.Key> = []
     var hiddenBarMenuHosts: Set<String> = []
+    var hiddenBarMenuNetworkSubject: ShellNetworkSubject?
     var onHiddenBarMenuClose: (@MainActor () -> Void)?
     var closingPopout: ShellPopout?
     var drawer: ShellEdgeDrawer? {
@@ -433,6 +483,10 @@ final class ShellWidgetHost {
     var drawerKeys: [String: ShellBarKey] = [:]
     var onBadgesDemandChange: (@MainActor (Bool) -> Void)?
     var onBadgeRefresh: (@MainActor () -> Void)?
+    var onBarWindowLayoutDemandChange: (@MainActor (Bool) -> Void)?
+    var onVisibleContainersDemandChange: (@MainActor (Bool) -> Void)?
+    var onSourceFilesChanged: (@MainActor () -> Void)?
+    var onStatusItemsDemandChange: (@MainActor (Set<String>) -> Void)?
     var onConfigChange: (@MainActor (ShellConfig) -> Void)?
     var onPaletteChange: (@MainActor (ShellTheme) -> Void)?
     var onWidgetSettings: (@MainActor (String, ShellWidgetSettingsDestination) -> Void)?
@@ -440,7 +494,7 @@ final class ShellWidgetHost {
     var onToggleNamesChange: (@MainActor () -> Void)?
     var onWidgetsChange: (@MainActor () -> Void)?
     var publishedToggleNames: [String] = []
-    var publishedReport: IPCShellWidgetsQueryResult?
+    var publishedReport: ShellWidgetReport?
     var configProblems: [String] = []
     var reportedMissing: Set<String> = []
     var ownWidgets: Set<String> = []
@@ -452,6 +506,7 @@ final class ShellWidgetHost {
         configurationCoordinator: ShellConfigurationCoordinator? = nil,
         resources: ShellResources,
         resourceStore: ShellResourceStore? = nil,
+        desktopPresentations: ShellDesktopPresentations? = nil,
         focusPolicyEngine: FocusPolicyEngine? = nil,
         sessionToken: String = "",
         permissions: ShellNetworkPermissions = ShellNetworkPermissions(),
@@ -474,6 +529,7 @@ final class ShellWidgetHost {
         )
         widgetsDirectory = shellDirectory.appendingPathComponent("widgets", isDirectory: true)
         self.resources = resources
+        self.desktopPresentations = desktopPresentations
         self
             .resourceStore = resourceStore ??
             ShellResourceStore(directory: OmniWMStoragePaths.live.stateDirectory.appendingPathComponent(
@@ -500,7 +556,7 @@ final class ShellWidgetHost {
         Bundle.omniWMResources.url(forResource: "omniwm.d", withExtension: "luau")
     }
 
-    static func shellDirectory(in configDirectory: URL) -> URL {
+    nonisolated static func shellDirectory(in configDirectory: URL) -> URL {
         configDirectory.appendingPathComponent("shell", isDirectory: true)
     }
 }

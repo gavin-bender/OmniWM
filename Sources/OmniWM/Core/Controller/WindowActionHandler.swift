@@ -25,7 +25,11 @@ final class WindowActionHandler {
         }
         guard let controller else { fatal("WindowActionHandler requires controller") }
         let oc = OverviewController(wmController: controller, motionPolicy: controller.motionPolicy)
-        oc.onVisibilityChanged = { [weak self] in self?.controller?.niriEdgePictures.reconcileLiveStreams() }
+        oc.onVisibilityChanged = { [weak self] in
+            guard let controller = self?.controller else { return }
+            controller.niriEdgePictures.reconcileLiveStreams()
+            controller.surfaceReconciler.noteOverviewVisibilityChanged(isOpen: controller.isOverviewOpen())
+        }
         oc.onPrepareActivation = { [weak self] handle, workspaceId in
             self?.prepareOverviewSelection(handle: handle, workspaceId: workspaceId)
         }
@@ -71,16 +75,13 @@ final class WindowActionHandler {
         appReveal = AppRevealActions(controller: controller, requestApplicationUnhide: requestApplicationUnhide)
     }
 
-    func raiseAllFloatingWindows() {
+    @discardableResult
+    func raiseAllFloatingWindows() -> ExternalCommandResult {
         floatingWindows.raiseAllFloatingWindows()
     }
 
     func toggleFloatingFocus() -> ExternalCommandResult {
         floatingWindows.toggleFloatingFocus()
-    }
-
-    func hasRaisableFloatingWindows() -> Bool {
-        floatingWindows.hasRaisableFloatingWindows()
     }
 
     @discardableResult
@@ -148,6 +149,10 @@ final class WindowActionHandler {
         overviewControllerStorage?.updateSettings()
     }
 
+    func refreshOverviewShortcutsIfActive() {
+        overviewControllerStorage?.refreshOverviewShortcutsIfActive()
+    }
+
     func invalidateOverviewDeferredActionsForServiceStop() {
         overviewControllerStorage?.invalidateDeferredActionsForServiceStop()
     }
@@ -156,6 +161,7 @@ final class WindowActionHandler {
         overviewControllerStorage?.invalidateDeferredActionsForServiceStop()
         overviewControllerStorage = nil
         controller?.niriEdgePictures.reconcileLiveStreams()
+        controller?.surfaceReconciler.noteOverviewVisibilityChanged(isOpen: false)
     }
 
     func handleOverviewWindowRemoved(_ entry: WindowState) {
@@ -223,13 +229,17 @@ final class WindowActionHandler {
     @discardableResult
     func navigateToExplicitlySelectedWindow(
         handle: WindowHandle,
+        restoringMinimizedWindow: Bool = false,
         focusOrigin: ManagedFocusOrigin = .keyboardOrProgrammatic
     ) -> Bool {
         guard let controller else { return false }
         let destination: AppRevealFocusDestination = controller.workspaceManager
             .scratchpadIndex(for: handle.id)
             .map { .scratchpadWindow(index: $0, monitorId: nil) } ?? .window
-        return appReveal.requestIfNeeded(handle: handle, destination: destination, focusOrigin: focusOrigin)
+        return appReveal.requestIfNeeded(
+            handle: handle, destination: destination,
+            restoringMinimizedWindow: restoringMinimizedWindow, focusOrigin: focusOrigin
+        )
     }
 
     @discardableResult
@@ -307,7 +317,7 @@ final class WindowActionHandler {
         controller.layoutRefreshController
             .commitWorkspaceTransition(reason: .workspaceTransition) { [weak controller] in
                 if let focusedToken {
-                    controller?.focusWindow(focusedToken, origin: focusOrigin)
+                    controller?.focusWindow(focusedToken, origin: focusOrigin, isFocusRestoration: true)
                 }
             }
         return true
@@ -325,10 +335,13 @@ final class WindowActionHandler {
         handle: WindowHandle,
         focusOrigin: ManagedFocusOrigin = .keyboardOrProgrammatic
     ) -> Bool {
-        guard restoreMinimizedWindowIfNeeded(handle) else { return false }
-        let navigated = navigateToExplicitlySelectedWindow(handle: handle, focusOrigin: focusOrigin)
+        guard let controller, let entry = controller.workspaceManager.entry(for: handle),
+              restoreMinimizedWindowIfNeeded(entry, controller: controller)
+        else { return false }
+        let navigated = navigateToExplicitlySelectedWindow(
+            handle: handle, restoringMinimizedWindow: entry.observedState.isMinimized, focusOrigin: focusOrigin
+        )
         if navigated,
-           let controller,
            let originalToken = AppRevealActions.suspendedNativeFullscreenOriginalToken(
                for: handle.id,
                controller: controller
@@ -343,37 +356,28 @@ final class WindowActionHandler {
 extension WindowActionHandler {
     func runningAppsWithWindows() -> [RunningAppInfo] {
         guard let controller else { return [] }
-        var appInfoMap: [String: RunningAppInfo] = [:]
-
-        for entry in controller.workspaceManager.allEntries() {
-            guard entry.layoutReason == .standard else { continue }
-
-            let cachedInfo = controller.appInfoCache.info(for: entry.pid)
-            let bundleId = cachedInfo?.bundleId
-            let key = bundleId ?? "pid:\(entry.pid)"
-
-            if appInfoMap[key] != nil { continue }
-
-            let frame = entry.axRef.flatMap(AXWindowService.framePreferFast)
-                ?? controller.shellAppWindowManager.frame(for: entry.token) ?? .zero
-
-            appInfoMap[key] = RunningAppInfo(
-                id: key,
-                pid: entry.pid,
-                bundleId: bundleId,
-                appName: cachedInfo?.name ?? "Unknown",
-                icon: cachedInfo?.icon,
+        let windows = controller.workspaceManager.windowQueries
+        var groups = TrackedAppGroups()
+        var icons: [WindowToken: NSImage] = [:]
+        groups.collect(windows: windows, cache: controller.appInfoCache) { token, icon in
+            icons[token] = icon
+        }
+        return groups.order.map { index in
+            let app = groups.apps[index]
+            let frame = windows.entry(for: app.token)?.axRef.flatMap(AXWindowService.framePreferFast)
+                ?? controller.shellAppWindowManager.frame(for: app.token) ?? .zero
+            return RunningAppInfo(
+                id: TrackedAppGroups.key(bundleId: app.bundleId, pid: app.token.pid),
+                pid: app.token.pid,
+                bundleId: app.bundleId,
+                appName: app.displayName,
+                icon: icons[app.token],
                 windowSize: frame.size
             )
         }
-
-        return appInfoMap.values.sorted { $0.appName < $1.appName }
     }
 
-    private func restoreMinimizedWindowIfNeeded(_ handle: WindowHandle) -> Bool {
-        guard let controller,
-              let entry = controller.workspaceManager.entry(for: handle)
-        else { return true }
+    private func restoreMinimizedWindowIfNeeded(_ entry: WindowState, controller: WMController) -> Bool {
         if entry.target.hostedMetadata != nil {
             return controller.shellAppWindowManager.restoreFamilyIfMinimized(for: entry.token)
         }

@@ -56,17 +56,67 @@ final class AppRuleTests: XCTestCase {
         }
     }
 
-    func testScratchpadRoundTripsThroughJSONAndTOML() throws {
+    func testBorderPlacementCountsAsAnEffectAndRoundTripsThroughJSONAndLuau() throws {
+        XCTAssertTrue(AppRule(bundleId: "com.test.app", borderPlacement: .below).hasEffect)
+        let rule = AppRule(bundleId: "com.test.app", borderPlacement: .above)
+        let json = try JSONDecoder().decode(AppRule.self, from: JSONEncoder().encode(rule))
+        XCTAssertEqual(json.borderPlacement, .above)
+
+        var export = SettingsExport.defaults()
+        export.appRules = [rule]
+        let data = try SettingsLuauDocument.initialSource(export)
+        XCTAssertEqual(try SettingsLuauFixture.decode(data).appRules.first?.borderPlacement, .above)
+    }
+
+    func testDimmingExemptionCountsAsAnEffectOnlyWhenOnAndRoundTripsThroughJSONAndLuau() throws {
+        XCTAssertTrue(AppRule(bundleId: "com.test.app", exemptFromInactiveDimming: true).hasEffect)
+        XCTAssertFalse(AppRule(bundleId: "com.test.app", exemptFromInactiveDimming: false).hasEffect)
+        let rule = AppRule(bundleId: "com.test.app", exemptFromInactiveDimming: true)
+        let json = try JSONDecoder().decode(AppRule.self, from: JSONEncoder().encode(rule))
+        XCTAssertEqual(json.exemptFromInactiveDimming, true)
+
+        var export = SettingsExport.defaults()
+        export.appRules = [rule]
+        let data = try SettingsLuauDocument.initialSource(export)
+        XCTAssertEqual(try SettingsLuauFixture.decode(data).appRules.first?.exemptFromInactiveDimming, true)
+    }
+
+    func testScratchpadRoundTripsThroughJSONAndLuau() throws {
         let rule = AppRule(bundleId: "com.test.app", scratchpad: 3)
         let json = try JSONDecoder().decode(AppRule.self, from: JSONEncoder().encode(rule))
         XCTAssertEqual(json.scratchpad, 3)
 
         var export = SettingsExport.defaults()
         export.appRules = [rule]
-        let data = try SettingsTOMLCodec.encode(export)
-        let toml = try XCTUnwrap(String(data: data, encoding: .utf8))
-        XCTAssertTrue(toml.contains("scratchpad = 3"))
-        XCTAssertEqual(try SettingsTOMLCodec.decode(data).appRules.first?.scratchpad, 3)
+        let data = try SettingsLuauDocument.initialSource(export)
+        let source = try XCTUnwrap(String(data: data, encoding: .utf8))
+        XCTAssertTrue(source.contains("scratchpad = 3"))
+        XCTAssertEqual(try SettingsLuauFixture.decode(data).appRules.first?.scratchpad, 3)
+    }
+
+    @MainActor
+    func testWorkspaceAssignmentForAllWindowsRoundTripsThroughEditorAndLuau() throws {
+        let oldRule = AppRule(bundleId: "com.test.app", assignToWorkspace: "32")
+        var settings = SettingsExport.defaults()
+        settings.appRules = [oldRule]
+        let original = try SettingsLuauDocument.initialSource(settings)
+        let loaded = try XCTUnwrap(SettingsLuauFixture.decode(original).appRules.first)
+        var draft = AppRuleDraft(rule: loaded)
+        XCTAssertFalse(draft.assignToWorkspaceForAllWindows)
+
+        draft.assignToWorkspaceForAllWindows = true
+        XCTAssertFalse(draft.represents(loaded))
+        settings.appRules = [draft.makeRule()]
+        let enabled = try SettingsLuauFixture.editing(original, to: settings)
+        let enabledRule = try XCTUnwrap(SettingsLuauFixture.decode(enabled).appRules.first)
+        XCTAssertTrue(AppRuleDraft(rule: enabledRule).assignToWorkspaceForAllWindows)
+        XCTAssertEqual(IPCRuleProjection.definition(from: enabledRule).assignToWorkspaceForAllWindows, true)
+
+        draft.assignToWorkspaceForAllWindows = false
+        settings.appRules = [draft.makeRule()]
+        let disabled = try SettingsLuauFixture.editing(enabled, to: settings)
+        XCTAssertFalse(String(decoding: disabled, as: UTF8.self).contains("assignToWorkspaceForAllWindows"))
+        XCTAssertEqual(try SettingsLuauFixture.decode(disabled).appRules.first, loaded)
     }
 
     func testValidScratchpadRequiresRangeAndNoConflict() {
@@ -111,17 +161,17 @@ final class AppRuleTests: XCTestCase {
         XCTAssertTrue(outOfRange.hasAnyRule)
     }
 
-    func testInitialContainerPrimarySpanRoundTripsThroughTOML() throws {
+    func testInitialContainerPrimarySpanRoundTripsThroughLuau() throws {
         var export = SettingsExport.defaults()
         export.appRules = [AppRule(bundleId: "com.test.app", initialContainerPrimarySpan: 0.5)]
 
-        let data = try SettingsTOMLCodec.encode(export)
-        let toml = try XCTUnwrap(String(data: data, encoding: .utf8))
-        XCTAssertTrue(toml.contains("initialContainerPrimarySpan = 0.5"))
-        XCTAssertEqual(try SettingsTOMLCodec.decode(data).appRules.first?.initialContainerPrimarySpan, 0.5)
+        let data = try SettingsLuauDocument.initialSource(export)
+        let source = try XCTUnwrap(String(data: data, encoding: .utf8))
+        XCTAssertTrue(source.contains("initialContainerPrimarySpan = 0.5"))
+        XCTAssertEqual(try SettingsLuauFixture.decode(data).appRules.first?.initialContainerPrimarySpan, 0.5)
     }
 
-    func testNilInitialContainerPrimarySpanIsOmittedFromJSONAndTOML() throws {
+    func testNilInitialContainerPrimarySpanIsOmittedFromJSONAndLuau() throws {
         let rule = AppRule(bundleId: "com.test.app", layout: .float)
         let json = try XCTUnwrap(
             JSONSerialization.jsonObject(with: JSONEncoder().encode(rule)) as? [String: Any]
@@ -130,13 +180,13 @@ final class AppRuleTests: XCTestCase {
 
         var export = SettingsExport.defaults()
         export.appRules = [rule]
-        let tomlData = try SettingsTOMLCodec.encode(export)
-        let toml = try XCTUnwrap(String(data: tomlData, encoding: .utf8))
-        XCTAssertFalse(toml.contains("initialContainerPrimarySpan"))
-        XCTAssertNil(try SettingsTOMLCodec.decode(tomlData).appRules.first?.initialContainerPrimarySpan)
+        let sourceData = try SettingsLuauDocument.initialSource(export)
+        let source = try XCTUnwrap(String(data: sourceData, encoding: .utf8))
+        XCTAssertFalse(source.contains("initialContainerPrimarySpan"))
+        XCTAssertNil(try SettingsLuauFixture.decode(sourceData).appRules.first?.initialContainerPrimarySpan)
     }
 
-    func testLegacyInitialColumnWidthTOMLKeyIsIgnoredAndDiagnosed() throws {
+    func testLegacyInitialColumnWidthLuauKeyIsRejected() throws {
         var export = SettingsExport.defaults()
         export.appRules = [
             AppRule(
@@ -145,7 +195,7 @@ final class AppRuleTests: XCTestCase {
                 initialContainerPrimarySpan: 0.5
             )
         ]
-        let canonical = String(decoding: try SettingsTOMLCodec.encode(export), as: UTF8.self)
+        let canonical = String(decoding: try SettingsLuauDocument.initialSource(export), as: UTF8.self)
         let legacy = Data(
             canonical.replacingOccurrences(
                 of: "initialContainerPrimarySpan",
@@ -153,19 +203,17 @@ final class AppRuleTests: XCTestCase {
             ).utf8
         )
 
-        let decoded = try SettingsTOMLCodec.decode(legacy)
-
-        XCTAssertNil(decoded.appRules.first?.initialContainerPrimarySpan)
-        XCTAssertEqual(
-            SettingsTOMLCodec.unknownKeyPaths(in: legacy),
-            ["appRules[0].initialColumnWidth"]
-        )
+        XCTAssertThrowsError(try SettingsLuauFixture.decode(legacy)) { error in
+            XCTAssertTrue(
+                error.localizedDescription.contains("appRules[0].initialColumnWidth"),
+                error.localizedDescription
+            )
+        }
     }
 
     @MainActor
     func testAppRulesRevisionChangesOnlyForDistinctRules() {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("OmniWMRuleRevision-\(UUID().uuidString)", isDirectory: true)
+        let root = TestTemporaryDirectory.make(prefix: "OmniWMRuleRevision")
         let settings = SettingsStore(
             persistence: SettingsFilePersistence(
                 directory: root.appendingPathComponent("config", isDirectory: true),
@@ -192,7 +240,7 @@ final class AppRuleTests: XCTestCase {
     func testIPCProjectionRoundTripsInitialContainerPrimarySpan() {
         let rule = AppRule(bundleId: "com.test.app", initialContainerPrimarySpan: 0.5)
         let definition = IPCRuleProjection.definition(from: rule)
-        let projectedRule = IPCRuleProjection.appRule(from: definition, id: rule.id)
+        let projectedRule = AppRule(definition: definition, id: rule.id)
         let snapshot = IPCRuleProjection.snapshot(
             from: projectedRule,
             position: 1,
@@ -222,7 +270,7 @@ final class AppRuleTests: XCTestCase {
     func testIPCProjectionRoundTripsScratchpad() {
         let rule = AppRule(bundleId: "com.test.app", scratchpad: 4)
         let definition = IPCRuleProjection.definition(from: rule)
-        let projectedRule = IPCRuleProjection.appRule(from: definition, id: rule.id)
+        let projectedRule = AppRule(definition: definition, id: rule.id)
         let snapshot = IPCRuleProjection.snapshot(
             from: projectedRule,
             position: 1,
@@ -236,7 +284,7 @@ final class AppRuleTests: XCTestCase {
     }
 
     @MainActor
-    func testIPCProjectionReportsTOMLLoadedInvalidScratchpadWithRawValue() throws {
+    func testIPCProjectionReportsLuauLoadedInvalidScratchpadWithRawValue() throws {
         let cases: [(rule: AppRule, message: String)] = [
             (
                 AppRule(bundleId: "com.test.app", scratchpad: ScratchpadIndex.range.upperBound + 1),
@@ -255,7 +303,7 @@ final class AppRuleTests: XCTestCase {
             var export = SettingsExport.defaults()
             export.appRules = [testCase.rule]
             let loaded = try XCTUnwrap(
-                SettingsTOMLCodec.decode(SettingsTOMLCodec.encode(export)).appRules.first
+                SettingsLuauFixture.decode(SettingsLuauDocument.initialSource(export)).appRules.first
             )
 
             let snapshot = IPCRuleProjection.snapshot(from: loaded, position: 1, invalidRegexMessagesByRuleId: [:])
@@ -277,6 +325,31 @@ final class AppRuleTests: XCTestCase {
         XCTAssertEqual(draft.initialContainerPrimarySpan, 0.75)
         XCTAssertNil(draft.initialContainerPrimarySpanError)
         XCTAssertEqual(draft.makeRule(), rule)
+    }
+
+    func testDraftDefaultsToTheGlobalBorderPlacementAndRoundTripsARuleChoice() {
+        XCTAssertNil(AppRuleDraft().borderPlacement)
+        for placement in BorderPlacement.allCases {
+            let rule = AppRule(bundleId: "com.test.app", borderPlacement: placement)
+            let draft = AppRuleDraft(rule: rule)
+            XCTAssertEqual(draft.borderPlacement, placement)
+            XCTAssertEqual(draft.makeRule(), rule)
+        }
+    }
+
+    func testDraftLeavesDimmingAloneUntilTheExemptionIsChosenAndRoundTripsIt() {
+        XCTAssertFalse(AppRuleDraft().exemptFromInactiveDimming)
+        XCTAssertNil(AppRuleDraft().identifierHint)
+        var anyWindow = AppRuleDraft()
+        anyWindow.exemptFromInactiveDimming = true
+        XCTAssertNotNil(anyWindow.identifierHint)
+        let rule = AppRule(bundleId: "com.test.app", exemptFromInactiveDimming: true)
+        let draft = AppRuleDraft(rule: rule)
+        XCTAssertTrue(draft.exemptFromInactiveDimming)
+        XCTAssertEqual(draft.makeRule(), rule)
+        var cleared = draft
+        cleared.exemptFromInactiveDimming = false
+        XCTAssertNil(cleared.makeRule().exemptFromInactiveDimming)
     }
 
     func testSelectingBundledApplicationReplacesOnlyApplicationIdentityMatchers() {
@@ -303,6 +376,68 @@ final class AppRuleTests: XCTestCase {
         XCTAssertTrue(draft.appNameMatcherEnabled)
         XCTAssertEqual(draft.appNameSubstring, "Bundleless")
         assertUnrelatedSelectionState(draft)
+    }
+
+    func testSelectingAnApplicationWithAnInvalidBundleIdUsesItsName() {
+        let identifier = "Viewer 1.2-arm64"
+        XCTAssertNotNil(AppRuleDraft(bundleId: identifier).bundleIdError)
+
+        var draft = AppRuleDraft(bundleId: "com.example.Previous")
+        draft.layoutAction = .float
+        draft.selectApplication(bundleId: identifier, appName: "Viewer")
+
+        XCTAssertTrue(draft.isValid)
+        let rule = draft.makeRule()
+        XCTAssertEqual(rule.bundleId, "")
+        XCTAssertEqual(rule.appNameSubstring, "Viewer")
+        XCTAssertEqual(rule.layout, .float)
+    }
+
+    func testGuidedRulePrefersAMatchableIdentifierAndKeepsWindowFiltersOnFallback() throws {
+        func snapshot(_ bundleId: String, name: String?) -> WindowDecisionDebugSnapshot {
+            WindowDecisionDebugSnapshot(
+                token: nil,
+                appName: name,
+                bundleId: bundleId,
+                title: "Document",
+                axRole: "AXWindow",
+                axSubrole: "AXStandardWindow",
+                appFullscreen: false,
+                manualOverride: nil,
+                disposition: .managed,
+                source: .heuristic,
+                layoutDecisionKind: .fallbackLayout,
+                deferredReason: nil,
+                admissionOutcome: .trackedTiling,
+                workspaceName: nil,
+                scratchpad: nil,
+                minWidth: nil,
+                minHeight: nil,
+                borderPlacement: nil,
+                exemptFromInactiveDimming: false,
+                initialNiriContainerPrimarySpan: nil,
+                ruleProvenance: .none,
+                heuristicReasons: [],
+                attributeFetchSucceeded: true
+            )
+        }
+
+        let name = "Viewer"
+        let invalid = "Viewer 1.2-arm64"
+        XCTAssertNotNil(AppRuleDraft(bundleId: invalid).bundleIdError)
+        let window = snapshot(invalid, name: name)
+        let fallback = try XCTUnwrap(AppRuleDraft.guided(from: window)).makeRule()
+        XCTAssertEqual(fallback.bundleId, "")
+        XCTAssertEqual(fallback.appNameSubstring, name)
+        XCTAssertEqual(fallback.titleSubstring, window.title)
+        XCTAssertEqual(fallback.axRole, window.axRole)
+        XCTAssertEqual(fallback.axSubrole, window.axSubrole)
+        XCTAssertNil(AppRuleDraft.guided(from: snapshot(invalid, name: nil)))
+
+        let valid = "com.example.Viewer"
+        let identified = try XCTUnwrap(AppRuleDraft.guided(from: snapshot(valid, name: name))).makeRule()
+        XCTAssertEqual(identified.bundleId, valid)
+        XCTAssertNil(identified.appNameSubstring)
     }
 
     func testInitialContainerPrimarySpanPercentConversionHandlesFractionsAndExtremeValues() {

@@ -34,9 +34,14 @@ final class MacOSHiddenAppTests: XCTestCase {
         )
         controller.workspaceManager.setAppHidden(true, pid: hiddenToken.pid, source: .ax)
         let router = IPCQueryRouter(controller: controller, appVersion: nil, sessionToken: "hidden-app-tests")
-        router.windowOrderedInProvider = { _ in true }
+        var checkedWindows: [UInt32] = []
+        router.windowOrderedInProvider = { windowId in
+            checkedWindows.append(windowId)
+            return true
+        }
 
         let windows = router.windowsResult(IPCQueryRequest(name: .windows)).windows
+        XCTAssertEqual(checkedWindows, [UInt32(visibleToken.windowId)])
         let hiddenWindow = try XCTUnwrap(windows.first { $0.pid == hiddenToken.pid })
         let visibleWindow = try XCTUnwrap(windows.first { $0.pid == visibleToken.pid })
 
@@ -51,6 +56,7 @@ final class MacOSHiddenAppTests: XCTestCase {
         )
         XCTAssertEqual(hiddenWindowJSON["isAppHidden"] as? Bool, true)
 
+        checkedWindows.removeAll()
         let visibleWindows = router.windowsResult(
             IPCQueryRequest(
                 name: .windows,
@@ -58,6 +64,7 @@ final class MacOSHiddenAppTests: XCTestCase {
                 fields: ["pid", "is-visible", "is-app-hidden"]
             )
         ).windows
+        XCTAssertEqual(checkedWindows, [UInt32(visibleToken.windowId)])
         XCTAssertEqual(visibleWindows.compactMap(\.pid), [visibleToken.pid])
         XCTAssertEqual(visibleWindows.first?.isVisible, true)
         XCTAssertEqual(visibleWindows.first?.isAppHidden, false)
@@ -202,6 +209,30 @@ final class MacOSHiddenAppTests: XCTestCase {
 
         XCTAssertTrue(controller.workspaceManager.hiddenState(for: token)?.workspaceInactive == true)
         XCTAssertGreaterThan(frameReadCount, frameReadsBeforeUnhide)
+    }
+
+    func testUnhidingAnAppWithAFloatingWindowRescansItSoItsKindIsReadAgain() throws {
+        let controller = makeController()
+        let workspaceId = try XCTUnwrap(controller.workspaceManager.workspaceId(for: "1", createIfMissing: true))
+        let floating = addWindow(pid: 880_021, windowId: 880_121, to: workspaceId, controller: controller)
+        let tiled = addWindow(pid: 880_022, windowId: 880_122, to: workspaceId, controller: controller)
+        XCTAssertTrue(controller.workspaceManager.setWindowMode(.floating, for: floating))
+        func rescans() -> [RescanScope] {
+            let layoutState = controller.layoutRefreshController.layoutState
+            return [layoutState.activeRefresh, layoutState.pendingRefresh].compactMap { refresh in
+                refresh.flatMap { $0.kind == .fullRescan ? $0.rescanScope : nil }
+            }
+        }
+        func hideAndUnhide(_ token: WindowToken) {
+            controller.workspaceManager.setAppHidden(true, pid: token.pid, source: .service)
+            controller.axEventHandler.handleAppUnhidden(pid: token.pid, source: .service)
+        }
+
+        hideAndUnhide(tiled)
+        XCTAssertEqual(rescans(), [])
+
+        hideAndUnhide(floating)
+        XCTAssertEqual(rescans(), [.targeted(appPIDs: [floating.pid], nativeSpaceIds: [])])
     }
 
     func testNativeFullscreenReasonSurvivesAppHideAndUnhide() throws {
@@ -667,6 +698,61 @@ final class MacOSHiddenAppTests: XCTestCase {
         )
     }
 
+    func testIPCWindowVisibilitySkipsUnrequestedFieldsAndRejectedWindows() throws {
+        let controller = makeController()
+        let workspaceId = try XCTUnwrap(controller.workspaceManager.workspaceId(for: "1", createIfMissing: true))
+        _ = controller.workspaceManager.focusWorkspace(named: "1")
+        let token = addWindow(pid: 880_044, windowId: 880_144, to: workspaceId, controller: controller)
+        let router = IPCQueryRouter(controller: controller, appVersion: nil, sessionToken: "ordered-in-tests")
+        router.windowOrderedInProvider = { windowId in
+            XCTFail("Unexpected visibility check for window \(windowId)")
+            return true
+        }
+
+        let ids = router.windowsResult(IPCQueryRequest(name: .windows, fields: ["window-id"])).windows
+        XCTAssertEqual(ids.compactMap(\.windowId), [token.windowId])
+        XCTAssertNil(ids.first?.isVisible)
+        let frames = router.windowsResult(IPCQueryRequest(name: .windows, fields: ["frame"])).windows
+        XCTAssertEqual(frames.count, 1)
+        XCTAssertNil(frames.first?.isVisible)
+        let apps = router.windowsResult(IPCQueryRequest(name: .windows, fields: ["is-app-hidden"])).windows
+        XCTAssertEqual(apps.first?.isAppHidden, false)
+        XCTAssertNil(apps.first?.isVisible)
+
+        for selectors in [
+            IPCQuerySelectors(visible: true, floating: true),
+            IPCQuerySelectors(visible: true, scratchpad: true),
+            IPCQuerySelectors(visible: true, app: "Unmatched app"),
+            IPCQuerySelectors(visible: true, bundleId: "test.unmatched")
+        ] {
+            let request = IPCQueryRequest(name: .windows, selectors: selectors, fields: ["is-visible"])
+            XCTAssertTrue(router.windowsResult(request).windows.isEmpty)
+        }
+    }
+
+    func testIPCWindowVisibilityUsesTheSameReadingForSelectionAndOutput() throws {
+        let controller = makeController()
+        let workspaceId = try XCTUnwrap(controller.workspaceManager.workspaceId(for: "1", createIfMissing: true))
+        _ = controller.workspaceManager.focusWorkspace(named: "1")
+        let token = addWindow(pid: 880_045, windowId: 880_145, to: workspaceId, controller: controller)
+        let router = IPCQueryRouter(controller: controller, appVersion: nil, sessionToken: "ordered-in-tests")
+        var checks = 0
+        router.windowOrderedInProvider = { _ in
+            checks += 1
+            return checks == 1
+        }
+        let request = IPCQueryRequest(
+            name: .windows, selectors: IPCQuerySelectors(visible: true), fields: ["window-id", "is-visible"]
+        )
+        let windows = router.windowsResult(request).windows
+        XCTAssertEqual(checks, 1)
+        XCTAssertEqual(windows.compactMap(\.windowId), [token.windowId])
+        XCTAssertEqual(windows.first?.isVisible, true)
+
+        XCTAssertTrue(router.windowsResult(request).windows.isEmpty)
+        XCTAssertEqual(checks, 2)
+    }
+
     func testIPCWindowVisibilityReportsOrderedOutWindowAsNotVisible() throws {
         let controller = makeController()
         let workspaceId = try XCTUnwrap(
@@ -706,11 +792,23 @@ final class MacOSHiddenAppTests: XCTestCase {
         _ = controller.workspaceManager.focusWorkspace(named: "1")
         let token = addWindow(pid: 880_043, windowId: 880_143, to: workspaceId, controller: controller)
         let router = IPCQueryRouter(controller: controller, appVersion: nil, sessionToken: "ordered-in-tests")
-        router.windowOrderedInProvider = { _ in nil }
+        var checks = 0
+        router.windowOrderedInProvider = { _ in
+            checks += 1
+            return nil
+        }
 
         let windows = router.windowsResult(IPCQueryRequest(name: .windows)).windows
 
         XCTAssertEqual(windows.first { $0.pid == token.pid }?.isVisible, true)
+        XCTAssertEqual(checks, 1)
+
+        let visibleWindows = router.windowsResult(
+            IPCQueryRequest(name: .windows, selectors: IPCQuerySelectors(visible: true), fields: ["pid"])
+        ).windows
+        XCTAssertEqual(visibleWindows.compactMap(\.pid), [token.pid])
+        XCTAssertNil(visibleWindows.first?.isVisible)
+        XCTAssertEqual(checks, 2)
     }
 
     private func makeController(
@@ -720,8 +818,7 @@ final class MacOSHiddenAppTests: XCTestCase {
             raiseWindow: { _ in }
         )
     ) -> WMController {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("OmniWMMacOSHiddenAppTests-\(UUID().uuidString)", isDirectory: true)
+        let root = TestTemporaryDirectory.make(prefix: "OmniWMMacOSHiddenAppTests")
         let settings = SettingsStore(
             persistence: SettingsFilePersistence(
                 directory: root.appendingPathComponent("config", isDirectory: true),

@@ -11,9 +11,32 @@ final class ColumnModeToastController {
         let monitorId: Monitor.ID
     }
 
+    enum Message: Equatable {
+        case notice(String)
+        case columnMode(isTabbed: Bool, columnId: NodeId)
+        case stackRefused(swapped: Bool, columnId: NodeId)
+        case overflowUndone(columnId: NodeId, window: WindowToken?)
+
+        var displayDuration: Duration {
+            switch self {
+            case .columnMode, .notice: .milliseconds(1500)
+            case .stackRefused,
+                 .overflowUndone: .milliseconds(4000)
+            }
+        }
+
+        var followed: (columnId: NodeId, window: WindowToken?)? {
+            switch self {
+            case .notice: nil
+            case let .columnMode(_, columnId),
+                 let .stackRefused(_, columnId): (columnId, nil)
+            case let .overflowUndone(columnId, window): (columnId, window)
+            }
+        }
+    }
+
     static let surfaceId = "column-mode-toast"
     static let topInset: CGFloat = 16
-    private static let displayDuration: Duration = .milliseconds(1500)
     private static let fadeDuration: TimeInterval = 0.2
 
     private let ownedWindowRegistry: OwnedWindowRegistry
@@ -22,6 +45,8 @@ final class ColumnModeToastController {
     private(set) var dismissalTask: Task<Void, Never>?
     private(set) var generation = 0
     private(set) var source: Source?
+    private(set) var message: Message?
+    private var pillSize: CGSize = .zero
 
     init(
         ownedWindowRegistry: OwnedWindowRegistry = .shared,
@@ -36,8 +61,8 @@ final class ColumnModeToastController {
     }
 
     func show(
-        message: String,
-        anchorFrame: CGRect,
+        _ message: Message,
+        columnFrame: CGRect,
         visibleFrame: CGRect,
         motion: MotionSnapshot,
         source: Source? = nil
@@ -45,14 +70,14 @@ final class ColumnModeToastController {
         if let visiblePanel = surface?.panel, visiblePanel.isVisible, !visiblePanel.isOnActiveSpace {
             destroy()
         }
-        let (panel, hostingView) = surface ?? makeSurface()
-
         dismissalTask?.cancel()
         generation += 1
         self.source = source
-        hostingView.rootView = ColumnModeToastView(message: message)
+        self.message = message
+        let (panel, hostingView) = prepareSurface(for: message)
+        pillSize = hostingView.fittingSize
         panel.setFrame(
-            Self.pillFrame(size: hostingView.fittingSize, anchorFrame: anchorFrame, visibleFrame: visibleFrame),
+            Self.pillFrame(size: pillSize, columnFrame: columnFrame, visibleFrame: visibleFrame),
             display: true
         )
         NSAnimationContext.runAnimationGroup { context in
@@ -65,7 +90,7 @@ final class ColumnModeToastController {
         let sleep = sleep
         dismissalTask = Task { @MainActor [weak self] in
             do {
-                try await sleep(Self.displayDuration)
+                try await sleep(message.displayDuration)
             } catch {
                 return
             }
@@ -74,10 +99,25 @@ final class ColumnModeToastController {
         }
     }
 
+    func show(
+        message: String, anchorFrame: CGRect, visibleFrame: CGRect, motion: MotionSnapshot, source: Source? = nil
+    ) {
+        show(.notice(message), columnFrame: anchorFrame, visibleFrame: visibleFrame, motion: motion, source: source)
+    }
+
+    func move(columnFrame: CGRect, visibleFrame: CGRect) {
+        guard let panel = surface?.panel, panel.isVisible else { return }
+        let origin = Self.pillFrame(size: pillSize, columnFrame: columnFrame, visibleFrame: visibleFrame).origin
+        if panel.frame.origin != origin {
+            panel.setFrameOrigin(origin)
+        }
+    }
+
     func hide() {
         dismissalTask?.cancel()
         dismissalTask = nil
         source = nil
+        message = nil
         surface?.panel.orderOut(nil)
     }
 
@@ -87,6 +127,10 @@ final class ColumnModeToastController {
         ownedWindowRegistry.unregister(surfaceId: Self.surfaceId)
         surface.panel.close()
         self.surface = nil
+    }
+
+    static func pillFrame(size: CGSize, columnFrame: CGRect, visibleFrame: CGRect) -> CGRect {
+        pillFrame(size: size, anchorFrame: columnFrame, visibleFrame: visibleFrame)
     }
 
     static func pillFrame(size: CGSize, anchorFrame: CGRect, visibleFrame: CGRect) -> CGRect {
@@ -117,7 +161,13 @@ final class ColumnModeToastController {
         hide()
     }
 
-    private func makeSurface() -> (panel: NSPanel, hostingView: NSHostingView<ColumnModeToastView>) {
+    private func prepareSurface(for message: Message)
+        -> (panel: NSPanel, hostingView: NSHostingView<ColumnModeToastView>)
+    {
+        if let surface {
+            surface.hostingView.rootView = ColumnModeToastView(message: message)
+            return surface
+        }
         let panel = NSPanel(
             contentRect: .zero,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -135,7 +185,7 @@ final class ColumnModeToastController {
         panel.level = .floating
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .stationary, .ignoresCycle]
 
-        let hostingView = NSHostingView(rootView: ColumnModeToastView(message: ""))
+        let hostingView = NSHostingView(rootView: ColumnModeToastView(message: message))
         panel.contentView = hostingView
 
         ownedWindowRegistry.register(
@@ -154,10 +204,20 @@ final class ColumnModeToastController {
 }
 
 struct ColumnModeToastView: View {
-    let message: String
+    let message: ColumnModeToastController.Message
+
+    private var text: String {
+        switch message {
+        case let .notice(message): message
+        case let .columnMode(isTabbed, _): isTabbed ? "Tabbed mode on" : "Tabbed mode off"
+        case let .stackRefused(swapped, _):
+            swapped ? "Not enough room to stack. Swapped positions." : "Not enough room to stack. Swap unavailable."
+        case .overflowUndone: "Not enough room for these windows, so the change was undone."
+        }
+    }
 
     var body: some View {
-        Text(verbatim: message)
+        Text(text)
             .font(.system(size: 13, weight: .semibold))
             .padding(.horizontal, 14)
             .frame(height: 30)

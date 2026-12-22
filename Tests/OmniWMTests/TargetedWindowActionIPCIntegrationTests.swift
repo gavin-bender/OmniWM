@@ -5,6 +5,7 @@ import ApplicationServices
 import CoreGraphics
 import Foundation
 @testable import OmniWM
+import OmniWMAutomation
 import OmniWMIPC
 import XCTest
 
@@ -150,6 +151,60 @@ final class TargetedWindowActionIPCIntegrationTests: XCTestCase {
         XCTAssertEqual(targeted.viewport.activeColumnIndex, focused.viewport.activeColumnIndex)
         XCTAssertEqual(targeted.frame(of: targeted.focused), focused.frame(of: focused.focused))
         assertFocusUnchanged(targeted)
+    }
+
+    func testFloatingAParkedColumnRevealsItWithoutMovingFocus() async throws {
+        let fixture = try await makeFlushLeftFixture()
+        let manager = fixture.controller.workspaceManager
+        let target = fixture.windows[0]
+        let before = try XCTUnwrap(fixture.frame(of: fixture.focused))
+        let entry = try XCTUnwrap(manager.entry(for: target.id))
+        let parked = CGRect(x: -499, y: 0, width: 500, height: 800)
+        XCTAssertTrue(fixture.controller.layoutRefreshController.hideWindow(
+            entry, monitor: fixture.monitor, side: .left, reason: .layoutTransient, observedFrame: parked
+        ))
+        XCTAssertNotNil(manager.hiddenState(for: target.id)?.offscreenSide)
+        XCTAssertTrue(fixture.controller.axManager.pendingParkWindowIds.contains(target.id.windowId))
+
+        XCTAssertTrue(fixture.controller.transitionWindowMode(
+            for: target.id, to: .floating, applyFloatingFrame: true, observedFrame: parked
+        ))
+
+        XCTAssertEqual(manager.entry(for: target.id)?.mode, .floating)
+        XCTAssertNil(manager.hiddenState(for: target.id))
+        XCTAssertFalse(fixture.controller.axManager.pendingParkWindowIds.contains(target.id.windowId))
+        let frame = try XCTUnwrap(manager.floatingState(for: target.id)?.lastFrame)
+        XCTAssertTrue(fixture.monitor.frame.contains(frame))
+        fixture.controller.layoutRefreshController.requestRelayout(
+            reason: .windowRuleReevaluation,
+            affectedWorkspaceIds: [fixture.niriWorkspaceId]
+        )
+        await WindowAdmissionTestSupport.drainLayoutRefreshes(fixture.controller)
+        XCTAssertNil(fixture.engine.findNode(for: target, in: fixture.niriWorkspaceId))
+        assertFocusUnchanged(fixture)
+        XCTAssertEqual(fixture.frame(of: fixture.focused), before)
+    }
+
+    func testFloatingKeepsDeferredAndInactiveWindowsParked() async throws {
+        let fixture = try await makeFlushLeftFixture()
+        let manager = fixture.controller.workspaceManager
+        let parked = CGRect(x: -499, y: 0, width: 500, height: 800)
+        let cases: [(reason: HiddenReason, applyFrame: Bool)] = [
+            (.layoutTransient(.left), false), (.workspaceInactive, true), (.scratchpad, true)
+        ]
+        for (index, test) in cases.enumerated() {
+            let token = fixture.windows[index].id
+            let hidden = HiddenState(
+                proportionalPosition: .zero,
+                referenceMonitorId: fixture.monitor.id,
+                reason: test.reason
+            )
+            manager.setHiddenState(hidden, for: token)
+            XCTAssertTrue(fixture.controller.transitionWindowMode(
+                for: token, to: .floating, applyFloatingFrame: test.applyFrame, observedFrame: parked
+            ))
+            XCTAssertEqual(manager.hiddenState(for: token), hidden)
+        }
     }
 
     func testFloatingAndScratchpadReleaseOfBackgroundWindowsKeepFocusAndTheFocusedFrame() async throws {
@@ -856,7 +911,7 @@ final class TargetedWindowActionIPCIntegrationTests: XCTestCase {
             state.selectedNodeId = focusedNode.id
             state.activeColumnIndex = focusedIndex
             state.activatePrevColumnOnRemoval = nil
-            state.viewOffsetToRestore = nil
+            state.fullscreenViewportRestore = nil
             state.jumpOffset(to: centeredOffset)
         }
         fixture.controller.layoutRefreshController.requestLayoutCommandRelayout(
@@ -1267,6 +1322,53 @@ final class TargetedWindowActionIPCIntegrationTests: XCTestCase {
         )
     }
 
+    func testEveryWindowActionHasTheSameOutcomeThroughTheCLIAndLuau() async throws {
+        let arguments = [
+            "workspace": "3", "number": String(IPCScratchpadSlots.range.lowerBound),
+            "direction": IPCDirection.left.rawValue, "cycle-direction": IPCCycleDirection.forward.rawValue,
+            "size-change": "+12%"
+        ]
+        for descriptor in IPCAutomationManifest.windowActionDescriptors {
+            let name = descriptor.name.rawValue
+            let cli = try await makeFixture(columnCount: 4, focusedIndex: 2)
+            let luau = try await makeFixture(columnCount: 4, focusedIndex: 2)
+            let target = cli.windows[1]
+            func words(_ id: String) throws -> [String] {
+                try [name] + descriptor.arguments.map { $0 == "opaque-id" ? id : try XCTUnwrap(arguments[$0]) }
+            }
+            let request = try XCTUnwrap(IPCWindowRequest(actionWords: words(opaqueId(target))))
+            let luauID = ConfigScriptWindowID.string(target.id, session: luau.controller.scriptSession.identity)
+            let dispatch = try ConfigScriptWindowRequest(testWords: words(luauID))
+            let cliResult = cli.router.handle(request)
+            let luauResult = luau.controller.performConfigScriptDispatch(
+                .window(dispatch),
+                target: luau.controller.configScriptTarget()
+            )
+            await WindowAdmissionTestSupport.drainLayoutRefreshes(cli.controller)
+            await WindowAdmissionTestSupport.drainLayoutRefreshes(luau.controller)
+            XCTAssertFalse([.notFound, .staleWindowId, .invalidArguments, .noChange].contains(cliResult), name)
+            XCTAssertEqual(cliResult, luauResult, name)
+            XCTAssertEqual(outcome(cli), outcome(luau), name)
+        }
+    }
+
+    private func outcome(_ fixture: Fixture) -> [String] {
+        let manager = fixture.controller.workspaceManager
+        let windows = fixture.windows.map { handle in
+            let workspace = manager.workspace(for: handle.id).flatMap { manager.descriptor(for: $0)?.name }
+            return [
+                "\(handle.id)", workspace ?? "none", String(describing: manager.entry(for: handle.id)?.mode),
+                String(describing: manager.scratchpadIndex(for: handle.id)),
+                String(manager.hiddenState(for: handle.id)?.isScratchpad == true)
+            ].joined(separator: " ")
+        }
+        return fixture.columnSignature() + windows + [
+            "focused \(fixture.focusRecorder.focusedTokens)",
+            "selected \(String(describing: manager.selectedManagedToken))",
+            "native \(String(describing: manager.nativeManagedFocusToken))"
+        ]
+    }
+
     private func opaqueId(_ handle: WindowHandle) -> String {
         IPCWindowOpaqueID.encode(pid: handle.id.pid, windowId: handle.id.windowId, sessionToken: "test")
     }
@@ -1316,8 +1418,7 @@ final class TargetedWindowActionIPCIntegrationTests: XCTestCase {
     }
 
     private func makeFixture(columnCount: Int, focusedIndex: Int) async throws -> Fixture {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("TargetedWindowActionIPCIntegrationTests-\(UUID().uuidString)", isDirectory: true)
+        let root = TestTemporaryDirectory.make(prefix: "TargetedWindowActionIPCIntegrationTests")
         let settings = SettingsStore(
             persistence: SettingsFilePersistence(
                 directory: root.appendingPathComponent("config", isDirectory: true),

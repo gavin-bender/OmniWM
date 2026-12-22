@@ -12,9 +12,13 @@ struct MonitorDisplayLabel: Equatable {
         duplicateIndex.map { "#\($0)" }
     }
 
+    var numberedName: String {
+        badgeText.map { "\(name) \($0)" } ?? name
+    }
+
     var accessibilityName: String {
         if let duplicateIndex {
-            return String(localized: "\(name), duplicate \(duplicateIndex)")
+            return "\(name), duplicate \(duplicateIndex)"
         }
         return name
     }
@@ -30,9 +34,31 @@ enum MonitorSettingsTabModel {
     struct RoutingEditorLayout {
         let settings: [MonitorRoutingSettings]
         let source: RoutingSource
+        var arrangementID: MonitorArrangement.ID?
 
         var usesMacOSFallback: Bool {
             source == .macOS && !settings.isEmpty
+        }
+
+        func neighborPreview(
+            from selected: Monitor.ID?,
+            monitors: [Monitor],
+            labels: [Monitor.ID: MonitorDisplayLabel]
+        ) -> [(direction: String, name: String)] {
+            guard let selected else { return [] }
+            let directions: [(String, Direction)] = [
+                ("Left", .left),
+                ("Right", .right),
+                ("Up", .up),
+                ("Down", .down)
+            ]
+            let grid = MonitorRouting.Grid(layout: settings, monitors: monitors)
+            return directions.map { label, direction in
+                guard case let .monitor(neighbor)? = grid?.adjacent(
+                    from: selected, direction: direction, wrapAround: false
+                ) else { return (label, "None") }
+                return (label, labels[neighbor.id]?.numberedName ?? neighbor.name)
+            }
         }
     }
 
@@ -45,7 +71,8 @@ enum MonitorSettingsTabModel {
         {
             return RoutingEditorLayout(
                 settings: completeLayout,
-                source: arrangements[index].monitors.count == monitors.count ? .exact : .inherited
+                source: arrangements[index].monitors.count == monitors.count ? .exact : .inherited,
+                arrangementID: arrangements[index].id
             )
         }
 
@@ -82,6 +109,13 @@ enum MonitorSettingsTabModel {
         Monitor.sortedByPosition(monitors)
     }
 
+    static func refreshedSelection(_ previous: Monitor?, monitors: [Monitor]) -> Monitor.ID? {
+        if let previous, let current = OutputId(from: previous).resolveMonitor(in: monitors) {
+            return current.id
+        }
+        return sortedMonitors(monitors).first?.id
+    }
+
     static func normalizedSelection(_ selectedMonitor: Monitor.ID?, monitors: [Monitor]) -> Monitor.ID? {
         guard !monitors.isEmpty else { return nil }
 
@@ -116,8 +150,8 @@ enum MonitorSettingsTabModel {
 extension Monitor.Orientation {
     var displayName: String {
         switch self {
-        case .horizontal: String(localized: "Horizontal")
-        case .vertical: String(localized: "Vertical")
+        case .horizontal: "Horizontal"
+        case .vertical: "Vertical"
         }
     }
 }

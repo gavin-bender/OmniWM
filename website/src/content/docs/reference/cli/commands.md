@@ -23,7 +23,7 @@ omniwmctl <command> [arguments...] [--format json|ndjson|table|tsv|text] [--json
 | `rule` | remote | Manage persisted window rules and reapply them to windows |
 | `workspace` | remote | Perform workspace actions such as focusing, moving, or renaming by workspace name |
 | `window` | remote | Perform window actions using session-scoped opaque IDs; it also supports [window marks](/reference/cli/actions/#window-marks) and [window gather](/reference/cli/actions/#window-gather) |
-| `shell` | remote | Set [values for Luau bar widgets](/reference/cli/actions/#shell-widgets) or open their popouts |
+| `shell` | remote | Control [widgets and drawers](/reference/cli/actions/#shell-widgets), change profiles and themes, or copy a widget or library for editing |
 | `subscribe` | remote | Stream the subscribe handshake plus live event envelopes as JSON |
 | `watch` | remote | Consume subscription events and run a child command once per event |
 | `help`, `--help`, `-h` | local | Print CLI usage text without connecting to IPC |
@@ -99,6 +99,8 @@ omniwmctl command <command-path> [arguments...]
 
 `command move <direction>` follows the active layout's orientation and configured edge behavior, including optional monitor crossing. The explicit consume-or-expel commands use fixed Niri column order, never wrap or cross monitors, and cannot be assigned as shortcuts.
 
+`command move <direction>` and the four consume and expel commands return `no_change` when the layout stays unchanged. For example, `command move up` on a lone window in a horizontal Niri column has nowhere to go if there is no monitor above it. A successful column swap or monitor transfer returns `executed`.
+
 In Dwindle, `focus left/right` remains spatial. `focus up/down` traverses a group's eligible tabs; at the group edge it tries a spatial neighbor, then the configured monitor transition, and wraps locally only when neither exit succeeds. `move <direction>` joins a singleton with the touching tile or extracts only the active member from a group onto that side. Moving between two existing groups is a two-step extract-then-join operation. Use `move-column <direction>` when the complete tile or group should move instead.
 
 ### Workspace Switching
@@ -111,6 +113,8 @@ In Dwindle, `focus left/right` remains spatial. `focus up/down` traverses a grou
 | `command switch-workspace back-and-forth` | — | shared | Switch to the previously active workspace |
 | `command switch-workspace anywhere` | `<number>` | shared | Focus a workspace by numeric workspace ID across all monitors |
 | `command switch-workspace slot` | `<number>` | shared | Switch to the workspace at a one-based position in the interaction monitor's ordered workspace list |
+
+With [`workspaceSwitchWrapAround`](/config/settings-reference/#general) set to `false`, `next` and `prev` stop at the ends of the workspace order.
 
 ### Move to Workspace
 
@@ -142,13 +146,15 @@ Workspace IDs are global, so `switch-workspace 3` targets workspace `3` wherever
 
 | Command | Arguments | Layout | Description |
 |---------|-----------|--------|-------------|
-| `command center-column` | — | niri | Center the focused Niri column without changing focus |
+| `command align-column left` | — | niri | Move the focused Niri column to the left edge of the viewport, or the bottom of a vertical strip, without changing focus |
+| `command align-column center` | — | niri | Center the focused Niri column without changing focus |
+| `command align-column right` | — | niri | Move the focused Niri column to the right edge of the viewport, or the top of a vertical strip, without changing focus |
 | `command center-visible-columns` | — | niri | Center the current block of fully visible Niri columns in the viewport |
 | `command move-column` | `<left\|right\|up\|down>` | shared left/right; dwindle up/down | Move a Niri column horizontally or swap a complete Dwindle tile/group without monitor fallback |
 | `command move-column-to-first` | — | niri | Move the focused Niri column to the first position |
 | `command move-column-to-last` | — | niri | Move the focused Niri column to the last position |
 | `command move-column-to-index` | `<number>` | niri | Move the focused Niri column to a one-based index |
-| `command move-column-to-workspace` | `<number>` | niri | Move the focused Niri column to a Niri workspace by workspace ID |
+| `command move-column-to-workspace` | `<number>` | niri | Move the focused column to a Niri workspace by workspace number |
 | `command move-column-to-workspace up` | — | niri | Move focused column to the adjacent workspace above |
 | `command move-column-to-workspace down` | — | niri | Move focused column to the adjacent workspace below |
 | `command toggle-column-tabbed` | — | niri | Toggle tabbed mode for the focused column |
@@ -162,8 +168,14 @@ Workspace IDs are global, so `switch-workspace 3` targets workspace `3` wherever
 | `command set-container-primary-span` | `<size-change>` | niri | Set or adjust the focused container primary span |
 | `command set-window-primary-span` | `<size-change>` | niri | Set or adjust the focused window primary span |
 | `command set-window-secondary-span` | `<size-change>` | niri | Set or adjust the focused window secondary span |
+| `command set-visible-containers` | `<number>` | shared | Set how many Niri columns fit on screen, from 1 to 5, or `0` for Off, as the Visible Containers setting does |
+| `command set-center-focused-column` | `never\|always\|on-overflow` | shared | Change the global Niri **Center Focused Column** setting from any workspace |
 
 `<size-change>` accepts fixed pixels (`100`), proportions (`50%`), fixed deltas (`+10`), or proportional deltas (`-10%`).
+
+`command align-column` moves the viewport once and leaves focus, widths and settings alone. It works with **Center Focused Column** set to **Always**, and the next focus move follows that setting. Left and right use the effective working-area gaps and make room for edge peeks when enabled. The viewport can stop at a strip end. A fullscreen or oversized column uses its usual fit behavior. Left and right leave a lone window using **Fill** or **Custom** fit, or a strip centered by **Always Center Single Column**, in place. Use `command align-column center` in place of `command center-column`.
+
+Use `omniwmctl command set-center-focused-column on-overflow` to keep neighboring columns together when they fit. Use `always` to center each column you focus or `never` to scroll only as needed. The setting is saved in [`settings.luau`](/config/settings-reference/#niri) and survives a restart. The file spells `on-overflow` as `onOverflow`. Displays with their own override keep it. Selecting the current global value returns `no_change`.
 
 ### Dwindle Operations
 
@@ -174,6 +186,7 @@ Workspace IDs are global, so `switch-workspace 3` targets workspace `3` wherever
 | `command swap-split` | — | dwindle | Swap the active split |
 | `command resize` | `<horizontal\|vertical> <grow\|shrink>` | dwindle | Grow or shrink the selected window along an axis |
 | `command resize-focused` | `<grow\|shrink>` | dwindle | Grow or shrink the focused window |
+| `command resize-direction` | `<left\|right\|up\|down>` | dwindle | Move the focused window's right or bottom border toward a direction, or its opposite border when it has none |
 | `command preselect` | `<left\|right\|up\|down>` | dwindle | Set the preselection direction |
 | `command preselect clear` | — | dwindle | Clear the preselection |
 
@@ -189,6 +202,8 @@ Workspace IDs are global, so `switch-workspace 3` targets workspace `3` wherever
 | `command toggle-fullscreen` | — | shared | Toggle OmniWM-managed fullscreen |
 | `command toggle-native-fullscreen` | — | shared | Toggle native macOS fullscreen |
 
+See [cycling widths](/features/macos-fusion/#resizing) for how `cycle-size` and `cycle-window-primary-span` handle Niri size presets.
+
 ### Window Management
 
 | Command | Arguments | Layout | Description |
@@ -201,15 +216,25 @@ Workspace IDs are global, so `switch-workspace 3` targets workspace `3` wherever
 | `command scratchpad assign <number>` | — | shared | Assign the focused window to scratchpad 1-10, or remove it when already there |
 | `command scratchpad toggle <number>` | — | shared | Show or hide the windows in scratchpad 1-10 |
 
+### OmniShell Apps
+
+For an [OmniShell app](/omnishell/guides/apps/), use its folder name under `~/.config/omniwm/apps/` as `<app-id>`. These commands only work with apps hosted by OmniWM.
+
+| Command | Arguments | Layout | Description |
+|---------|-----------|--------|-------------|
+| `command app-open` | `<app-id>` | shared | Focus the app’s most recently used window, or open one if none exists |
+| `command app-new-window` | `<app-id>` | shared | Open a new window even if the app is already open |
+
 ### UI Toggles
 
 | Command | Arguments | Layout | Description |
 |---------|-----------|--------|-------------|
 | `command open-command-palette` | — | shared | Toggle the command palette |
 | `command open-command-palette` | `<windows\|menu\|clipboard\|commands\|applications\|files\|themes>` | shared | Open the command palette in a mode; switch to it if open, close it if already there |
-| `command window-switcher` | `<next\|previous>` | shared | **Unreleased:** available when building from `main`. Open the window switcher in the remembered scope, or move its selection if open; releasing the held modifiers focuses the selection |
-| `command window-switcher` | `<next\|previous> <active-workspace\|visible-workspaces\|all-workspaces>` | shared | **Unreleased:** available when building from `main`. Open the window switcher in a scope, or move its selection if open; releasing the held modifiers focuses the selection |
+| `command window-switcher` | `<next\|previous>` | shared | Open the window switcher in the remembered scope, or move its selection if open; releasing the held modifiers focuses the selection |
+| `command window-switcher` | `<next\|previous> <active-workspace\|visible-workspaces\|all-workspaces>` | shared | Open the window switcher in a scope, or move its selection if open; releasing the held modifiers focuses the selection |
 | `command open-menu-anywhere` | — | shared | Open the menu surface |
+| `command open-settings` | — | shared | Open OmniWM Settings, or bring it forward if it's open |
 | `command hide-top-bar` | — | shared | Hide the workspace bar and auto-hide the macOS menu bar |
 | `command toggle-top-bar` | — | shared | Switch between the native menu bar and OmniWM workspace bar |
 | `command cycle-top-bar` | — | shared | Cycle through native, OmniWM, and hidden top bars |
@@ -218,6 +243,10 @@ Workspace IDs are global, so `switch-workspace 3` targets workspace `3` wherever
 | `command toggle-quake-terminal` | — | shared | Toggle the configured Quake terminal |
 | `command toggle-overview` | — | shared | Open Overview when it is closed, or dismiss it onto the current selection when it is open |
 | `command toggle-system-stats` | — | shared | Toggle the system stats popup when a workspace-bar System Stats button is available |
+| `command toggle-inactive-dimming` | — | shared | Turn [Dim Inactive Windows](/features/dim-inactive-windows/) on or off and save the setting |
+| `command set-inactive-dimming` | `<on\|off>` | shared | Turn Dim Inactive Windows on or off and save the setting |
+| `command set-inactive-dimming direction` | `<dark\|light>` | shared | Dim inactive windows toward dark or light and save the setting |
+| `command set-inactive-dimming strength` | `<0-1>` | shared | Set how far inactive windows move, from `0` to `1` (`0.05` is 5%), and save the setting |
 
 For example, run `omniwmctl command hidden-bar panel` to show or dismiss the Hidden Bar panel.
 

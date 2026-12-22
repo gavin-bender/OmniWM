@@ -57,7 +57,7 @@ final class ShellVitreusPadTests: XCTestCase {
     private func pad(seed: [String: [UInt8]] = [:]) throws -> ShellRenderedWidget {
         let shell = try VitreusFixture.shell()
         let folder = shell.deletingLastPathComponent()
-        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        addTeardownBlock { try? ShellStyleFixture.discard(folder) }
         let widget = try VitreusFixture.clocked(shell, now: 1000, seed: seed)
         try VitreusFixture.click(widget, key: "tab-pad")
         _ = VitreusFixture.drain(widget)
@@ -144,8 +144,10 @@ final class ShellVitreusPadTests: XCTestCase {
         XCTAssertEqual(rows(restored).keys.sorted(), [1, 2, 3])
         let layout = restored.surface.layout
         let accent = UInt16(ShellRole.accent.rawValue + 1)
-        let checked = Set(layout.core.elements { _ in true }
-            .filter { layout.core.paint(of: $0).fill.role & 0xFF == accent }.map { layout.core.parent(of: $0) })
+        let checked = Set(
+            layout.core.elements { _ in true }
+                .filter { layout.core.paint(of: $0).fill.role & 0xFF == accent }.map { layout.core.parent(of: $0) }
+        )
         XCTAssertEqual(
             rows(restored).sorted { $0.key < $1.key }.map { checked.contains($0.value) },
             [false, true, false]
@@ -241,7 +243,7 @@ final class ShellVitreusPadTests: XCTestCase {
     func testAFocusedPadEditorSurvivesATabSwitchRevealAndIsReleasedWhenTheDeskCloses() throws {
         let shell = try VitreusFixture.shell()
         let folder = shell.deletingLastPathComponent()
-        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        addTeardownBlock { try? ShellStyleFixture.discard(folder) }
         let widget = try ShellRenderedWidget(
             source: VitreusFixture.source(shell), resources: VitreusFixture.resources(shell, animations: true)
         )

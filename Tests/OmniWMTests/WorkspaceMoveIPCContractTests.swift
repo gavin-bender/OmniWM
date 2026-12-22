@@ -2,6 +2,7 @@
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
 import Foundation
+import OmniWMAutomation
 @testable import OmniWMCtl
 import OmniWMIPC
 import XCTest
@@ -130,8 +131,10 @@ final class WorkspaceMoveIPCContractTests: XCTestCase {
             )
         )
 
-        XCTAssertTrue(CLICompletionSelector.suggestions(words: ["omniwmctl", "workspace", ""])
-            .contains("move-to-monitor"))
+        XCTAssertTrue(
+            CLICompletionSelector.suggestions(words: ["omniwmctl", "workspace", ""])
+                .contains("move-to-monitor")
+        )
         XCTAssertEqual(
             Set(CLICompletionSelector.suggestions(words: ["omniwmctl", "workspace", "move-to-monitor", "S", ""])),
             Set(["left", "right", "up", "down", "--force"])

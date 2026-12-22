@@ -4,7 +4,6 @@
 import AppKit
 @testable import OmniWM
 import OmniWMShellCore
-import TOML
 import XCTest
 
 @MainActor
@@ -59,6 +58,24 @@ final class ShellSolidBlackPaletteTests: XCTestCase {
         source.bars = [key: bar(solidBlack: true)]
         host.updateBars()
         XCTAssertTrue(surface.palette === resources.darkPalette)
+    }
+
+    func testBarsUnderADarkMenuBarDrawWithTheDarkPalette() {
+        let host = ShellWidgetHost(
+            configDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
+            resources: ShellResources(motion: MotionPolicy(animationsEnabled: false)),
+            world: { ShellWorldData() }, vars: { [:] }, bars: { [:] }, onLayoutChange: {},
+            onCommand: { _, _ in }, onMenu: { _ in }, onPreview: { _ in }, onDrag: { _ in },
+            onPopoutChange: {}, onTitleDemandChange: { _ in }
+        )
+        let key = ShellBarKey(monitor: Monitor.ID(displayId: 92203))
+        var data = ShellBarData()
+        host.bars = [key: data]
+        XCTAssertTrue(host.palette(for: key) === host.resources.palette)
+
+        data.style.dark = true
+        host.bars = [key: data]
+        XCTAssertTrue(host.palette(for: key) === host.resources.darkPalette)
     }
 
     func testIslandPlacementKeepsTheAppPaletteUnderASolidBlackBar() {
@@ -190,15 +207,18 @@ final class ShellSolidBlackPaletteTests: XCTestCase {
 
     func testTransparentBarInksRemainReadableOnTheThemeGroundAndUseBlackGlyphShadows() throws {
         let sources = try ShellStyleFixture.themes()
-        XCTAssertTrue(sources.contains { $0.source.lastPathComponent == "everforest.toml" })
+        XCTAssertTrue(sources.contains { $0.source.lastPathComponent == "everforest.luau" })
         let roles: [ShellRole] = [
             .foreground, .secondaryForeground, .mutedForeground, .accent, .success, .warning, .error
         ]
         for (_, source) in sources {
             let name = source.deletingPathExtension().lastPathComponent
-            let toml = try TOMLDecoder().decode([String: TOMLNode].self, from: Data(contentsOf: source))
+            guard case let .record(values) = try ShellLuauDocument.load(at: source).value else {
+                XCTFail("Expected a theme table in \(source.lastPathComponent)")
+                continue
+            }
             var problems: [String] = []
-            let theme = ShellTheme(toml: toml, name: name, problems: &problems)
+            let theme = ShellTheme(values: values, name: name, problems: &problems)
             XCTAssertEqual(problems, [], name)
             for appearance in [ShellPalette.lightAppearance, ShellPalette.darkAppearance] {
                 let palette = ShellPalette(theme: theme, appearance: appearance, forTransparentBar: true)

@@ -5,6 +5,15 @@ import AppKit
 import OmniWMIPC
 import SwiftUI
 
+struct WorkspaceBarShownFrames: Equatable {
+    var primary: CGRect?
+    var secondary: CGRect?
+
+    var count: Int {
+        (primary == nil ? 0 : 1) + (secondary == nil ? 0 : 1)
+    }
+}
+
 @MainActor
 final class WorkspaceBarManager {
     var screenProvider: @MainActor (CGDirectDisplayID) -> NSScreen? = { displayId in
@@ -19,7 +28,11 @@ final class WorkspaceBarManager {
         panel.setFrame(frame, display: true)
     }
 
+    var menuBarIsDark = false
+    private(set) var menuBarHiddenByShellBars = false
+
     private(set) var barsByMonitor: [Monitor.ID: WorkspaceBarInstance] = [:]
+    var shownBarFrames: [Monitor.ID: WorkspaceBarShownFrames] = [:]
     weak var controller: WMController?
     private weak var settings: SettingsStore?
     let menuPresenter = WorkspaceBarMenuPresenter()
@@ -27,7 +40,6 @@ final class WorkspaceBarManager {
     var menuMonitorId: Monitor.ID?
     var renameMonitorId: Monitor.ID?
     let dragController = WorkspaceBarDragController()
-    var autoHideTargets: [WorkspaceBarAutoHideTarget] = []
     var autoHideState = WorkspaceBarAutoHideState()
     let autoHideDelays = WorkspaceBarAutoHideDelays()
     var hoverPreview: WorkspaceBarHoverPreviewController?
@@ -42,8 +54,18 @@ final class WorkspaceBarManager {
     private let surfaceCoordinator = SurfaceCoordinator.shared
     private var hiddenBarJoin: HiddenBarPanelPlacement.Join?
     var shellHost: ShellWidgetHost?
+    var wallpaperPalette: ShellWallpaperPaletteWriter?
+    var isQuittingShell = false
+    var makeWallpaperPalette: @MainActor (
+        URL, ShellWallpaperScheme, @escaping @MainActor (String) -> Void
+    ) -> ShellWallpaperPaletteWriter = { destination, scheme, onFailure in
+        ShellWallpaperPaletteWriter(destination: destination, scheme: scheme, onFailure: onFailure)
+    }
+
     let shellPermissions = ShellNetworkPermissions()
+    lazy var shellDesktopPresentations = ShellDesktopPresentations()
     var commandPaletteResources: ShellResources?
+    var commandPaletteTheme: ShellTheme?
     var commandPaletteColorsObserver: NSObjectProtocol?
     var commandPaletteConfigCache: ShellConfig?
     var shellPermissionPrompts: ShellPermissionPrompts?
@@ -67,8 +89,9 @@ final class WorkspaceBarManager {
     let shellSessionToken = UUID().uuidString
     var shellPreview: ShellPreview?
     var shellDrag = ShellDragState()
-    var shellHiddenBarBitmaps: Set<String> = []
-    var retiredShellHiddenBarBitmaps: Set<String> = []
+    var shellHiddenBarBitmaps = ShellBitmapSet()
+    var statusItemBridge: StatusItemBridgeController?
+    var statusItemBitmaps = ShellBitmapSet()
     var menuBarHold: MenuBarAutohideHold?
     let nativeMenuBarReveal = NativeMenuBarReveal()
     var monitorsYieldingToMenuBar: Set<Monitor.ID> = []
@@ -78,6 +101,16 @@ final class WorkspaceBarManager {
     let overlayMonitor = NativeMenuBarReveal()
     var mouseMenuRevealMonitor: Monitor.ID?
     var revealedMenuMonitors: Set<Monitor.ID> = []
+    var bannerWatcher: NativeNotificationBannerWatcher?
+
+    var menuBarOverflow: NativeMenuBarOverflowWatcher? {
+        didSet {
+            oldValue?.setActive(false)
+            menuBarOverflow?.onChange = { [weak self] in
+                self?.controller?.requestWorkspaceBarRefresh()
+            }
+        }
+    }
 
     isolated deinit {
         wallpaperRefresh?.cancel()
@@ -107,17 +140,7 @@ final class WorkspaceBarManager {
         settings.liveShellNamesForHotkeys = { [weak self] in
             self?.shellHost?.toggleNames ?? []
         }
-        settings.shellPermissions.onDecisionsChange = { [weak self, weak settings] in
-            guard let settings else { return }
-            self?.updateShellPermissions(settings)
-        }
-        if shellPermissionPrompts == nil {
-            shellPermissionPrompts = ShellPermissionPrompts(settings: settings.shellPermissions) { [weak self] in
-                ShellPermissionPromptPanel.present(
-                    $0, title: self?.shellPermissionTitle(of: $0.principal) ?? $0.principal.name, answer: $1
-                )
-            }
-        }
+        configureShellPermissions(settings: settings)
         configureDragController(controller: controller)
         syncHoverPreview(controller: controller, settings: settings)
     }
@@ -126,7 +149,19 @@ final class WorkspaceBarManager {
         guard let controller, let settings else { return }
 
         updateMenuBarRevealTracking(bars)
+        menuBarHiddenByShellBars = anyBarRequestsMenuBarAutohide(bars, controller: controller, settings: settings)
+        let shellHostWasRunning = shellHost != nil
         prepareShell(for: bars, settings: settings)
+        for bar in bars {
+            shellHost?.setBar(on: bar.monitor.id, hidden: !bar.visible)
+        }
+        if (shellHost != nil) != shellHostWasRunning {
+            let settledMenuBarHidden = anyBarRequestsMenuBarAutohide(bars, controller: controller, settings: settings)
+            if settledMenuBarHidden != menuBarHiddenByShellBars {
+                menuBarHiddenByShellBars = settledMenuBarHidden
+                shellHost?.updateBars()
+            }
+        }
         var staleMonitorIds = Set(barsByMonitor.keys)
         for bar in bars where bar.isRetained {
             staleMonitorIds.remove(bar.monitor.id)
@@ -156,6 +191,10 @@ final class WorkspaceBarManager {
         }
         updateShellHiddenBarPlacement()
         rebuildAutoHideTargets()
+        menuBarOverflow?.setActive(bars.contains {
+            settings.workspaceBar.resolved(for: $0.monitor).notchMode == .fillLeftOfNotch
+        })
+        bannerWatcher?.setActive(!barsByMonitor.isEmpty)
         updateMenuBarHold(on: bars.map(\.monitor))
     }
 
@@ -176,12 +215,16 @@ final class WorkspaceBarManager {
         let measurementView = NSHostingView(rootView: WorkspaceBarMeasurementView(snapshot: snapshot))
         let screen = screenProvider(monitor.displayId)
         let panel = makePanel(screen: screen)
+        let appearance = barAppearance(for: resolved, on: monitor)
+        measurementView.appearance = appearance
         let primary = WorkspaceBarIslandPanel(
             panel: panel,
             rootView: makeBarView(model: model, slice: .all, monitorId: monitor.id),
             resolved: resolved,
-            monitor: monitor
+            monitor: monitor,
+            appearance: appearance
         )
+        if let bannerWatcher { primary.applyNotificationBanners(bannerWatcher.banners) }
 
         primary.systemOverlay = systemOverlays[monitor.id]
         let instance = WorkspaceBarInstance(
@@ -193,7 +236,6 @@ final class WorkspaceBarManager {
         )
         barsByMonitor[monitor.id] = instance
 
-        instance.applyCurrentAppearance()
         updateBarFrameAndPosition(for: monitor, resolved: resolved, snapshot: snapshot, instance: instance)
         surfaceCoordinator.register(
             window: primary.panel,
@@ -226,7 +268,7 @@ final class WorkspaceBarManager {
             )
             rebuildAutoHideTargets()
         }
-        instance.applyCurrentAppearance()
+        instance.applyAppearance(barAppearance(for: resolved, on: monitor))
         instance.applyPanelSettings(resolved: resolved)
         updateBarFrameAndPosition(for: monitor, resolved: resolved, snapshot: snapshot, instance: instance)
         return true
@@ -285,6 +327,7 @@ final class WorkspaceBarManager {
             instance.primary.panel.orderOut(nil)
             instance.primary.panel.close()
             barsByMonitor.removeValue(forKey: monitorId)
+            shownBarFrames.removeValue(forKey: monitorId)
             shellHost?.removeSurfaces(for: monitorId)
         }
     }
@@ -300,7 +343,10 @@ final class WorkspaceBarManager {
         mouseMenuRevealMonitor = nil
         revealedMenuMonitors = []
         autoHideDelays.cancelAll()
-        autoHideTargets = []
+        if !autoHideState.targets.isEmpty {
+            autoHideState.replaceTargets([])
+            controller?.pointerEdgeBarrier.publishBarRevealTargets([])
+        }
         handleAutoHideMouseMoved(at: .zero)
         notificationBadgeTargetsByMonitor.removeAll()
         hoverPreview?.dismiss()
@@ -319,6 +365,9 @@ final class WorkspaceBarManager {
             stopShellHost()
         }
         syncNotificationBadges()
+        menuBarOverflow?.setActive(false)
+        bannerWatcher?.setActive(false)
+        statusItemBridge?.session.cancel()
         menuBarHold?.update(topBarMode: nil, configuredHiding: false)
     }
 
@@ -360,13 +409,17 @@ final class WorkspaceBarManager {
             if instance.model.zones != zones {
                 instance.model.zones = zones
             }
-            instance.primary.applyFrame(frame, using: frameApplier)
+            instance.primary.applyFrame(
+                frame, fittingWidth: snapshot.orientation.isVertical ? 0 : length, using: frameApplier
+            )
         }
         if !resolved.systemStatsButton {
             closeShellSystemStats(on: instance.monitorId)
         }
     }
+}
 
+extension WorkspaceBarManager {
     private func updateIslandView(
         _ island: WorkspaceBarIslandPanel,
         model: WorkspaceBarModel,
@@ -378,9 +431,7 @@ final class WorkspaceBarManager {
         island.slice = slice
         island.hostingView.rootView = makeBarView(model: model, slice: slice, monitorId: monitorId)
     }
-}
 
-extension WorkspaceBarManager {
     func topBarBottom(on monitorId: Monitor.ID) -> CGFloat? {
         guard let instance = barsByMonitor[monitorId], let controller, !instance.model.isRetracted else { return nil }
         let resolved = controller.workspaceBarPresentation(for: instance.monitor)
@@ -457,9 +508,11 @@ extension WorkspaceBarManager {
             panel: makePanel(screen: screenProvider(instance.monitor.displayId)),
             rootView: makeBarView(model: instance.model, slice: .secondary, monitorId: instance.monitorId),
             resolved: resolved,
-            monitor: instance.monitor
+            monitor: instance.monitor,
+            appearance: instance.primary.panel.appearance
         )
         island.systemOverlay = systemOverlays[instance.monitorId]
+        if let bannerWatcher { island.applyNotificationBanners(bannerWatcher.banners) }
         surfaceCoordinator.register(
             window: island.panel,
             id: instance.secondarySurfaceId(),
@@ -484,12 +537,20 @@ extension WorkspaceBarManager {
         instance: WorkspaceBarInstance
     ) {
         updateIslandView(instance.primary, model: instance.model, slice: .active, monitorId: instance.monitorId)
-        instance.primary.applyFrame(split.activeFrame, using: frameApplier)
+        instance.primary.applyFrame(
+            split.activeFrame,
+            fittingWidth: instance.measuredLength(for: instance.model.snapshot, slice: .active),
+            using: frameApplier
+        )
         if let secondaryFrame = split.secondaryFrame,
            let secondary = instance.secondary ?? makeSecondaryPanel(for: instance, resolved: resolved)
         {
             updateIslandView(secondary, model: instance.model, slice: .secondary, monitorId: instance.monitorId)
-            secondary.applyFrame(secondaryFrame, using: frameApplier)
+            secondary.applyFrame(
+                secondaryFrame,
+                fittingWidth: instance.measuredLength(for: instance.model.snapshot, slice: .secondary),
+                using: frameApplier
+            )
             instance.secondary = secondary
         } else {
             removeSecondaryPanel(from: instance)

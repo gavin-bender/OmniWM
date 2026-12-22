@@ -53,6 +53,12 @@ extension NiriLayoutEngine {
     func updateMonitorSettings(_ settings: ResolvedNiriSettings, for monitorId: Monitor.ID) {
         assertSanctionedMutation()
         monitors[monitorId]?.resolvedSettings = settings
+        refreshEdgePeeksPossible()
+    }
+
+    func updateMonitorCentering(_ mode: CenterFocusedColumn, for monitorId: Monitor.ID) {
+        assertSanctionedMutation()
+        monitors[monitorId]?.resolvedSettings?.centerFocusedColumn = mode
     }
 
     func globalResolvedSettings() -> ResolvedNiriSettings {
@@ -63,7 +69,10 @@ extension NiriLayoutEngine {
             alwaysCenterSingleColumn: alwaysCenterSingleColumn,
             singleWindowFit: singleWindowFit,
             infiniteLoop: infiniteLoop,
-            edgeOverscroll: edgeOverscroll
+            edgeOverscroll: edgeOverscroll,
+            edgePeekShare: edgePeekShare,
+            fitsVisibleContainerCount: policies.fitsVisibleContainerCount,
+            opensNewWindowsAtAppWidth: policies.opensNewWindowsAtAppWidth
         )
     }
 
@@ -82,8 +91,10 @@ extension NiriLayoutEngine {
         monitorForWorkspace(workspaceId)?.scale ?? 2.0
     }
 
+    static let fallbackDisplayRefreshRate = 60.0
+
     func displayRefreshRate(in workspaceId: WorkspaceDescriptor.ID) -> Double {
-        monitorForWorkspace(workspaceId)?.refreshRate ?? 60.0
+        monitorForWorkspace(workspaceId)?.refreshRate ?? Self.fallbackDisplayRefreshRate
     }
 
     func effectiveVisibleContainerCount(in workspaceId: WorkspaceDescriptor.ID) -> Int {
@@ -182,7 +193,9 @@ extension NiriLayoutEngine {
     }
 
     private func rederiveAutomaticContainerSpans(in root: NiriRoot, for monitor: NiriMonitor) {
-        guard effectiveSettings(for: monitor.id).defaultContainerPrimarySpan == nil else { return }
+        guard !policies.keepsSizesOnDisplayMove,
+              effectiveSettings(for: monitor.id).defaultContainerPrimarySpan == nil
+        else { return }
         let reset = resolvedContainerResetPrimarySpan(for: monitor.id)
         switch monitor.orientation {
         case .horizontal:

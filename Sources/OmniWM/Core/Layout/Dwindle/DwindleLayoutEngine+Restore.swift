@@ -45,7 +45,8 @@ extension DwindleLayoutEngine {
     func restoreInitialPlacements(
         _ placements: [WindowToken: PersistedDwindlePlacement],
         matching tokens: [WindowToken],
-        in workspaceId: WorkspaceDescriptor.ID
+        in workspaceId: WorkspaceDescriptor.ID,
+        isOffSavedPath: (WindowToken) -> Bool = { _ in false }
     ) -> Bool {
         assertSanctionedMutation()
         guard !placements.isEmpty, !tokens.isEmpty else { return false }
@@ -63,7 +64,11 @@ extension DwindleLayoutEngine {
         guard !placedTokens.isEmpty,
               !placedTokenSet.subtracting(currentTokens).isEmpty,
               currentTokens.isSubset(of: placedTokenSet),
-              let restoredRoot = buildRestoredTree(from: placedTokens)
+              let restoredRoot = buildRestoredTree(
+                  from: placedTokens,
+                  in: state,
+                  isOffSavedPath: isOffSavedPath
+              )
         else { return false }
 
         if interactiveResize?.workspaceId == workspaceId {
@@ -73,6 +78,9 @@ extension DwindleLayoutEngine {
             interactiveMoveCancel()
         }
 
+        if let onFullscreenChange {
+            for token in fullscreenTokens(in: workspaceId) { onFullscreenChange(token, true) }
+        }
         let root = state.root
         for child in root.children {
             child.parent = nil
@@ -95,7 +103,11 @@ extension DwindleLayoutEngine {
         return true
     }
 
-    private func buildRestoredTree(from placedTokens: [PlacedToken]) -> DwindleNode? {
+    private func buildRestoredTree(
+        from placedTokens: [PlacedToken],
+        in state: DwindleWorkspaceState,
+        isOffSavedPath: (WindowToken) -> Bool
+    ) -> DwindleNode? {
         let scratchRoot = DwindleNode(kind: .leaf(tile: nil))
         var membersByLeaf: [DwindleNodeId: [PlacedToken]] = [:]
 
@@ -117,7 +129,17 @@ extension DwindleLayoutEngine {
             membersByLeaf[node.id, default: []].append(placed)
         }
 
-        guard pruneEmptyLeaves(in: scratchRoot, membersByLeaf: &membersByLeaf) else { return nil }
+        let tabsOnlySavedPartners = membersByLeaf.values.allSatisfy { members in
+            guard members.count > 1 else { return true }
+            for member in members {
+                guard let leaf = state.leafByToken[member.token], isOffSavedPath(member.token) else { continue }
+                return members.allSatisfy { state.leafByToken[$0.token] === leaf }
+            }
+            return true
+        }
+        guard tabsOnlySavedPartners,
+              pruneEmptyLeaves(in: scratchRoot, membersByLeaf: &membersByLeaf)
+        else { return nil }
         materializeTiles(in: scratchRoot, membersByLeaf: membersByLeaf)
         return scratchRoot
     }
@@ -178,7 +200,7 @@ extension DwindleLayoutEngine {
         node.kind = .leaf(tile: tile)
     }
 
-    private func indexLeaves(from node: DwindleNode, into state: DwindleWorkspaceState) {
+    func indexLeaves(from node: DwindleNode, into state: DwindleWorkspaceState) {
         if let tile = node.tile {
             state.tileCount += 1
             for member in tile.members {

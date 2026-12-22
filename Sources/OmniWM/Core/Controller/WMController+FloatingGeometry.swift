@@ -6,20 +6,24 @@ import Foundation
 import OmniWMIPC
 
 extension WMController {
-    func placeFloatingWindow(_ handle: WindowHandle, frame: CGRect) {
+    @discardableResult
+    func placeFloatingWindow(_ handle: WindowHandle, frame: CGRect) -> Bool {
         guard workspaceManager.handle(for: handle.id) === handle,
               let entry = workspaceManager.entry(for: handle), entry.mode == .floating,
               entry.layoutReason == .standard,
               let monitor = workspaceManager.monitorForWorkspace(entry.workspaceId)
-        else { return }
+        else { return false }
         let targetFrame = FloatingFrameGeometry.clamped(frame, in: monitor.visibleFrame)
-        workspaceManager.updateFloatingGeometry(
-            frame: targetFrame, for: entry.token, referenceMonitor: monitor, restoreToFloating: true
-        )
+        withRuntimeFrameJobCancellationSuppressed {
+            workspaceManager.updateFloatingGeometry(
+                frame: targetFrame, for: entry.token, referenceMonitor: monitor, restoreToFloating: true
+            )
+        }
         guard !workspaceManager.isHiddenInCorner(entry.token),
               shouldApplyFloatingFrameImmediately(for: entry.workspaceId)
-        else { return }
+        else { return true }
         applyFloatingWindowFrame(targetFrame, to: entry)
+        return true
     }
 
     private func applyFloatingWindowFrame(_ frame: CGRect, to entry: WindowState) {
@@ -203,11 +207,15 @@ extension WMController {
                 referenceMonitor: referenceMonitor,
                 restoreToFloating: true
             )
-            if applyFloatingFrame
-                ?? shouldApplyFloatingFrameImmediately(
-                    for: workspaceManager.workspace(for: token) ?? entry.workspaceId
+            let isActive = shouldApplyFloatingFrameImmediately(for: entry.workspaceId)
+            guard applyFloatingFrame ?? isActive else { return true }
+            if let hidden = entry.hiddenState, hidden.offscreenSide != nil {
+                guard isActive, let referenceMonitor, entry.layoutReason == .standard,
+                      !workspaceManager.isWindowSuppressedByMacOS(entry) else { return true }
+                _ = layoutRefreshController.executeHiddenReveal(
+                    entry, monitor: referenceMonitor, hiddenState: hidden
                 )
-            {
+            } else {
                 applyFloatingWindowFrame(targetFrame, to: entry)
             }
         }
@@ -220,6 +228,9 @@ extension WMController {
         referenceMonitor: Monitor?
     ) -> Bool {
         let token = entry.token
+        if let currentFrame, isNiriStrip(entry.workspaceId) {
+            niriEngine?.noteStripGlide(for: token, from: currentFrame)
+        }
         if let currentFrame {
             workspaceManager.updateFloatingGeometry(
                 frame: currentFrame,

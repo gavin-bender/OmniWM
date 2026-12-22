@@ -9,6 +9,7 @@ extension WorkspaceSwipePresentation {
     }
 
     func cancelFlights(onDisplay displayId: CGDirectDisplayID, reason: String) {
+        if pendingFlight?.preparation.monitor.displayId == displayId { pendingFlight = nil }
         for flight in Array(flights.values) where flight.preparation.monitor.displayId == displayId {
             cancel(flight, reason: reason, settlingFocus: false)
         }
@@ -35,6 +36,7 @@ extension WorkspaceSwipePresentation {
     func syncAvailability() {
         guard let controller else { return }
         let swipes = controller.settings.gestures.workspaceSwipeEnabled
+        if !swipes { pendingFlight = nil }
         let slides = controller.settings.slideWorkspaceSwitchesUntracked
         let menuBarSlides = controller.settings.slideWorkspaceSwitchesFromMenuBarUntracked
         for flight in Array(flights.values) {
@@ -64,6 +66,31 @@ extension WorkspaceSwipePresentation {
         return preview
     }
 
+    func awaitPreview(_ preview: WorkspaceSwipePreview, for flight: Flight) {
+        guard preview.isWarming || preview.sourceSnapshotTask != nil else {
+            trace("fallback-preview-unavailable")
+            return
+        }
+        pendingFlight = flight
+        preview.onFrameAvailable = { [weak self, weak flight] in
+            guard let self, let flight, pendingFlight === flight else { return }
+            startPendingFlight(flight)
+        }
+    }
+
+    private func startPendingFlight(_ flight: Flight) {
+        let monitorId = flight.preparation.monitor.id
+        guard let controller, controller.motionPolicy.animationsEnabled, flights[monitorId] == nil,
+              let preview = previews[monitorId], currentPreparation()?.monitor.id == monitorId,
+              participantsAreCurrent(flight)
+        else {
+            pendingFlight = nil
+            return
+        }
+        guard show(preview, for: flight) else { return }
+        startTracking(flight, after: nil, controller: controller)
+    }
+
     func present(_ flight: Flight, at timestamp: TimeInterval, onDisplayTick: Bool = false, frameDuration: TimeInterval = 0) {
         flight.progress = flight.presentedProgress(at: timestamp, onDisplayTick: onDisplayTick, frameDuration: frameDuration)
         flight.carried = flight.carry?(timestamp) ?? .zero
@@ -90,7 +117,7 @@ extension WorkspaceSwipePresentation {
         )
     }
 
-    func trace(_ action: String, progress: Double = 0, for presentedFlight: Flight? = nil) {
+    func trace(_ action: String, progress: Double = 0, flightSerial: Int? = nil, for presentedFlight: Flight? = nil) {
         guard TrackpadScrollTrace.shared.isActive else { return }
         let flight = presentedFlight ?? self.flight
         let renderer: String
@@ -104,7 +131,8 @@ extension WorkspaceSwipePresentation {
             action: action,
             progress: progress,
             velocity: flight?.motion.velocity(at: mediaTimeProvider()),
-            target: flight?.motion.target
+            target: flight?.motion.target,
+            flightSerial: flightSerial ?? presentedFlight?.serial
         ))
     }
 }

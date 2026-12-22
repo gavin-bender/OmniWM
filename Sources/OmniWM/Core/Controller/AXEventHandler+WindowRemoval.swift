@@ -125,7 +125,9 @@ extension AXEventHandler {
         handleRemoved(token: token, evidence: .transientLifecycle)
     }
 
-    func handleRemoved(token: WindowToken, evidence: WindowDestroyEvidence) {
+    func handleRemoved(
+        token: WindowToken, evidence: WindowDestroyEvidence, destroyedAXWindow: AXWindowRef? = nil
+    ) {
         guard let controller else { return }
         guard let entry = controller.workspaceManager.entry(for: token) else {
             discardRemovedWindowRuntimeState(token)
@@ -138,12 +140,12 @@ extension AXEventHandler {
             return
         }
 
-        let recovery = prepareManagedWindowRemoval(entry)
+        let recovery = prepareManagedWindowRemoval(entry, destroyedAXWindow: destroyedAXWindow)
         retireManagedWindow(
             entry,
             reason: .destroyed(
                 shouldRecoverFocus: recovery.shouldRecoverFocus,
-                allowsPreferredRecoveryToken: recovery.closeRecoveryArmed
+                allowsPreferredRecoveryToken: recovery.prefersLayoutFocus
             )
         )
         scheduleWindowRuleReevaluationIfNeeded(targets: [.pid(token.pid)])
@@ -165,10 +167,11 @@ extension AXEventHandler {
     }
 
     private func prepareManagedWindowRemoval(
-        _ entry: WindowState
-    ) -> (shouldRecoverFocus: Bool, closeRecoveryArmed: Bool) {
+        _ entry: WindowState, destroyedAXWindow: AXWindowRef?
+    ) -> (shouldRecoverFocus: Bool, prefersLayoutFocus: Bool) {
         guard let controller else { return (false, false) }
-        let shouldRecoverFocus = controller.workspaceManager.nativeManagedFocusToken == entry.token
+        let manager = controller.workspaceManager
+        let shouldRecoverFocus = manager.nativeManagedFocusToken == entry.token
         let closeRecoveryArmed: Bool
         if shouldRecoverFocus {
             closeRecoveryArmed = beginWindowCloseFocusRecovery(
@@ -179,18 +182,28 @@ extension AXEventHandler {
             _ = activeWindowCloseFocusRecoveryWorkspaceId()
             closeRecoveryArmed = false
         }
-        let layoutType = controller.workspaceManager.descriptor(for: entry.workspaceId)
+        let layoutType = manager.descriptor(for: entry.workspaceId)
             .map { controller.settings.workspaces.layoutType(for: $0.name) } ?? .defaultLayout
         guard !layoutType.usesGroupedTiles,
-              let monitor = controller.workspaceManager.monitor(for: entry.workspaceId),
-              controller.workspaceManager.activeWorkspace(on: monitor.id)?.id == entry.workspaceId
+              let monitor = manager.monitor(for: entry.workspaceId),
+              manager.activeWorkspace(on: monitor.id)?.id == entry.workspaceId
         else {
             return (shouldRecoverFocus, closeRecoveryArmed)
         }
-        let shouldAnimate = controller.niriEngine?
-            .findNode(for: entry.token, in: entry.workspaceId)?.isHiddenInTabbedMode != true
-        if shouldAnimate {
+        if let current = entry.axRef,
+           destroyedAXWindow.map({ sameAXWindowIdentity(current, $0) }) != true,
+           controller.niriEngine?.findNode(for: entry.token, in: entry.workspaceId)?.isHiddenInTabbedMode != true
+        {
             controller.layoutRefreshController.startWindowCloseAnimation(entry: entry, monitor: monitor)
+        }
+        if closeRecoveryArmed, entry.mode == .tiling,
+           let previous = manager.focusSession.windowFocusHistory.first(where: { $0 != entry.token }),
+           let floating = manager.entry(for: previous),
+           floating.workspaceId == entry.workspaceId, floating.mode == .floating,
+           controller.isManagedWindowDisplayable(floating)
+        {
+            manager.rememberFocus(previous, in: entry.workspaceId)
+            return (shouldRecoverFocus, false)
         }
         return (shouldRecoverFocus, closeRecoveryArmed)
     }

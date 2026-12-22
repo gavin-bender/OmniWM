@@ -7,7 +7,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 swiftly_bin="${SWIFTLY_HOME_DIR:-$HOME/.swiftly}/bin"
 cd "$root"
-scratch="$root/.build/arc-audit"
+scratch="${OMNIWM_ARC_AUDIT_SCRATCH:-$root/.build/arc-audit}"
 products="$scratch/out/Products/Release"
 objects="$scratch/out/Intermediates.noindex/OmniWM.build/Release/OmniWMShellCore-t.build/Objects-normal/arm64"
 forbidden='_swift_retain|_swift_release|_swift_allocObject|_swift_allocBox|_swift_bridgeObjectRetain|_swift_bridgeObjectRelease|_swift_beginAccess|_swift_getGenericMetadata|_swift_dynamicCast|_objc_retain|_objc_release'
@@ -41,7 +41,7 @@ if [ -x "$swiftly_bin/swiftc" ]; then
     embedded_swiftc="$swiftly_bin/swiftc"
 fi
 if [ -z "$embedded_swiftc" ]; then
-    echo "  skipped: no swiftly-managed pinned Swift 6.5-dev toolchain, which carries the Embedded standard library"
+    echo "  skipped: no swiftly-managed pinned Swift 6.6-dev toolchain, which carries the Embedded standard library"
 elif "$embedded_swiftc" -enable-experimental-feature Embedded -wmo -parse-as-library -module-name OmniWMShellCore \
     -target arm64-apple-macos14 -c "$root"/Sources/OmniWMShellCore/*.swift -o "$scratch/embedded.o" \
     >"$scratch/embedded.log" 2>&1; then

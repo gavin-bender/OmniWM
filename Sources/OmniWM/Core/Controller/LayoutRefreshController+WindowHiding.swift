@@ -27,20 +27,20 @@ extension LayoutRefreshController {
         animationTick: Bool = false,
         trustsKnownFrames: Bool = false,
         preserveWorkspaceInactive: Bool = true,
-        observedFrame: CGRect? = nil
+        observedFrame: CGRect? = nil,
+        observingParkBounds: ParkBoundsObservation? = nil
     ) -> HideOperationResolution {
         guard let controller else { return .unavailable }
-        var resolvedFrame = observedFrame
+        let preferredFrame = observedFrame
             ?? (animationTick ? controller.axManager.lastAppliedFrame(for: entry.windowId) : nil)
             ?? (trustsKnownFrames ? controller.axManager.knownFrame(for: entry.windowId) : nil)
-            ?? fastFrame(for: entry.token, axRef: entry.axRef)
+        let liveFrame = preferredFrame == nil ? fastFrame(for: entry.token, axRef: entry.axRef) : nil
+        var resolvedFrame = preferredFrame ?? liveFrame
             ?? controller.axManager.lastAppliedFrame(for: entry.windowId)
         if resolvedFrame == nil, !animationTick, let axRef = entry.axRef {
             resolvedFrame = try? AXWindowService.frame(axRef)
         }
-        guard var frame = resolvedFrame else {
-            return .unavailable
-        }
+        guard var frame = resolvedFrame else { return .unavailable }
         if animationTick, let liveOrigin = controller.axManager.skyLightLivePosition(for: entry.windowId) {
             frame.origin = liveOrigin
         }
@@ -69,20 +69,21 @@ extension LayoutRefreshController {
         if abs(frame.origin.x - origin.x) < moveEpsilon,
            abs(frame.origin.y - origin.y) < moveEpsilon
         {
+            if let observingParkBounds, let liveFrame, liveFrame.origin == origin {
+                noteSettledParkBounds(
+                    liveFrame,
+                    for: entry,
+                    observing: observingParkBounds,
+                    controller: controller
+                )
+            }
             return .alreadyHidden(
-                WindowPositionPlan(
-                    entry: entry,
-                    frame: CGRect(origin: origin, size: frame.size)
-                ),
+                WindowPositionPlan(entry: entry, frame: CGRect(origin: origin, size: frame.size)),
                 hiddenState: hiddenState
             )
         }
-
         return .movable(
-            WindowPositionPlan(
-                entry: entry,
-                frame: CGRect(origin: origin, size: frame.size)
-            ),
+            WindowPositionPlan(entry: entry, frame: CGRect(origin: origin, size: frame.size)),
             hiddenState: hiddenState
         )
     }
@@ -205,18 +206,22 @@ extension LayoutRefreshController {
         monitor: Monitor,
         isAnimationTick: Bool,
         preserveWorkspaceInactive: Bool,
+        afterFrameWritesOf awaitedWindowIds: Set<Int> = [],
         requiresNativePark: Bool = false,
-        trustsKnownFrames: Bool = false
+        trustsKnownFrames: Bool = false,
+        beforeParking: () -> Void = {}
     ) {
-        guard !hiddenEntries.isEmpty, let controller else { return }
+        guard !hiddenEntries.isEmpty, let controller else { return beforeParking() }
         applyHides(
             hiddenEntries.map { HideTarget(entry: $0.entry, monitor: monitor, side: $0.side) },
             reason: .layoutTransient,
             hiddenPlacementMonitors: controller.workspaceManager.monitors.map(HiddenPlacementMonitorContext.init),
             isAnimationTick: isAnimationTick,
             preserveWorkspaceInactive: preserveWorkspaceInactive,
+            afterFrameWritesOf: awaitedWindowIds,
             requiresNativePark: requiresNativePark,
-            trustsKnownFrames: trustsKnownFrames
+            trustsKnownFrames: trustsKnownFrames,
+            beforeParking: beforeParking
         )
     }
 
@@ -228,13 +233,15 @@ extension LayoutRefreshController {
         preserveWorkspaceInactive: Bool = true,
         afterFrameWritesOf awaitedWindowIds: Set<Int> = [],
         requiresNativePark: Bool = false,
-        trustsKnownFrames: Bool = false
+        trustsKnownFrames: Bool = false,
+        beforeParking: () -> Void = {}
     ) {
         let targets = targets.filter { !deferLayoutDuringSwipe(for: $0.entry.token) }
-        guard !targets.isEmpty, let controller else { return }
-        if !isAnimationTick {
-            primeFrames(for: targets) { trustsKnownFrames && controller.axManager.knownFrame(for: $0.windowId) != nil }
-        }
+        guard !targets.isEmpty, let controller else { return beforeParking() }
+        let observationEpoch = isAnimationTick ? nil : primeHideFrames(
+            for: targets, mayObserve: reason == .workspaceInactive, trustsKnownFrames: trustsKnownFrames,
+            controller: controller
+        )
         var hiddenJobs: [(pid: pid_t, windowId: Int)] = []
         hiddenJobs.reserveCapacity(targets.count)
         var parkPlans: [WindowPositionPlan] = []
@@ -242,31 +249,33 @@ extension LayoutRefreshController {
         var movableParkPlans: [WindowPositionPlan] = []
         movableParkPlans.reserveCapacity(targets.count)
 
-        for target in targets {
-            let entry = target.entry
-            if routeHostedHide(target, reason: reason, preserveWorkspaceInactive: preserveWorkspaceInactive) { continue
-            }
-            switch resolveHideOperation(
-                for: entry,
-                monitor: target.monitor,
-                side: target.side,
-                reason: reason,
-                hiddenPlacementMonitors: hiddenPlacementMonitors,
-                animationTick: isAnimationTick,
-                trustsKnownFrames: trustsKnownFrames,
-                preserveWorkspaceInactive: preserveWorkspaceInactive
-            ) {
-            case let .movable(movePlan, hiddenState):
-                controller.workspaceManager.setHiddenState(hiddenState, for: entry.token)
+        withTerminalHideBounds(for: targets, eligible: !isAnimationTick && !trustsKnownFrames) { bounds in
+            for target in targets {
+                let entry = target.entry
+                if routeHostedHide(target, reason: reason, preserveInactive: preserveWorkspaceInactive) { continue }
+                let observation = parkBoundsObservation(for: target, epoch: observationEpoch, controller: controller)
                 hiddenJobs.append((entry.pid, entry.windowId))
-                parkPlans.append(movePlan)
-                movableParkPlans.append(movePlan)
-            case let .alreadyHidden(plan, hiddenState):
-                controller.workspaceManager.setHiddenState(hiddenState, for: entry.token)
-                hiddenJobs.append((entry.pid, entry.windowId))
-                parkPlans.append(plan)
-            case .unavailable:
-                hiddenJobs.append((entry.pid, entry.windowId))
+                switch resolveHideOperation(
+                    for: entry,
+                    monitor: target.monitor, side: target.side,
+                    reason: reason,
+                    hiddenPlacementMonitors: hiddenPlacementMonitors,
+                    animationTick: isAnimationTick,
+                    trustsKnownFrames: trustsKnownFrames,
+                    preserveWorkspaceInactive: preserveWorkspaceInactive,
+                    observedFrame: parkFrame(entry.token, matching: observation, in: bounds, controller: controller),
+                    observingParkBounds: observation
+                ) {
+                case let .movable(movePlan, hiddenState):
+                    controller.workspaceManager.setHiddenState(hiddenState, for: entry.token)
+                    parkPlans.append(movePlan)
+                    movableParkPlans.append(movePlan)
+                case let .alreadyHidden(plan, hiddenState):
+                    controller.workspaceManager.setHiddenState(hiddenState, for: entry.token)
+                    parkPlans.append(plan)
+                case .unavailable:
+                    break
+                }
             }
         }
 
@@ -274,18 +283,118 @@ extension LayoutRefreshController {
             controller.axManager.cancelPendingFrameJobs(hiddenJobs, reason: "hide-batch")
             controller.axManager.suppressFrameWrites(hiddenJobs)
         }
-        if !parkPlans.isEmpty {
-            applyParkPositionPlans(
-                parkPlans,
-                movablePlans: movableParkPlans,
-                animationTick: isAnimationTick && !requiresNativePark,
-                afterFrameWritesOf: awaitedWindowIds
-            )
+        beforeParking()
+        guard !parkPlans.isEmpty else { return }
+        applyParkPositionPlans(
+            parkPlans, movablePlans: movableParkPlans,
+            animationTick: isAnimationTick && !requiresNativePark, afterFrameWritesOf: awaitedWindowIds
+        )
+    }
+
+    private func noteSettledParkBounds(
+        _ frame: CGRect,
+        for entry: borrowing WindowState,
+        observing observation: ParkBoundsObservation,
+        controller: borrowing WMController
+    ) {
+        guard let windowId = UInt32(exactly: entry.windowId),
+              controller.axEventHandler.hasSuccessfulWindowSubscription(windowId),
+              !Self.hasOutstandingFrameWrite(for: entry.token, axManager: controller.axManager)
+        else { return }
+        controller.axManager.parkLedger.noteObservedParkBounds(frame, entry: entry, observation: observation)
+    }
+
+    private func primeHideFrames(
+        for targets: borrowing [HideTarget],
+        mayObserve: Bool,
+        trustsKnownFrames: Bool,
+        controller: borrowing WMController
+    ) -> ParkBoundsObservationEpoch? {
+        let epoch = parkObservationEpoch(
+            controller: controller, eligible: mayObserve && !trustsKnownFrames
+        )
+        primeFrames(for: targets) { target in
+            if trustsKnownFrames { return controller.axManager.hasKnownFrame(for: target.entry.windowId) }
+            guard let observation = parkBoundsObservation(for: target, epoch: epoch, controller: controller) else {
+                return false
+            }
+            return parkFrame(target.entry.token, matching: observation, controller: controller) != nil
         }
+        return epoch
+    }
+
+    @inline(__always)
+    private func parkFrame(
+        _ token: WindowToken,
+        matching observation: ParkBoundsObservation?,
+        in bounds: [UInt32: CGRect]? = nil,
+        controller: borrowing WMController
+    ) -> CGRect? {
+        if let bounds, let id = UInt32(exactly: token.windowId), let frame = bounds[id] {
+            return ScreenCoordinateSpace.toAppKit(rect: frame)
+        }
+        guard let observation else { return nil }
+        let axManager = controller.axManager
+        guard let frame = axManager.parkLedger.observedParkBounds(
+                  for: token.windowId,
+                  matching: observation
+              ),
+              !Self.hasOutstandingFrameWrite(for: token, axManager: axManager)
+        else { return nil }
+        return frame
+    }
+
+    @inline(__always)
+    private static func hasOutstandingFrameWrite(for token: WindowToken, axManager: borrowing AXManager) -> Bool {
+        axManager.hasLedgerFrameWrite(for: token.windowId) || hasOutstandingMailboxFrameWrite(for: token)
+    }
+
+    @inline(never)
+    private static func hasOutstandingMailboxFrameWrite(for token: WindowToken) -> Bool {
+        AppAXContextRegistry.hasOutstandingFrameWrite(for: token)
+    }
+
+    private func parkObservationEpoch(
+        controller: borrowing WMController,
+        eligible: Bool
+    ) -> ParkBoundsObservationEpoch? {
+        guard eligible,
+              parkFrameRegistrationsAvailableForTesting ?? CGSEventObserver.shared.hasParkObservationRegistrations,
+              !SkyLight.shared.isTransactionScopeActive,
+              !controller.eventIntake.isDeliveringEvents,
+              !controller.eventIntake.hasPendingEvents
+        else { return nil }
+        let handler = controller.axEventHandler
+        guard let revision = handler.currentWindowSubscriptionRevision else { return nil }
+        return ParkBoundsObservationEpoch(
+            subscriptionRevision: revision,
+            geometryRevision: handler.frameObservations.parkedWindowGeometryRevision
+        )
+    }
+
+    private func parkBoundsObservation(
+        for target: borrowing HideTarget,
+        epoch: ParkBoundsObservationEpoch?,
+        controller: borrowing WMController
+    ) -> ParkBoundsObservation? {
+        guard let epoch,
+              target.entry.hiddenState?.workspaceInactive == true,
+              target.entry.layoutReason == .standard,
+              case .external = target.entry.target,
+              !hasPendingRevealTransaction(for: target.entry.windowId),
+              !controller.workspaceManager.isWindowSuppressedByMacOS(target.entry)
+        else { return nil }
+        return ParkBoundsObservation(
+            admission: target.entry.admission,
+            monitorId: target.monitor.id,
+            side: target.side,
+            epoch: epoch,
+            appVisibilityGeneration: controller.workspaceManager.appVisibilityGeneration(for: target.entry.pid)
+        )
     }
 
     private func routeHostedHide(
-        _ target: HideTarget, reason: HideReason, preserveWorkspaceInactive: Bool
+        _ target: HideTarget, reason: HideReason, preserveInactive: Bool
     ) -> Bool {
         guard target.entry.target.hostedMetadata != nil else { return false }
         _ = hideHostedWindow(
@@ -293,7 +402,7 @@ extension LayoutRefreshController {
             monitor: target.monitor,
             side: target.side,
             reason: reason,
-            preserveWorkspaceInactive: preserveWorkspaceInactive
+            preserveWorkspaceInactive: preserveInactive
         )
         return true
     }
@@ -319,29 +428,15 @@ extension LayoutRefreshController {
         hiddenPlacementMonitors: [HiddenPlacementMonitorContext]? = nil
     ) -> CGPoint? {
         guard let controller else { return nil }
-        let baseReveal = Self.hiddenWindowEdgeRevealEpsilon
-        let hiddenPlacementMonitor = HiddenPlacementMonitorContext(monitor)
-        let resolvedHiddenPlacementMonitors = hiddenPlacementMonitors
-            ?? controller.workspaceManager.monitors.map(HiddenPlacementMonitorContext.init)
-
+        let orthogonalOrigin: CGFloat
+        let requestedEdge: AxisHideEdge
         switch reason {
         case .workspaceInactive,
              .scratchpad:
-            return HiddenWindowPlacementResolver(
-                monitor: hiddenPlacementMonitor,
-                monitors: resolvedHiddenPlacementMonitors
-            ).placement(
-                for: frame.size,
-                requestedEdge: AxisHideEdge(encodedHideSide: side),
-                orthogonalOrigin: frame.origin.y,
-                baseReveal: baseReveal,
-                orientation: .horizontal
-            ).origin
+            orthogonalOrigin = frame.origin.y
+            requestedEdge = AxisHideEdge(encodedHideSide: side)
         case .layoutTransient:
-            let orientation = controller.settings.monitors.effectiveOrientation(for: monitor)
-            let orthogonalOrigin: CGFloat
-            let requestedEdge: AxisHideEdge
-            switch orientation {
+            switch controller.settings.monitors.effectiveOrientation(for: monitor) {
             case .horizontal:
                 orthogonalOrigin = frame.origin.y
                 requestedEdge = AxisHideEdge(encodedHideSide: side)
@@ -352,18 +447,18 @@ extension LayoutRefreshController {
                 ).roundedToPhysicalPixel(scale: monitor.backingScale)
                 requestedEdge = .minimum
             }
-            let placement = HiddenWindowPlacementResolver(
-                monitor: hiddenPlacementMonitor,
-                monitors: resolvedHiddenPlacementMonitors
-            ).placement(
-                for: frame.size,
-                requestedEdge: requestedEdge,
-                orthogonalOrigin: orthogonalOrigin,
-                baseReveal: baseReveal,
-                orientation: .horizontal
-            )
-            return placement.origin
         }
+        return HiddenWindowPlacementResolver(
+            monitor: HiddenPlacementMonitorContext(monitor),
+            monitors: hiddenPlacementMonitors
+                ?? controller.workspaceManager.monitors.map(HiddenPlacementMonitorContext.init)
+        ).placement(
+            for: frame.size,
+            requestedEdge: requestedEdge,
+            orthogonalOrigin: orthogonalOrigin,
+            baseReveal: Self.hiddenWindowEdgeRevealEpsilon,
+            orientation: .horizontal
+        ).origin
     }
 }
 

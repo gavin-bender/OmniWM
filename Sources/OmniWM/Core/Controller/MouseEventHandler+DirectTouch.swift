@@ -49,7 +49,7 @@ extension MouseEventHandler {
 
         if phase == .began {
             if directTouchDrag != nil { cancelDirectTouchDrag() }
-            guard count == 1, state.gesturePhase == .idle,
+            guard count == 1, tapInputs.gesturePhase == .idle,
                   !shouldBlockOwnWindowGestureInput(at: point) else { return false }
             let target = frontTiledWindow(at: point, in: wsId)
                 ?? (layout == .niri ? nearbyNiriHandle(at: point, in: wsId) : nil)
@@ -72,7 +72,7 @@ extension MouseEventHandler {
                       hypot(point.x - resize.startMouseLocation.x, point.y - resize.startMouseLocation.y) <= 28
                 else { return false }
                 state.activeInteractionSource = .touchDisplay
-                state.capturedInteractionButton = nil
+                tapInputs.capturedInteractionButton = nil
             }
             directTouchDrag = DirectTouchDrag(
                 contact: contact, token: token, workspace: wsId, layout: layout, start: point, lastLocation: point, initialFrame: frame, edges: edges,
@@ -126,7 +126,7 @@ extension MouseEventHandler {
                 started = beginNiriResize(window: window, engine: engine, wsId: wsId, at: drag.start,
                                           source: .touchDisplay, handleEdges: drag.edges)
             } else {
-                started = beginNiriMove(window: window, engine: engine, wsId: wsId, at: drag.start, source: .touchDisplay)
+                started = beginNiriGestureMove(window: window, engine: engine, wsId: wsId, at: drag.start, source: .touchDisplay)
             }
             guard started else {
                 directTouchDrag = nil

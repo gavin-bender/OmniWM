@@ -21,32 +21,33 @@ extension CommandPaletteController {
         switch selectedMode {
         case .windows:
             return searchText.isEmpty
-                ? String(localized: "No windows available")
-                : String(localized: "No windows found. Check the mark name or try a title, app, or workspace.")
+                ? "No windows available"
+                : "No windows found. Check the mark name or try a title, app, or workspace."
         case .menu:
             if !isMenuModeAvailable {
                 return menuStatusText
             }
             return searchText.isEmpty
-                ? String(localized: "No menu items available") : String(localized: "No menu items found")
+                ? "No menu items available" : "No menu items found"
         case .clipboard:
             return searchText.isEmpty
-                ? String(localized: "No clipboard items available") : String(localized: "No clipboard items found")
+                ? "No clipboard items available" : "No clipboard items found"
         case .commands:
             return searchText.isEmpty
-                ? String(localized: "No commands available") : String(localized: "No commands found")
+                ? "No commands available" : "No commands found"
         case .themes:
-            return String(localized: "No themes found")
+            return "No themes found"
         case .applications:
-            return String(localized: "No applications found")
+            return "No applications found"
         case .files:
-            return String(localized: "No files found")
+            return "No files found"
         }
     }
 
     func prewarmShell(from source: WorkspaceBarManager?) {
         guard !isVisible else {
             deferredShellSource = source
+            source?.refreshCommandPaletteAppearance(ifThemeChanged: true)
             return
         }
         deferredShellSource = nil
@@ -72,27 +73,23 @@ extension CommandPaletteController {
         data.width = Double(size.width)
         data.height = Double(size.height)
         data.mode = selectedMode.rawValue
-        let header = shellHeader()
-        data.modes = header.modes
-        data.placeholder = header.placeholder
         data.query = searchText
         data.feedback = actionFeedbackText
         data.unified = isUnifiedSearch
-        data.browseModes = isExpanded && !isUnifiedSearch
-        if isUnifiedSearch {
-            data.modes = []
-            data.placeholder = Self.shellSearchPlaceholder
-        }
-        guard isVisible else { return data }
+        data.browseModes = isExpanded && !data.unified
         if let config = wmController?.workspaceBarManager.commandPaletteConfig,
-           config.desktopThemeName == config.themeName
-        {
+           config.desktopThemeName == config.themeName {
             data.desktopTheme = config.desktopThemeName
         }
-        if isUnifiedSearch {
-            unifiedRows(into: &data, limit: Float(size.height))
+        if data.unified {
+            data.placeholder = Self.shellSearchPlaceholder
+            if data.open { unifiedRows(into: &data, limit: Float(size.height)) }
             return data
         }
+        let header = shellHeader()
+        data.modes = header.modes
+        data.placeholder = header.placeholder
+        guard data.open else { return data }
         data.actions = header.actions
         fillShellRows(into: &data, size: size)
         if data.rows.isEmpty, data.state == "results" {
@@ -114,7 +111,7 @@ extension CommandPaletteController {
         case .menu:
             if isMenuLoading {
                 data.state = "loading"
-                data.emptyText = String(localized: "Loading menu items...")
+                data.emptyText = "Loading menu items..."
                 return
             }
             menuRows(into: &data, limit: Float(size.height))
@@ -122,7 +119,7 @@ extension CommandPaletteController {
             data.error = clipboardErrorText
             guard isClipboardHistoryEnabled else {
                 data.state = "disabled"
-                data.emptyText = String(localized: "Clipboard history is off")
+                data.emptyText = "Clipboard history is off"
                 data.emptySymbol = "clipboard"
                 data.emptyAction = Self.shellEnableAction
                 return
@@ -136,29 +133,34 @@ extension CommandPaletteController {
     }
 
     private static let shellEnableAction = ShellCommandPaletteData.Action(
-        id: "enable", title: String(localized: "Enable"), symbol: "power", shortcut: ""
+        id: "enable", title: "Enable", symbol: "power", shortcut: ""
     )
 
     private func shellHeader() -> CommandPaletteShellHeader {
         let menuAvailable = isMenuModeAvailable
-        if let cached = shellHeaderCache, cached.mode == selectedMode, cached.menuAvailable == menuAvailable {
+        let enabled = enabledModes
+        if let cached = shellHeaderCache, cached.mode == selectedMode,
+           cached.menuAvailable == menuAvailable, cached.enabledModes == enabled
+        {
             return cached
         }
         let header = CommandPaletteShellHeader(
             mode: selectedMode,
             menuAvailable: menuAvailable,
-            modes: CommandPaletteMode.allCases.map { mode in
-                ShellCommandPaletteData.Mode(
+            enabledModes: enabled,
+            modes: enabled.map { mode in
+                let hint = CommandPalettePresentation.modeHint(for: mode, shortcuts: shortcuts)
+                return ShellCommandPaletteData.Mode(
                     id: mode.rawValue,
-                    title: mode.localizedDisplayName,
+                    title: hint.title,
                     symbol: mode.symbolName,
-                    shortcut: CommandPalettePresentation.modeHint(for: mode).shortcut,
+                    shortcut: hint.shortcut,
                     selected: mode == selectedMode,
                     enabled: mode != .menu || menuAvailable
                 )
             },
             placeholder: CommandPalettePresentation.searchPlaceholder(for: selectedMode),
-            actions: selectedMode == .windows ? Self.windowActions : []
+            actions: selectedMode == .windows ? windowActions : []
         )
         shellHeaderCache = header
         return header
@@ -182,7 +184,9 @@ extension CommandPaletteController {
             if index == selectedIndex {
                 row.selected = true
                 if summonAvailable, allowsWindowAlternateAction(item) {
-                    let hint = CommandPalettePresentation.selectedWindowHint(isSummonRightAvailable: true)
+                    let hint = CommandPalettePresentation.selectedWindowHint(
+                        isSummonRightAvailable: true, shortcuts: shortcuts
+                    )
                     row.hint = hint?.title
                     row.hintShortcut = hint?.shortcut
                 }
@@ -287,7 +291,7 @@ extension CommandPaletteController {
         ShellCommandPaletteData.Row(
             id: item.id,
             kind: .command,
-            title: item.spec.localizedTitle,
+            title: item.spec.title,
             subtitle: item.spec.category.localizedDisplayName,
             icon: .init(app: nil, pid: nil, symbol: CommandPaletteMode.commands.symbolName),
             badges: [
@@ -306,19 +310,19 @@ extension CommandPaletteController {
         )
     }
 
-    private static var windowActions: [ShellCommandPaletteData.Action] {
+    private var windowActions: [ShellCommandPaletteData.Action] {
         [
             ShellCommandPaletteData.Action(
                 id: "mark set",
-                title: String(localized: "Mark selected window…"),
+                title: "Mark selected window…",
                 symbol: "tag",
-                shortcut: CommandPalettePresentation.setMarkShortcut
+                shortcut: shortcuts.paletteLabel(for: .setMark)
             ),
             ShellCommandPaletteData.Action(
                 id: "mark remove",
-                title: String(localized: "Remove mark…"),
+                title: "Remove mark…",
                 symbol: "tag.slash",
-                shortcut: CommandPalettePresentation.removeMarkShortcut
+                shortcut: shortcuts.paletteLabel(for: .removeMark)
             )
         ]
     }
@@ -326,7 +330,7 @@ extension CommandPaletteController {
     private static func shellRow(_ item: CommandPaletteWindowItem) -> ShellCommandPaletteData.Row {
         var badges: [ShellCommandPaletteData.Badge] = []
         if item.isAppHidden {
-            badges.append(.init(text: String(localized: "App hidden"), tone: .danger, symbol: "eye.slash.fill"))
+            badges.append(.init(text: "App hidden", tone: .danger, symbol: "eye.slash.fill"))
         }
         badges.append(.init(text: item.workspaceName, tone: .neutral, symbol: nil))
         return ShellCommandPaletteData.Row(
@@ -340,7 +344,7 @@ extension CommandPaletteController {
                 symbol: item.hostedSymbol
             ),
             badges: badges,
-            marks: item.markNames.map { .init(text: String(localized: "Mark: \($0)"), tone: .accent, symbol: nil) },
+            marks: item.markNames.map { .init(text: "Mark: \($0)", tone: .accent, symbol: nil) },
             hint: nil,
             hintShortcut: nil,
             selected: false,
@@ -352,20 +356,23 @@ extension CommandPaletteController {
         shellObservationGeneration &+= 1
         let generation = shellObservationGeneration
         guard let shell = presentation.shell, isVisible else { return }
-        let size = presentation.shellLayoutSize(expanded: isExpanded)
         let data = withObservationTracking {
-            shellData(size: size)
+            sessionModesEnabled ? shellData(size: presentation.shellLayoutSize(expanded: isExpanded)) : nil
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, shellObservationGeneration == generation else { return }
                 publishShellData()
             }
         }
+        guard let data else {
+            dismiss(reason: .cancel)
+            return
+        }
         shell.publish(data, reveal: selectionScrollRequest)
     }
 
     func performShellCommand(_ command: String) {
-        guard isVisible else { return }
+        guard isVisible, sessionModesEnabled else { return }
         let words = command.split(separator: " ", maxSplits: 1).map(String.init)
         guard let verb = words.first else { return }
         let argument = words.count > 1 ? words[1] : ""
@@ -443,6 +450,7 @@ extension CommandPaletteMode {
 struct CommandPaletteShellHeader {
     let mode: CommandPaletteMode
     let menuAvailable: Bool
+    let enabledModes: [CommandPaletteMode]
     let modes: [ShellCommandPaletteData.Mode]
     let placeholder: String
     let actions: [ShellCommandPaletteData.Action]

@@ -42,8 +42,10 @@ final class ShellStyleInstallerTests: XCTestCase {
             XCTAssertEqual(receipt.files, Dictionary(uniqueKeysWithValues: files.map {
                 ($0.path, SHA256.hash(data: $0.data).map { String(format: "%02x", $0) }.joined())
             }))
-            XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: target.path)
-                .contains(ShellStyleRepository.previewsFolder))
+            XCTAssertFalse(
+                try FileManager.default.contentsOfDirectory(atPath: target.path)
+                    .contains(ShellStyleRepository.previewsFolder)
+            )
         }
         XCTAssertTrue(entries(in: shell).allSatisfy { !$0.hasPrefix(".install-") })
         XCTAssertTrue(entries(in: shell).allSatisfy { !$0.hasPrefix(ShellStyleInstaller.backupsFolder) })
@@ -53,9 +55,9 @@ final class ShellStyleInstallerTests: XCTestCase {
     func testAnExistingFolderIsReplacedOnlyOnRequestAndKeptAsABackup() throws {
         let listing = try XCTUnwrap(repository.styles().first)
         let files = try repository.files(of: listing.name)
-        let mine = shell.appendingPathComponent("\(listing.name)/shell.toml")
+        let mine = shell.appendingPathComponent("\(listing.name)/shell.luau")
         try FileManager.default.createDirectory(at: mine.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let edits = "theme = \"mine\"\n"
+        let edits = "return { theme = \"mine\" }\n"
         try edits.write(to: mine, atomically: true, encoding: .utf8)
 
         XCTAssertThrowsError(try install(listing, files: files))
@@ -63,7 +65,7 @@ final class ShellStyleInstallerTests: XCTestCase {
 
         try install(listing, files: files, replacing: true)
         let backup = shell.appendingPathComponent("\(ShellStyleInstaller.backupsFolder)/\(listing.name)-\(day)")
-        XCTAssertEqual(try String(contentsOf: backup.appendingPathComponent("shell.toml"), encoding: .utf8), edits)
+        XCTAssertEqual(try String(contentsOf: backup.appendingPathComponent("shell.luau"), encoding: .utf8), edits)
         XCTAssertNotNil(try ShellStyleInstaller.receipt(in: shell.appendingPathComponent(listing.name)))
 
         try install(listing, files: files, replacing: true)
@@ -85,6 +87,9 @@ final class ShellStyleInstallerTests: XCTestCase {
         func file(_ path: String) -> ShellStyleFile {
             ShellStyleFile(path: path, data: Data(), executable: false)
         }
+        XCTAssertNoThrow(try ShellStyleInstaller.validate(ShellStylePayload(
+            name: "probe", source: repository.source, files: [manifest, file("lib/ı.luau"), file("lib/i.luau")]
+        )))
         let cases: [(String, [ShellStyleFile])] = [
             ("parent", [manifest, file("../escape.luau")]),
             ("absolute", [manifest, file("/etc/escape.luau")]),
@@ -93,8 +98,11 @@ final class ShellStyleInstallerTests: XCTestCase {
             ("receipt", [manifest, file(ShellStyleInstaller.receiptName)]),
             ("backslash", [manifest, file("widgets\\init.luau")]),
             ("case duplicate", [manifest, file("lib/Look.luau"), file("lib/look.luau")]),
+            ("sharp s", [manifest, file("lib/straße.luau"), file("lib/strasse.luau")]),
+            ("final sigma", [manifest, file("lib/aς.luau"), file("lib/aσ.luau")]),
+            ("ligature", [manifest, file("lib/ﬁle.luau"), file("lib/file.luau")]),
             ("file and folder", [manifest, file("lib"), file("lib/look.luau")]),
-            ("no manifest", [file("shell.toml")])
+            ("no manifest", [file("shell.luau")])
         ]
         for (label, files) in cases {
             XCTAssertThrowsError(
@@ -105,7 +113,7 @@ final class ShellStyleInstallerTests: XCTestCase {
                 label
             )
         }
-        for name in ["", ".hidden", ShellDefaults.profile, ShellStrings.folder, "a/b"] {
+        for name in ["", ".hidden", ShellDefaults.profile, "strings", "a/b"] {
             XCTAssertThrowsError(
                 try ShellStyleInstaller.validate(ShellStylePayload(
                     name: name,
@@ -128,8 +136,10 @@ final class ShellStyleInstallerTests: XCTestCase {
             ShellStyleRepository.checkout(executable: built)?.folder.standardizedFileURL,
             styles.standardizedFileURL
         )
-        XCTAssertNil(ShellStyleRepository
-            .checkout(executable: checkout.appendingPathComponent("OmniWM.app/Contents/MacOS/OmniWM")))
+        XCTAssertNil(
+            ShellStyleRepository
+                .checkout(executable: checkout.appendingPathComponent("OmniWM.app/Contents/MacOS/OmniWM"))
+        )
         XCTAssertNil(ShellStyleRepository.checkout(executable: root.appendingPathComponent(".build/release/OmniWM")))
         XCTAssertNil(ShellStyleRepository.checkout(executable: nil))
     }
@@ -140,13 +150,7 @@ final class ShellStyleInstallerTests: XCTestCase {
         try FileManager.default.createDirectory(
             at: style.appendingPathComponent(ShellStyleRepository.previewsFolder), withIntermediateDirectories: true
         )
-        let manifest = "format = \(ShellStyleManifest.format)\nname = \"probe\"\nversion = \"1.0.0\"\n"
-            + "api = \(ShellStyleManifest.api)\ntitle = \"Probe\"\nsummary = \"A probe.\"\n"
-        try manifest.write(
-            to: style.appendingPathComponent(ShellStyleManifest.fileName),
-            atomically: true,
-            encoding: .utf8
-        )
+        try probeManifest().data.write(to: style.appendingPathComponent(ShellStyleManifest.fileName))
         try Data().write(to: style.appendingPathComponent("\(ShellStyleRepository.previewsFolder)/bar.png"))
         try Data().write(to: style.appendingPathComponent(".DS_Store"))
         let probe = ShellStyleRepository(folder: styles)
@@ -154,9 +158,39 @@ final class ShellStyleInstallerTests: XCTestCase {
         XCTAssertEqual(try probe.files(of: "probe").map(\.path), [ShellStyleManifest.fileName])
         try FileManager.default.createSymbolicLink(
             at: style.appendingPathComponent("linked.luau"),
-            withDestinationURL: style.appendingPathComponent("shell.toml")
+            withDestinationURL: style.appendingPathComponent("shell.luau")
         )
         XCTAssertThrowsError(try probe.files(of: "probe"))
+    }
+
+    func testCheckoutIntakeKeepsTheExecutableBitAndRefusesSetuidAndSetgidFiles() throws {
+        let styles = root.appendingPathComponent("styles", isDirectory: true)
+        let style = styles.appendingPathComponent("probe", isDirectory: true)
+        try FileManager.default.createDirectory(at: style, withIntermediateDirectories: true)
+        try probeManifest().data.write(to: style.appendingPathComponent(ShellStyleManifest.fileName))
+        let tool = style.appendingPathComponent("tool")
+        try Data("tool".utf8).write(to: tool)
+        let probe = ShellStyleRepository(folder: styles)
+        let executable = S_IRWXU | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH
+        XCTAssertEqual(chmod(tool.path, executable), 0)
+        XCTAssertEqual(try probe.files(of: "probe").first { $0.path == "tool" }?.executable, true)
+        for bit in [S_ISUID, S_ISGID] {
+            XCTAssertEqual(chmod(tool.path, executable | bit), 0)
+            XCTAssertThrowsError(try probe.files(of: "probe"))
+        }
+    }
+
+    func testTheInstallerRefusesAnUndeclaredProgramAndKeepsADeclaredOneExecutable() throws {
+        let listing = try XCTUnwrap(repository.styles().first)
+        let files = try repository.files(of: listing.name)
+        let undeclared = ShellStyleFile(path: "tool", data: Data("tool".utf8), executable: true)
+        XCTAssertThrowsError(try install(listing, files: files + [undeclared]))
+        XCTAssertEqual(entries(in: shell), [])
+        try install(listing, files: files + ShellGitHubStyleBrowseFixture.programFiles)
+        let helper = shell.appendingPathComponent(
+            "\(listing.name)/\(ShellGitHubStyleBrowseFixture.helperFolder)/\(ShellGitHubStyleBrowseFixture.helper)"
+        )
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: helper.path))
     }
 
     func testABackupsFileStopsAReplacementBeforeAnythingIsPublished() throws {
@@ -173,9 +207,9 @@ final class ShellStyleInstallerTests: XCTestCase {
     func testAPublishedReplacementReportsWhereThePreviousCopyStaysWhenItsBackupCannotMove() throws {
         let listing = try XCTUnwrap(repository.styles().first)
         let files = try repository.files(of: listing.name)
-        let mine = shell.appendingPathComponent("\(listing.name)/shell.toml")
+        let mine = shell.appendingPathComponent("\(listing.name)/shell.luau")
         try FileManager.default.createDirectory(at: mine.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let edits = "theme = \"mine\"\n"
+        let edits = "return { theme = \"mine\" }\n"
         try edits.write(to: mine, atomically: true, encoding: .utf8)
         let backups = shell.appendingPathComponent(ShellStyleInstaller.backupsFolder, isDirectory: true)
         try FileManager.default.createDirectory(at: backups, withIntermediateDirectories: true)
@@ -183,7 +217,7 @@ final class ShellStyleInstallerTests: XCTestCase {
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: backups.path) }
 
         let previous = try XCTUnwrap(try install(listing, files: files, replacing: true))
-        XCTAssertEqual(try String(contentsOf: previous.appendingPathComponent("shell.toml"), encoding: .utf8), edits)
+        XCTAssertEqual(try String(contentsOf: previous.appendingPathComponent("shell.luau"), encoding: .utf8), edits)
         XCTAssertNotEqual(previous.deletingLastPathComponent().standardizedFileURL, backups.standardizedFileURL)
         XCTAssertNotNil(try ShellStyleInstaller.receipt(in: shell.appendingPathComponent(listing.name)))
     }
@@ -254,7 +288,7 @@ final class ShellStyleInstallerTests: XCTestCase {
         )
         let picture = "bar.png"
         try FileManager.default.createDirectory(at: previews, withIntermediateDirectories: true)
-        try probeManifest(["previews": "[\"\(picture)\"]"]).data
+        try probeManifest(["previews": "{ \"\(picture)\" }"]).data
             .write(to: previews.deletingLastPathComponent().appendingPathComponent(ShellStyleManifest.fileName))
         try Data().write(to: previews.appendingPathComponent(picture))
         let listing = try XCTUnwrap(ShellStyleRepository(folder: checkout).styles().first)
@@ -267,13 +301,14 @@ final class ShellStyleInstallerTests: XCTestCase {
             "format": "\(ShellStyleManifest.format)", "name": "\"probe\"", "version": "\"\(version)\"",
             "api": "\(ShellStyleManifest.api)", "title": "\"Probe\"", "summary": "\"A probe.\""
         ].merging(changes) { $1 }
-        let text = entries.sorted { $0.key < $1.key }.map { "\($0.key) = \($0.value)" }.joined(separator: "\n")
+        let fields = entries.sorted { $0.key < $1.key }.map { "\($0.key) = \($0.value)," }
+        let text = "return {\n" + fields.joined(separator: "\n") + "\n}"
         return ShellStyleFile(path: ShellStyleManifest.fileName, data: Data(text.utf8), executable: false)
     }
 
     private func entries(in folder: URL) -> [String] {
         ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter {
-            $0 != ShellDefaults.profile && $0 != "shell.toml"
+            $0 != ShellDefaults.profile && $0 != "shell.luau"
         }.sorted()
     }
 }

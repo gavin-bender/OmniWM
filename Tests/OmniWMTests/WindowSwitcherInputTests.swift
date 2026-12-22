@@ -24,19 +24,42 @@ final class WindowSwitcherInputTests: XCTestCase {
 
         let tab = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Tab), keyDown: true))
         tab.flags = [.maskAlternate, .maskShift]
-        XCTAssertFalse(center.handleWindowSwitcherEvent(type: .keyDown, event: tab))
+        XCTAssertFalse(center.handleWindowSwitcherEvent(type: .keyDown, event: tab, source: .shortcut))
         XCTAssertFalse(center.windowSwitcherInput.isActive)
 
         center.cycleFocusedTabGroup = { _ in
             XCTFail("The explicit binding should take precedence over the tab group")
             return true
         }
-        XCTAssertFalse(center.handleWindowSwitcherEvent(type: .keyDown, event: tab))
+        XCTAssertFalse(center.handleWindowSwitcherEvent(type: .keyDown, event: tab, source: .shortcut))
 
         center.cycleFocusedTabGroup = nil
         center.updateBindings([], systemHyperTrigger: .none)
-        XCTAssertTrue(center.handleWindowSwitcherEvent(type: .keyDown, event: tab))
+        XCTAssertTrue(center.handleWindowSwitcherEvent(type: .keyDown, event: tab, source: .shortcut))
         XCTAssertTrue(center.windowSwitcherInput.isActive)
+    }
+
+    @MainActor
+    func testTapResetCancelsOnlyTheActiveSwitcherGeneration() {
+        let center = HotkeyCenter()
+        var actions: [WindowSwitcherAction] = []
+        var generations: [UInt64] = []
+        center.onWindowSwitcherAction = { action, generation in
+            actions.append(action)
+            generations.append(generation)
+        }
+
+        center.resetTransientInputState()
+        XCTAssertTrue(actions.isEmpty)
+
+        center.windowSwitcherInput.beginExternalSession(holding: .maskCommand)
+        let activeGeneration = center.windowSwitcherInput.generation
+        center.resetTransientInputState()
+        center.resetTransientInputState()
+
+        XCTAssertFalse(center.windowSwitcherInput.isActive)
+        XCTAssertEqual(actions, [.cancel])
+        XCTAssertEqual(generations, [activeGeneration])
     }
 
     func testCancellationSuppressesHeldTabAndAllowsNextPress() {
@@ -210,9 +233,10 @@ final class WindowSwitcherInputTests: XCTestCase {
         input.beginExternalSession(holding: hyper)
         XCTAssertTrue(input.isActive)
         let withoutShift: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl]
-        XCTAssertNil(key(&input, kVK_Shift, type: .flagsChanged, flags: withoutShift).action)
+        XCTAssertNil(key(&input, kVK_Shift, type: .flagsChanged, flags: withoutShift, source: .external).action)
         XCTAssertEqual(
-            key(&input, kVK_Control, type: .flagsChanged, flags: [.maskCommand, .maskAlternate]).action,
+            key(&input, kVK_Control, type: .flagsChanged, flags: [.maskCommand, .maskAlternate], source: .external)
+                .action,
             .commit
         )
         XCTAssertFalse(input.isActive)
@@ -221,23 +245,23 @@ final class WindowSwitcherInputTests: XCTestCase {
     func testExternalSessionPassesUnknownKeysToTheHotkeyManager() {
         var input = WindowSwitcherInput()
         input.beginExternalSession(holding: [.maskControl])
-        let trigger = key(&input, kVK_ANSI_J, flags: [.maskControl])
+        let trigger = key(&input, kVK_ANSI_J, flags: [.maskControl], source: .external)
         XCTAssertFalse(trigger.consumed)
         XCTAssertNil(trigger.action)
-        XCTAssertFalse(key(&input, kVK_ANSI_J, type: .keyUp, flags: [.maskControl]).consumed)
-        XCTAssertEqual(key(&input, kVK_Tab, flags: [.maskControl]).action, .cycle(reverse: false))
-        XCTAssertEqual(key(&input, kVK_DownArrow, flags: [.maskControl]).action, .moveRow(reverse: false))
-        XCTAssertEqual(key(&input, kVK_UpArrow, flags: [.maskControl]).action, .moveRow(reverse: true))
-        XCTAssertEqual(key(&input, kVK_ANSI_S, flags: [.maskControl]).action, .cycleScope)
-        XCTAssertEqual(key(&input, kVK_ANSI_Q, flags: [.maskControl]).action, .quit)
-        XCTAssertEqual(key(&input, kVK_Escape, flags: [.maskControl]).action, .cancel)
-        XCTAssertTrue(key(&input, kVK_Escape, type: .keyUp, flags: [.maskControl]).consumed)
+        XCTAssertFalse(key(&input, kVK_ANSI_J, type: .keyUp, flags: [.maskControl], source: .external).consumed)
+        XCTAssertEqual(key(&input, kVK_Tab, flags: [.maskControl], source: .external).action, .cycle(reverse: false))
+        XCTAssertEqual(key(&input, kVK_DownArrow, flags: [.maskControl], source: .external).action, .moveRow(reverse: false))
+        XCTAssertEqual(key(&input, kVK_UpArrow, flags: [.maskControl], source: .external).action, .moveRow(reverse: true))
+        XCTAssertEqual(key(&input, kVK_ANSI_S, flags: [.maskControl], source: .external).action, .cycleScope)
+        XCTAssertEqual(key(&input, kVK_ANSI_Q, flags: [.maskControl], source: .external).action, .quit)
+        XCTAssertEqual(key(&input, kVK_Escape, flags: [.maskControl], source: .external).action, .cancel)
+        XCTAssertTrue(key(&input, kVK_Escape, type: .keyUp, flags: [.maskControl], source: .external).consumed)
     }
 
     func testKeyboardSessionAfterExternalSessionSwallowsUnknownKeysAgain() {
         var input = WindowSwitcherInput()
         input.beginExternalSession(holding: [.maskAlternate])
-        _ = key(&input, kVK_Option, type: .flagsChanged, flags: [])
+        _ = key(&input, kVK_Option, type: .flagsChanged, flags: [], source: .external)
         _ = key(&input, kVK_Tab)
         XCTAssertEqual(key(&input, kVK_ANSI_J), .init(consumed: true))
         XCTAssertNil(key(&input, kVK_Option, type: .flagsChanged, flags: [.maskCommand]).action)
@@ -247,12 +271,13 @@ final class WindowSwitcherInputTests: XCTestCase {
     func testSessionKeepsTheKeyboardUntilConsumedKeysAreReleased() {
         var input = WindowSwitcherInput()
         input.beginExternalSession(holding: [.maskControl])
-        XCTAssertEqual(key(&input, kVK_Return, flags: [.maskControl]).action, .commit)
+        XCTAssertEqual(key(&input, kVK_Return, flags: [.maskControl], source: .external).action, .commit)
         XCTAssertFalse(input.isActive)
-        XCTAssertTrue(input.holdsKeyboard)
-        XCTAssertTrue(key(&input, kVK_Return, type: .keyUp, flags: [.maskControl]).consumed)
-        XCTAssertFalse(input.holdsKeyboard)
-        XCTAssertFalse(key(&input, kVK_Return, flags: []).consumed)
+        XCTAssertTrue(input.holdsKeyboard(for: .external))
+        XCTAssertFalse(key(&input, kVK_Return, type: .keyUp, flags: [.maskControl]).consumed)
+        XCTAssertTrue(key(&input, kVK_Return, type: .keyUp, flags: [.maskControl], source: .external).consumed)
+        XCTAssertFalse(input.holdsKeyboard(for: .external))
+        XCTAssertFalse(key(&input, kVK_Return, flags: [], source: .external).consumed)
     }
 
     private func key(
@@ -261,8 +286,9 @@ final class WindowSwitcherInputTests: XCTestCase {
         type: CGEventType = .keyDown,
         flags: CGEventFlags = [.maskCommand],
         isRepeat: Bool = false,
-        canBegin: Bool = true
+        canBegin: Bool = true,
+        source: WindowSwitcherInput.Source = .shortcut
     ) -> WindowSwitcherInput.Decision {
-        input.handle(type: type, keyCode: keyCode, flags: flags, isRepeat: isRepeat, canBegin: canBegin)
+        input.handle(type: type, keyCode: keyCode, flags: flags, isRepeat: isRepeat, canBegin: canBegin, source: source)
     }
 }

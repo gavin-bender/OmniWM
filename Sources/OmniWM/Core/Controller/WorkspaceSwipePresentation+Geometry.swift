@@ -25,6 +25,14 @@ extension WorkspaceSwipePresentation {
     }
 
     func handleInvalidation(workspaceId: WorkspaceDescriptor.ID?, domains: InvalidationDomain) {
+        func invalidatesLayout(of flight: Flight) -> Bool {
+            !domains.isDisjoint(with: .layoutCommit)
+                && (workspaceId == nil || workspaceId == flight.preparation.source.id
+                    || workspaceId == flight.destination.id)
+        }
+        if let pendingFlight, invalidatesLayout(of: pendingFlight) {
+            self.pendingFlight = nil
+        }
         for flight in Array(flights.values) {
             if flight.committing {
                 if !participantsAreCurrent(flight) { cancel(flight, reason: "commit-superseded") }
@@ -36,10 +44,7 @@ extension WorkspaceSwipePresentation {
                 }
             } else if flight.chained {
                 if !participantsAreCurrent(flight) { cancel(flight, reason: "world-invalidated") }
-            } else if !domains.isDisjoint(with: .layoutCommit),
-                      workspaceId == nil || workspaceId == flight.preparation.source.id
-                      || workspaceId == flight.destination.id
-            {
+            } else if invalidatesLayout(of: flight) {
                 cancel(flight, reason: "world-invalidated")
             }
         }
@@ -48,7 +53,8 @@ extension WorkspaceSwipePresentation {
     func makePreparation(
         monitorId: Monitor.ID, chainedSource: Workspace? = nil, liveFrames: Bool = true
     ) -> Preparation? {
-        guard let controller, let monitor = controller.workspaceManager.monitor(byId: monitorId),
+        guard let refreshController, let controller = refreshController.controller,
+              let monitor = controller.workspaceManager.monitor(byId: monitorId),
               let current = chainedSource.flatMap({ controller.workspaceManager.descriptor(for: $0.id) })
               ?? controller.workspaceManager.activeWorkspaceOrFirst(on: monitorId),
               let source = chainedSource
@@ -63,10 +69,24 @@ extension WorkspaceSwipePresentation {
             .flatMap { makeWorkspace($0.id, monitor: monitor, active: false) }
         return Preparation(
             monitor: monitor,
-            frame: monitor.visibleFrame,
+            frame: controller.workspaceSwipeFrame(for: monitor, scale: refreshController.backingScale(for: monitor)),
             source: source,
             previous: previous,
             next: next
+        )
+    }
+
+    func currentPreparation() -> Preparation? {
+        guard let preparation, let refreshController, let controller = refreshController.controller,
+              let monitor = controller.workspaceManager.monitor(byId: preparation.monitor.id),
+              monitor.frame == preparation.monitor.frame,
+              monitor.visibleFrame == preparation.monitor.visibleFrame,
+              controller.workspaceSwipeFrame(for: monitor, scale: refreshController.backingScale(for: monitor))
+              == preparation.frame
+        else { return nil }
+        return Preparation(
+            monitor: monitor, frame: preparation.frame, source: preparation.source,
+            previous: preparation.previous, next: preparation.next
         )
     }
 
@@ -156,19 +176,50 @@ extension WorkspaceSwipePresentation {
               activeId == (flight.committing ? flight.destination.id : flight.preparation.source.id)
               || (flight.phase == .committing && activeId == flight.preparation.source.id)
         else { return false }
-        for workspace in [flight.preparation.source, flight.destination] {
-            guard controller.workspaceManager.monitor(for: workspace.id)?.id == monitor.id else { return false }
-            // Layout places the current workspace members during a live commit.
-            // A window that left the original slide cannot invalidate its queue.
-            if flight.captureFree && flight.committing { continue }
+        let manager = controller.workspaceManager
+        let context = manager.monitorResolutionContext()
+        func isCurrent(_ workspace: Workspace) -> Bool {
+            guard manager.resolvedWorkspaceMonitorId(for: workspace.id, context: context) == monitor.id else {
+                return false
+            }
+            // Layout takes ownership of the incoming windows as the live slide commits.
+            if flight.captureFree && flight.committing { return true }
             for item in workspace.items {
                 guard item.handle.token == item.token,
-                      let entry = controller.workspaceManager.entry(for: item.handle),
-                      entry.workspaceId == workspace.id, entry.layoutReason == .standard,
-                      !controller.workspaceManager.isWindowSuppressedByMacOS(entry.token)
+                      manager.withEntry(item.token, { entry in
+                          entry.workspaceId == workspace.id && entry.layoutReason == .standard
+                              && !manager.isWindowSuppressedByMacOS(entry)
+                      }) == true
                 else { return false }
             }
+            return true
         }
-        return true
+        return isCurrent(flight.preparation.source) && isCurrent(flight.destination)
+    }
+}
+
+extension WMController {
+    func workspaceSwipeFrame(for monitor: borrowing Monitor, scale: CGFloat) -> CGRect {
+        let revision = settings.layoutConfigurationRevision
+        let cachedFrame = Self.cachedSwipeLayoutFrame(
+            &cachedMonitorLayout, monitor: monitor, scale: scale, revision: revision
+        )
+        let layoutFrame = cachedFrame ?? layoutFrames(for: monitor, scale: scale).fullscreenLayoutFrame
+        let visibleFrame = monitor.visibleFrame
+        let slideFrame = visibleFrame.intersection(layoutFrame)
+        return slideFrame.isEmpty ? visibleFrame : slideFrame
+    }
+
+    private static func cachedSwipeLayoutFrame(
+        _ layout: inout MonitorLayoutCacheEntry?, monitor: borrowing Monitor, scale: CGFloat, revision: UInt64
+    ) -> CGRect? {
+        switch layout {
+        case let .some(layout):
+            guard layout.key.scale == scale, layout.key.revision == revision, layout.key.monitor == monitor
+            else { return nil }
+            return layout.value.fullscreenLayoutFrame
+        case .none:
+            return nil
+        }
     }
 }

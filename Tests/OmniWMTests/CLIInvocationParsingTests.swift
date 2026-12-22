@@ -2,6 +2,7 @@
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
 import Foundation
+import OmniWMAutomation
 @testable import OmniWMCtl
 import OmniWMIPC
 import XCTest
@@ -89,11 +90,14 @@ final class CLIInvocationParsingTests: XCTestCase {
 
     func testWindowSwitcherParsesDirectionAndOptionalScope() throws {
         let accepted: [([String], IPCCommandRequest)] = [
-            (["next"], .windowSwitcher(direction: .next, scope: nil)),
-            (["previous"], .windowSwitcher(direction: .previous, scope: nil)),
-            (["next", "active-workspace"], .windowSwitcher(direction: .next, scope: .activeWorkspace)),
-            (["previous", "visible-workspaces"], .windowSwitcher(direction: .previous, scope: .visibleWorkspaces)),
-            (["next", "all-workspaces"], .windowSwitcher(direction: .next, scope: .allWorkspaces))
+            (["next"], .init(.windowSwitcher(direction: .next, scope: nil))),
+            (["previous"], .init(.windowSwitcher(direction: .previous, scope: nil))),
+            (["next", "active-workspace"], .init(.windowSwitcher(direction: .next, scope: .activeWorkspace))),
+            (
+                ["previous", "visible-workspaces"],
+                .init(.windowSwitcher(direction: .previous, scope: .visibleWorkspaces))
+            ),
+            (["next", "all-workspaces"], .init(.windowSwitcher(direction: .next, scope: .allWorkspaces)))
         ]
         for (words, expected) in accepted {
             let parsed = try CLIParser.parse(arguments: ["omniwmctl", "command", "window-switcher"] + words)
@@ -159,6 +163,31 @@ final class CLIInvocationParsingTests: XCTestCase {
         }
     }
 
+    func testRuleAddCarriesBorderPlacementAndRejectsUnknownValues() throws {
+        let add = try CLIParser.parse(
+            arguments: ["omniwmctl", "rule", "add", "--bundle-id", "com.example.App", "--border-placement", "below"]
+        )
+        guard case let .rule(request) = add.request.payload else { return XCTFail("Expected a rule request") }
+        XCTAssertEqual(request, .add(rule: IPCRuleDefinition(bundleId: "com.example.App", borderPlacement: .below)))
+        XCTAssertThrowsError(try CLIParser.parse(
+            arguments: ["omniwmctl", "rule", "add", "--bundle-id", "com.example.App", "--border-placement", "middle"]
+        ))
+    }
+
+    func testRuleAddCarriesTheDimmingExemptionAsAValuelessFlag() throws {
+        let add = try CLIParser.parse(
+            arguments: ["omniwmctl", "rule", "add", "--bundle-id", "com.example.App", "--exempt-from-inactive-dimming"]
+        )
+        guard case let .rule(request) = add.request.payload else { return XCTFail("Expected a rule request") }
+        XCTAssertEqual(
+            request,
+            .add(rule: IPCRuleDefinition(bundleId: "com.example.App", exemptFromInactiveDimming: true))
+        )
+        XCTAssertThrowsError(try CLIParser.parse(arguments: [
+            "omniwmctl", "rule", "add", "--bundle-id", "com.example.App", "--exempt-from-inactive-dimming", "true"
+        ]))
+    }
+
     func testRuleAddAndReplaceCarryScratchpadSlot() throws {
         let id = "B9B137A2-9406-4D68-BD0E-8ED465450413"
         let expected = IPCRuleDefinition(bundleId: "com.example.App", scratchpad: 2)
@@ -176,6 +205,29 @@ final class CLIInvocationParsingTests: XCTestCase {
         }
         XCTAssertEqual(addRequest, .add(rule: expected))
         XCTAssertEqual(replaceRequest, .replace(id: id, rule: expected))
+    }
+
+    func testRuleAddAndReplaceCarryWorkspaceAssignmentForAllWindows() throws {
+        let id = "B9B137A2-9406-4D68-BD0E-8ED465450413"
+        let option = "--assign-to-workspace-for-all-windows"
+        let flags = ["--bundle-id", "com.example.App", option, "--assign-to-workspace", "32"]
+        let definition = IPCRuleDefinition(
+            bundleId: "com.example.App", assignToWorkspace: "32", assignToWorkspaceForAllWindows: true
+        )
+        let cases: [([String], IPCRuleRequest)] = [
+            (["add"], .add(rule: definition)),
+            (["replace", id], .replace(id: id, rule: definition))
+        ]
+        for (action, expected) in cases {
+            let invocation = ["omniwmctl", "rule"] + action + flags
+            let parsed = try CLIParser.parse(arguments: invocation)
+            XCTAssertEqual(parsed.request.payload, .rule(expected))
+            XCTAssertThrowsError(try CLIParser.parse(arguments: invocation + [option]))
+        }
+
+        XCTAssertThrowsError(try CLIParser.parse(arguments: [
+            "omniwmctl", "rule", "add", "--bundle-id", "com.example.App", "--layout", "tile", option
+        ]))
     }
 
     func testRuleAddAndReplaceRejectInvalidOrConflictingScratchpad() {

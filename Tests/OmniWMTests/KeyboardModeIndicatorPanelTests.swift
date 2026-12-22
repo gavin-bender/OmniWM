@@ -77,6 +77,7 @@ final class KeyboardModeIndicatorPanelTests: XCTestCase {
         for maxWidth in [CGFloat(1400), 600, 360] {
             let view = NSHostingView(rootView: KeyboardModeIndicatorView(
                 kind: .window,
+                name: nil,
                 guide: guide,
                 maxWidth: maxWidth
             ))
@@ -97,13 +98,13 @@ final class KeyboardModeIndicatorPanelTests: XCTestCase {
         controller.updateHotkeyBindings(controller.settings.hotkeyBindings)
         controller.keyboardModeDidChange(.window)
         let guideMonitorId = try XCTUnwrap(controller.keyboardModeIndicator.guideMonitorId)
-        XCTAssertEqual(shownGuide(registry).map(\.title), [HotkeyCommand.focus(.left).localizedDisplayName])
+        XCTAssertEqual(shownGuide(registry).map(\.title), [HotkeyCommand.focus(.left).displayName])
 
         controller.settings.updateModeKey(for: "focus.left", newModeKey: nil)
         controller.settings.updateModeKey(for: "focus.right", newModeKey: keyH)
         controller.updateHotkeyBindings(controller.settings.hotkeyBindings)
 
-        XCTAssertEqual(shownGuide(registry).map(\.title), [HotkeyCommand.focus(.right).localizedDisplayName])
+        XCTAssertEqual(shownGuide(registry).map(\.title), [HotkeyCommand.focus(.right).displayName])
         XCTAssertEqual(controller.keyboardModeIndicator.guideMonitorId, guideMonitorId)
     }
 

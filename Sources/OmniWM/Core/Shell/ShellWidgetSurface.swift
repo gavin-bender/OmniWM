@@ -17,6 +17,7 @@ final class ShellWidgetSurface {
     let sourceID = ShellInvocation.next()
     let view: ShellSurfaceView
     var scale: CGFloat
+    var allowsFlexCommands = false
     var onAction: (@MainActor (ShellClick) -> Void)?
     var onShapeChange: (@MainActor () -> Void)?
     var onLayoutMenu: (@MainActor (ShellAnchor) -> Void)?
@@ -25,6 +26,7 @@ final class ShellWidgetSurface {
     var onDrag: (@MainActor (ShellDragEvent) -> Void)?
     var onTooltip: (@MainActor (ShellTooltipEvent?) -> Void)?
     var onMove: (@MainActor () -> Void)?
+    var onScroll: (@MainActor () -> Void)?
     var onVisibleBoundsChange: (@MainActor () -> Void)?
     var onFocusChange: (@MainActor (Bool) -> Void)?
     var onUnhandledEscape: (() -> Void)?
@@ -75,6 +77,15 @@ final class ShellWidgetSurface {
     var iconImages: [IconKey: CGImage] = [:]
     var pointer: CGPoint?
     private(set) var visibleBounds: CGRect?
+    var followedTarget: String? {
+        didSet {
+            guard followedTarget != oldValue else { return }
+            revealFollowedTarget()
+        }
+    }
+
+    var followedFrame: Rect?
+
     var hovered: [ElementHandle] = []
     var hoverScratch: [ElementHandle] = []
     var focused = ElementHandle.none
@@ -85,6 +96,7 @@ final class ShellWidgetSurface {
     var declaredKeys: Set<String> = []
     var tooltipTarget = ElementHandle.none
     var tooltipTimer: DispatchWorkItem?
+    var shownTooltip: (help: UInt32, location: CGPoint)?
     var previewed = ElementHandle.none
     var previewFrame: CGRect?
     var pressed = ElementHandle.none
@@ -231,6 +243,14 @@ extension ShellWidgetSurface {
         layout.naturalSize
     }
 
+    func placeBarContent() {
+        guard view.isResizingBar, view.bounds.size == size, scene.container.position != view.barOffset else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        scene.container.position = view.barOffset
+        CATransaction.commit()
+    }
+
     func setVisibleBounds(_ bounds: CGRect?) {
         guard bounds != visibleBounds else { return }
         visibleBounds = bounds
@@ -257,9 +277,16 @@ extension ShellWidgetSurface {
         keeping anchor: ShellScrollAnchor? = nil
     ) -> Bool {
         let followerExits = followerExitBindings()
+        let scrollLimit = rootScroll?.limit
+        let priorSize = view.barAnchor == nil ? CGSize.zero : size
         guard layout.apply(output, text: text, visibleBounds: visibleBounds) else {
             acknowledgeGesture(through: gestureAcknowledgement)
             return false
+        }
+        if let alignment = view.barAnchor, size != priorSize, animates, motionPolicy.animationsEnabled,
+           layout.core.contains(layout.core.rootHandle), layout.core.content(of: layout.core.rootHandle).motion != 0
+        {
+            view.resizeBar(from: priorSize, to: size, alignment: alignment)
         }
         let anchored = anchor.flatMap(keep)
         if self.text !== text { keyDeclaration = 0
@@ -288,6 +315,7 @@ extension ShellWidgetSurface {
         if let anchored { commands.append(anchored) }
         reconcileResourceDrop()
         updateHover(into: &commands, reapply: true)
+        if tooltipTarget.slot >= 0 { refreshTooltip(text: text) }
         let receipt = finishManipulationLayout(through: gestureAcknowledgement, commands: &commands)
         appendFollow(into: &commands)
         appendGestureAcknowledgement(gestureAcknowledgement, into: &commands)
@@ -298,6 +326,10 @@ extension ShellWidgetSurface {
         }
         animates = true
         onMove?()
+        if rootScroll?.limit != scrollLimit || followedItem.map(contentFrame) != followedFrame {
+            revealFollowedTarget()
+            onScroll?()
+        }
         return true
     }
 
@@ -379,6 +411,7 @@ extension ShellWidgetSurface {
         appendFollow(into: &commands)
         scene.submit(commands, animated: false)
         onMove?()
+        revealFollowedTarget()
     }
 
     var animatesShaders: Bool {
@@ -401,6 +434,7 @@ extension ShellWidgetSurface {
             cancelResourceDrop()
             pointer = nil
             updatePreview()
+            hideTooltip()
             cancelInput()
             finishSettle()
             finishReveals()

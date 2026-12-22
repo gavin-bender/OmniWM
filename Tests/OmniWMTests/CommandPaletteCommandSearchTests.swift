@@ -23,14 +23,18 @@ final class CommandPaletteCommandSearchTests: XCTestCase {
         XCTAssertTrue(controller.settings.hotkeyBindings.contains { $0.id == "toggleQuakeTerminal" })
     }
 
-    func testBuildIncludesAllCatalogActionsAndUsesCurrentShortcutBindings() throws {
+    func testBuildIncludesRunnableCatalogActionsAndUsesCurrentShortcutBindings() throws {
         let controller = makeController()
         let binding = KeyBinding(keyCode: UInt32(kVK_ANSI_Z), modifiers: UInt32(controlKey | optionKey))
         controller.settings.updateBinding(for: "openCommandPalette", newBinding: binding)
 
         let items = CommandPaletteSearch.buildCommandItems(from: controller)
-        XCTAssertEqual(Set(items.map(\.id)), Set(ActionCatalog.allSpecs().map(\.id)))
-        XCTAssertEqual(items.count, ActionCatalog.allSpecs().count)
+        let catalog = ActionCatalog.allSpecs()
+        let localIDs = Set(catalog.filter { $0.command.isPresentationLocal }.map(\.id))
+        let expectedIDs = Set(catalog.map(\.id)).subtracting(localIDs)
+        XCTAssertFalse(localIDs.isEmpty)
+        XCTAssertEqual(Set(items.map(\.id)), expectedIDs)
+        XCTAssertEqual(items.count, expectedIDs.count)
 
         let configured = try XCTUnwrap(items.first { $0.id == "openCommandPalette" })
         XCTAssertEqual(configured.shortcut, binding.displayString)
@@ -74,19 +78,45 @@ final class CommandPaletteCommandSearchTests: XCTestCase {
         controller.settings.updateBinding(for: "openCommandPalette", newBinding: binding)
         let items = CommandPaletteSearch.buildCommandItems(from: controller)
 
-        XCTAssertTrue(CommandPaletteSearch.filterCommandItems(items, query: "adjacent monitor")
-            .contains { $0.id == "moveWindowToMonitor.left" })
-        XCTAssertTrue(CommandPaletteSearch.filterCommandItems(items, query: "container and column")
-            .contains { $0.id == "moveColumnToFirst" })
-        XCTAssertTrue(CommandPaletteSearch.filterCommandItems(items, query: "dwindle")
-            .contains { $0.id == "moveColumn.up" })
-        XCTAssertTrue(CommandPaletteSearch.filterCommandItems(items, query: binding.humanReadableString)
-            .contains { $0.id == "openCommandPalette" })
+        XCTAssertTrue(
+            CommandPaletteSearch.filterCommandItems(items, query: "adjacent monitor")
+                .contains { $0.id == "moveWindowToMonitor.left" }
+        )
+        XCTAssertTrue(
+            CommandPaletteSearch.filterCommandItems(items, query: "container and column")
+                .contains { $0.id == "moveColumnToFirst" }
+        )
+        XCTAssertTrue(
+            CommandPaletteSearch.filterCommandItems(items, query: "dwindle")
+                .contains { $0.id == "moveColumn.up" }
+        )
+        XCTAssertTrue(
+            CommandPaletteSearch.filterCommandItems(items, query: binding.humanReadableString)
+                .contains { $0.id == "openCommandPalette" }
+        )
         XCTAssertTrue(CommandPaletteSearch.filterCommandItems(items, query: "not-a-real-command-phrase").isEmpty)
     }
 
-    func testSearchRanksTitlePrefixThenSubstringThenMetadataThenShortcut() {
+    func testCommandSearchMatchesAbbreviatedTitlesInOrder() {
+        let items = CommandPaletteSearch.buildCommandItems(from: makeController())
+
+        XCTAssertTrue(
+            CommandPaletteSearch.filterCommandItems(items, query: "Center Column")
+                .contains { $0.id == "alignColumn.center" }
+        )
+        XCTAssertTrue(
+            CommandPaletteSearch.filterCommandItems(items, query: "tog flo")
+                .contains { $0.id == "toggleFocusedWindowFloating" }
+        )
+        XCTAssertFalse(
+            CommandPaletteSearch.filterCommandItems(items, query: "column focused center")
+                .contains { $0.id == "alignColumn.center" }
+        )
+    }
+
+    func testSearchRanksAbbreviationsAfterTitleMetadataAndShortcutMatches() {
         let items = [
+            item(id: "abbreviation", title: "Find Open Custom Settings"),
             item(id: "shortcut", title: "Beta", shortcutSearchTerms: ["focus"]),
             item(id: "keyword", title: "Alpha", keywords: ["focus"]),
             item(id: "substring", title: "Move Focus"),
@@ -95,21 +125,39 @@ final class CommandPaletteCommandSearchTests: XCTestCase {
 
         XCTAssertEqual(
             CommandPaletteSearch.filterCommandItems(items, query: "FOCUS").map(\.id),
-            ["prefix", "substring", "keyword", "shortcut"]
+            ["prefix", "substring", "keyword", "shortcut", "abbreviation"]
         )
     }
 
-    func testSearchMatchesLocalizedTitleAndCanonicalEnglishTitle() {
-        let translated = item(id: "translated", title: "Focus Left", localizedTitle: "Фокус налево")
+    func testAbbreviationsRespectCharactersAndKeepDirectMatchesFirst() {
+        let items = [
+            item(id: "abbreviated", title: "Фокус налево"),
+            item(id: "direct", title: "ФН"),
+            item(id: "reversed", title: "Новый фокус"),
+            item(id: "accented", title: "Café Menu")
+        ]
+        XCTAssertEqual(
+            CommandPaletteSearch.filterCommandItems(items, query: "фн").map(\.id),
+            ["direct", "abbreviated"]
+        )
+        XCTAssertEqual(CommandPaletteSearch.filterCommandItems(items, query: "cém").map(\.id), ["accented"])
+    }
 
-        XCTAssertEqual(CommandPaletteSearch.filterCommandItems([translated], query: "фокус").map(\.id), ["translated"])
-        XCTAssertEqual(CommandPaletteSearch.filterCommandItems([translated], query: "focus").map(\.id), ["translated"])
+    func testSearchFoldsCaseInNonASCIITitles() {
+        let title = "Фокус налево"
+        let unicode = item(id: "unicode", title: title)
+
+        XCTAssertEqual(
+            CommandPaletteSearch.filterCommandItems([unicode], query: title.lowercased()).map(\.id), ["unicode"]
+        )
+        XCTAssertEqual(
+            CommandPaletteSearch.filterCommandItems([unicode], query: title.uppercased()).map(\.id), ["unicode"]
+        )
     }
 
     private func item(
         id: String,
         title: String,
-        localizedTitle: String? = nil,
         category: HotkeyCategory = .workspace,
         keywords: [String] = [],
         shortcutSearchTerms: [String] = []
@@ -119,7 +167,6 @@ final class CommandPaletteCommandSearchTests: XCTestCase {
                 id: id,
                 command: .openCommandPalette,
                 title: title,
-                localizedTitle: localizedTitle ?? title,
                 keywords: keywords,
                 category: category,
                 visibility: .normal,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
+import CoreGraphics
 import Foundation
 
 @MainActor
@@ -8,6 +9,7 @@ final class LayoutDiffExecutor {
     struct FrameOnlyPreparation {
         let frameUpdates: [AXFrameApplicationTarget]
         let terminalRecoveryFrameUpdates: [AXFrameApplicationTarget]
+        let onlyForwardNavigationSamples: Bool
     }
 
     private unowned let refreshController: LayoutRefreshController
@@ -53,8 +55,10 @@ final class LayoutDiffExecutor {
         var frameUpdates: [AXFrameApplicationTarget] = []
         frameUpdates.reserveCapacity(changes.count)
         var terminalRecoveryFrameUpdates: [AXFrameApplicationTarget] = []
+        var onlyForwardNavigationSamples = !changes.isEmpty
 
         for change in changes {
+            if !change.isForwardNavigationSample { onlyForwardNavigationSamples = false }
             guard !refreshController.deferLayoutDuringSwipe(for: change.token),
                   let (axRef, isNativeFullscreen) = controller.workspaceManager.withEntry(change.token, {
                       ($0.axRef, $0.layoutReason == .nativeFullscreen)
@@ -65,7 +69,7 @@ final class LayoutDiffExecutor {
             }
             guard let axRef else {
                 controller.shellAppWindowManager.setFrame(
-                    change.frame,
+                    change.applicationFrame,
                     for: change.token,
                     components: change.components
                 )
@@ -73,17 +77,18 @@ final class LayoutDiffExecutor {
             }
             let forceNativeFullscreenRestoreApply = refreshController
                 .consumeNativeFullscreenRestoredFrameApply(for: change.token)
-            if change.forceApply {
-                controller.axManager.forceApplyNextFrame(for: change.token.windowId)
-            }
-            if forceNativeFullscreenRestoreApply {
+            if change.forceApply || forceNativeFullscreenRestoreApply {
+                onlyForwardNavigationSamples = false
                 controller.axManager.forceApplyNextFrame(for: change.token.windowId)
             }
             let frameUpdate = AXFrameApplicationTarget(
                 pid: change.token.pid,
                 window: axRef,
-                frame: change.frame,
-                components: change.components
+                frame: change.applicationFrame,
+                components: change.components,
+                restoresNativeFullscreen: forceNativeFullscreenRestoreApply,
+                allowsPostConfirmationReversion: change.allowsPostConfirmationReversion,
+                widthPresetGeneration: change.widthPresetGeneration
             )
             if change.allowsTerminalRecovery {
                 terminalRecoveryFrameUpdates.append(frameUpdate)
@@ -94,7 +99,8 @@ final class LayoutDiffExecutor {
 
         return FrameOnlyPreparation(
             frameUpdates: frameUpdates,
-            terminalRecoveryFrameUpdates: terminalRecoveryFrameUpdates
+            terminalRecoveryFrameUpdates: terminalRecoveryFrameUpdates,
+            onlyForwardNavigationSamples: onlyForwardNavigationSamples
         )
     }
 
@@ -105,9 +111,16 @@ final class LayoutDiffExecutor {
         controller: WMController
     ) {
         let preparation = prepareFrameOnlyUpdates(diff.frameChanges, controller: controller)
+        let refreshController = refreshController
         Self.applyFrameUpdates(
             preparation.frameUpdates,
             plan: plan,
+            isAnimationTick: plan.isAnimationTick,
+            onlyForwardNavigationSamples: preparation.onlyForwardNavigationSamples,
+            isInteractiveResize: plan.isInteractiveResize,
+            displayId: monitor.displayId,
+            workspaceId: plan.workspaceId,
+            refreshController: refreshController,
             controller: controller
         )
         refreshController.applyWorkspaceMonitorRelocationFrameUpdates(
@@ -120,19 +133,39 @@ final class LayoutDiffExecutor {
 
     static func applyFrameUpdates(
         _ frameUpdates: [AXFrameApplicationTarget],
-        plan: WorkspaceLayoutPlan,
+        plan: WorkspaceLayoutPlan? = nil,
+        isAnimationTick: Bool,
+        onlyForwardNavigationSamples: Bool = false,
+        isInteractiveResize: Bool = false,
+        displayId: CGDirectDisplayID? = nil,
+        workspaceId: WorkspaceDescriptor.ID? = nil,
+        refreshController: LayoutRefreshController? = nil,
         controller: WMController
     ) {
         guard !frameUpdates.isEmpty else { return }
         let axManager = controller.axManager
-        let frameUpdates = controller.niriLayoutHandler.applyDockScrollPositions(frameUpdates, plan: plan)
-        if !plan.isAnimationTick {
+        let frameUpdates = plan.map { controller.niriLayoutHandler.applyDockScrollPositions(frameUpdates, plan: $0) }
+            ?? frameUpdates
+        var canSkipReadback = onlyForwardNavigationSamples
+        if !isAnimationTick {
             for update in frameUpdates where axManager.skyLightLivePosition(for: update.windowId) != nil {
                 axManager.forceApplyNextFrame(for: update.windowId)
+                canSkipReadback = false
             }
         }
-        guard plan.isInteractiveResize else {
-            axManager.applyFramesParallel(frameUpdates, verify: !plan.isAnimationTick)
+        guard isInteractiveResize else {
+            let animationDisplay: CGDirectDisplayID?
+            if let displayId, let refreshController {
+                animationDisplay = refreshController.frameAnimationDisplay(
+                    on: displayId, in: workspaceId, isAnimationTick: isAnimationTick
+                )
+            } else {
+                animationDisplay = nil
+            }
+            let skipReadback = canSkipReadback && animationDisplay != nil && axManager.workspaceFrameSettlements.isEmpty
+            axManager.applyFramesParallel(
+                frameUpdates, verify: !isAnimationTick && !skipReadback, animationDisplay: animationDisplay
+            )
             return
         }
         let moves = frameUpdates.filter { $0.components == .position }

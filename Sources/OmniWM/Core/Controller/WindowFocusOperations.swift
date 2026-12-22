@@ -15,7 +15,8 @@ struct WindowFocusOperations {
     let activateAndFocusSameAppWindow: (pid_t, UInt32, AXUIElement) -> Bool
     let raiseWindow: (AXUIElement) -> Void
     let orderWindow: (UInt32) -> Void
-    let hasOverlappingWindowsAbove: (UInt32, Set<UInt32>) -> Bool?
+    let visitWindowsAbove: @MainActor (Int, @MainActor (Int) -> Bool) -> Bool
+    let hasOverlappingWindowsAbove: (UInt32, Set<UInt32>, CGRect?) -> Bool?
     let enqueueRetryRaise: (pid_t, AXWindowRef, RunLoopJob, Bool, @escaping @MainActor @Sendable () -> Void) -> Bool
 
     init(
@@ -27,7 +28,8 @@ struct WindowFocusOperations {
         activateAndFocusSameAppWindow: @escaping (pid_t, UInt32, AXUIElement) -> Bool = { _, _, _ in false },
         raiseWindow: @escaping (AXUIElement) -> Void,
         orderWindow: @escaping (UInt32) -> Void = { _ in },
-        hasOverlappingWindowsAbove: @escaping (UInt32, Set<UInt32>) -> Bool? = { _, _ in nil },
+        visitWindowsAbove: @escaping @MainActor (Int, @MainActor (Int) -> Bool) -> Bool = { _, _ in false },
+        hasOverlappingWindowsAbove: @escaping (UInt32, Set<UInt32>, CGRect?) -> Bool? = { _, _, _ in nil },
         enqueueRetryRaise: @escaping (
             pid_t, AXWindowRef, RunLoopJob, Bool, @escaping @MainActor @Sendable () -> Void
         ) -> Bool = { pid, window, job, allowsLayoutHiddenWindow, completion in
@@ -49,6 +51,7 @@ struct WindowFocusOperations {
         self.activateAndFocusSameAppWindow = activateAndFocusSameAppWindow
         self.raiseWindow = raiseWindow
         self.orderWindow = orderWindow
+        self.visitWindowsAbove = visitWindowsAbove
         self.hasOverlappingWindowsAbove = hasOverlappingWindowsAbove
         self.enqueueRetryRaise = enqueueRetryRaise
     }
@@ -100,8 +103,10 @@ struct WindowFocusOperations {
                 SkyLight.shared.orderWindow(windowId, relativeTo: 0, order: .above)
             }
         },
-        hasOverlappingWindowsAbove: { windowId, candidates in
-            SkyLight.shared.hasOverlappingWindowsAbove(windowId, among: candidates)
+        visitWindowsAbove: { SkyLight.shared.visitWindowsAbove($0, $1) },
+        hasOverlappingWindowsAbove: { windowId, candidates, landingFrame in
+            let target = landingFrame.flatMap { ScreenCoordinateSpace.toWindowServerIfCached(rect: $0) }
+            return SkyLight.shared.hasOverlappingWindowsAbove(windowId, among: candidates, landingFrame: target)
         }
     )
 }

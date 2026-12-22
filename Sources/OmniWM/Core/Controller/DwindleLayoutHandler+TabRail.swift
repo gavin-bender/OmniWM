@@ -10,6 +10,7 @@ extension DwindleLayoutHandler {
         guard let controller, let engine = controller.dwindleEngine else { return [] }
 
         var infos: [TabRailInfo] = []
+        let draggedToken = engine.liveTabMoveToken
         for monitor in controller.workspaceManager.monitors {
             guard let workspace = controller.workspaceManager.activeWorkspaceOrFirst(on: monitor.id),
                   controller.workspaceManager.activeLayoutKind(for: workspace.id).usesGroupedTiles
@@ -40,7 +41,7 @@ extension DwindleLayoutHandler {
                 let frame = presentedFrame ?? snapshot.tileFrame ?? .zero
                 let visibleFrame = presentedFrame.map { tabbed ? pinnedTabArea($0, in: railBounds) : $0.intersection(railBounds) } ?? .null
 
-                let tabs = tabInfos(for: snapshot, controller: controller)
+                let tabs = tabInfos(for: snapshot, draggedToken: draggedToken, controller: controller)
 
                 infos.append(
                     TabRailInfo(
@@ -84,10 +85,21 @@ extension DwindleLayoutHandler {
                            tabs: tabInfos(for: tile, controller: controller), displayFrame: bounds, styleOverride: .windowTabs(options))
     }
 
-    private func tabInfos(for snapshot: DwindleTileSnapshot, controller: WMController) -> [TabRailTabInfo] {
+    private func tabInfos(
+        for snapshot: DwindleTileSnapshot,
+        draggedToken: WindowToken? = nil,
+        controller: WMController
+    ) -> [TabRailTabInfo] {
         var tabs: [TabRailTabInfo] = []
         tabs.reserveCapacity(snapshot.members.count)
         for (index, member) in snapshot.members.enumerated() {
+            if member.token == draggedToken {
+                tabs.append(TabRailTabInfo(
+                    visualIndex: index, token: nil, windowId: nil, appName: nil, title: nil,
+                    isActive: index == snapshot.activeIndex
+                ))
+                continue
+            }
             let entry = controller.workspaceManager.entry(for: member.token)
             let presentation = entry.map { entry in
                 controller.appInfoCache.presentation(
@@ -118,8 +130,10 @@ extension DwindleLayoutHandler {
         engine: DwindleLayoutEngine,
         workspaceId: WorkspaceDescriptor.ID,
         monitor: LayoutMonitorSnapshot,
-        targetTime: TimeInterval
+        targetTime: TimeInterval,
+        mode: TabRailMode
     ) -> [TabRailGeometryCommand] {
+        guard mode != .hidden else { return [] }
         var commands: [TabRailGeometryCommand] = []
         let tabbed = engine.existingState(for: workspaceId)?.tabbedMembers != nil
         let railBounds = tabbed ? monitor.tabbedWorkingFrame : monitor.visibleFrame

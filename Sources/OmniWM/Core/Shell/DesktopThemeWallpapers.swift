@@ -2,7 +2,6 @@
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
 import Foundation
-import TOML
 
 struct DesktopThemeWallpapers: Equatable, Sendable {
     struct Motion: Equatable, Sendable {
@@ -32,10 +31,10 @@ struct DesktopThemeWallpapers: Equatable, Sendable {
         self.dark = dark
     }
 
-    init(theme: [String: TOMLNode], source: URL, overrides: Self?, problems: inout [String]) {
+    init(theme: [String: SettingsLuauValue], source: URL, overrides: Self?, problems: inout [String]) {
         let directory = source.deletingLastPathComponent().resolvingSymlinksInPath()
 
-        func localFile(_ node: TOMLNode?, key: String) -> URL? {
+        func localFile(_ node: SettingsLuauValue?, key: String) -> URL? {
             guard let node else { return nil }
             if case let .string(path) = node, !path.isEmpty, !(path as NSString).isAbsolutePath {
                 let url = directory.appendingPathComponent(path).resolvingSymlinksInPath().standardizedFileURL
@@ -69,13 +68,13 @@ struct DesktopThemeWallpapers: Equatable, Sendable {
 
         if let node = theme["wallpaperMotion"] {
             let context = "\(source.lastPathComponent): wallpaperMotion"
-            if case let .table(entries) = node {
+            if case let .record(entries) = node {
                 ShellConfig.unknownKeys(in: entries, known: ["light", "dark"], of: context, &problems)
                 func motion(_ appearance: String) -> Motion? {
                     guard let node = entries[appearance] else { return nil }
-                    if case let .table(entry) = node,
+                    if case let .record(entry) = node,
                        let url = localFile(entry["video"], key: "wallpaperMotion.\(appearance).video"),
-                       case let .array(values)? = entry["region"], values.count == 4,
+                       case let .list(values)? = entry["region"], values.count == 4,
                        let x = ShellConfig.number(values[0]), let y = ShellConfig.number(values[1]),
                        let width = ShellConfig.number(values[2]), let height = ShellConfig.number(values[3]),
                        x >= 0, y >= 0, width > 0, height > 0, x + width <= 1, y + height <= 1
@@ -106,15 +105,15 @@ struct DesktopThemeWallpapers: Equatable, Sendable {
         isDark ? darkMotion : lightMotion
     }
 
-    static func overrides(_ node: TOMLNode?, problems: inout [String]) -> [String: Self] {
+    static func overrides(_ node: SettingsLuauValue?, problems: inout [String]) -> [String: Self] {
         guard let node else { return [:] }
-        guard case let .table(themes) = node else {
+        guard case let .record(themes) = node else {
             ShellConfig.report("themeWallpapers must be a table", &problems)
             return [:]
         }
         var overrides: [String: Self] = [:]
         for (name, node) in themes {
-            guard ShellConfig.isDesktopPalette(name), case let .table(entries) = node else {
+            guard ShellConfig.isDesktopPalette(name), case let .record(entries) = node else {
                 ShellConfig.report("themeWallpapers.\(name) must describe a named palette", &problems)
                 continue
             }

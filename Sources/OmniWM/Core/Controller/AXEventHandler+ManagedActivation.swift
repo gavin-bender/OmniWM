@@ -35,7 +35,8 @@ extension AXEventHandler {
         origin: ActivationCallOrigin = .external,
         activeRequestId: UInt64? = nil,
         bindCurrentPidRequest: Bool = true,
-        callbackGeneration: UInt64? = nil
+        callbackGeneration: UInt64? = nil,
+        observationGeneration: UInt64? = nil
     ) {
         guard let controller else { return }
         // The slide owns the workspace change. Activating this workspace from
@@ -62,6 +63,11 @@ extension AXEventHandler {
         guard applyManagedActivationFocus(
             observation,
             controller: controller,
+            trace: FocusPipelineTrace.activation(
+                source: source,
+                origin: origin,
+                observationGeneration: observationGeneration
+            ),
             confirmedRequest: &confirmedManagedRequest
         ) else { return }
 
@@ -149,6 +155,7 @@ extension AXEventHandler {
     private func applyManagedActivationFocus(
         _ observation: ManagedActivationObservation,
         controller: WMController,
+        trace: FocusPipelineTrace.Activation?,
         confirmedRequest: inout ManagedFocusRequest?
     ) -> Bool {
         let entry = observation.entry
@@ -156,7 +163,8 @@ extension AXEventHandler {
             _ = controller.workspaceManager.setManagedFocus(
                 entry.token,
                 in: entry.workspaceId,
-                onMonitor: observation.monitorId
+                onMonitor: observation.monitorId,
+                trace: trace
             )
             return true
         }
@@ -176,14 +184,18 @@ extension AXEventHandler {
             in: entry.workspaceId,
             requestId: confirmationRequestId
         ) else { return false }
-        _ = controller.workspaceManager.confirmManagedFocus(
+        let changed = controller.workspaceManager.confirmManagedFocus(
             entry.token,
             in: entry.workspaceId,
             onMonitor: observation.monitorId,
             activateWorkspaceOnMonitor: observation.shouldActivateWorkspace,
-            requestId: confirmationRequestId
+            requestId: confirmationRequestId,
+            trace: trace
         )
         confirmedRequest = confirmManagedActivationRequest(observation, controller: controller)
+        if changed, controller.settings.scratchpadAutoHideUntracked {
+            autoHideScratchpad(after: observation, controller: controller)
+        }
         recordNiriCreateFocusTrace(
             .init(kind: .focusConfirmed(
                 token: entry.token,
@@ -221,7 +233,7 @@ extension AXEventHandler {
         switch observation.focusObservation {
         case let .echoOf(intent),
              let .lateEcho(intent):
-            guard controller.shouldRaiseManagedFocus(origin: intent.origin, entry: observation.entry) else { return }
+            guard controller.shouldRaiseManagedFocus(intent.origin, entry: observation.entry) else { return }
         case .external:
             break
         }
@@ -257,19 +269,21 @@ extension AXEventHandler {
         let wsId = entry.workspaceId
         guard let engine = controller.niriEngine,
               let node = engine.findNode(for: entry.token, in: wsId),
-              controller.workspaceManager.monitor(for: wsId) != nil
+              let monitor = controller.workspaceManager.monitor(for: wsId)
         else { return nil }
         let preferredFrame = node.renderedFrame ?? node.frame
         var state = controller.workspaceManager.niriViewportState(for: wsId)
-        let preservesPointerViewport = switch observation.focusObservation {
+        let preservesEchoViewport = switch observation.focusObservation {
         case let .echoOf(intent),
              let .lateEcho(intent):
             intent.origin.preservesViewportOnActivation
+                || (state.hasExplicitAlignment && state.selectedNodeId == node.id)
         case .external: false
         }
-        let preserveViewport = controller.workspaceManager.animationDriver.hasMotion(in: wsId)
-            || preservesPointerViewport
-            || preservesAppTerminationRecoveryViewport(for: entry.token)
+        let animationDriver = controller.workspaceManager.animationDriver
+        let preserveViewport = animationDriver.hasUserMotion(in: wsId)
+            || preservesEchoViewport
+            || preservesAppTerminationRecoveryViewport(for: entry.token, frame: preferredFrame, in: monitor.frame)
         let clickFocusWithoutScrolling = controller.settings.focus.clickFocusWithoutScrolling
             && hasRecentMouseFocusIntent(for: entry.token)
             && engine.effectiveSettings(in: wsId).centerFocusedColumn != .always
@@ -277,12 +291,14 @@ extension AXEventHandler {
             token: entry.token,
             workspaceId: wsId
         )
+        let defersClickScroll = !clickFocusWithoutScrolling
+            && controller.mouseEventHandler.deferClickScrollIfPressed(on: entry.token)
         controller.niriLayoutHandler.activateNode(
             node, in: wsId, state: &state,
             options: managedActivationOptions(
                 isWorkspaceActive: observation.isWorkspaceActive,
                 preserveViewport: preserveViewport,
-                preserveReplacementViewport: preserveReplacementViewport,
+                preserveReplacementViewport: preserveReplacementViewport || defersClickScroll,
                 clickFocusWithoutScrolling: clickFocusWithoutScrolling
             )
         )
@@ -354,11 +370,35 @@ extension AXEventHandler {
            controller.intentLedger.allowsMouseToFocusedWarp(for: entry.token),
            controller.workspaceManager.nativeManagedFocusToken == entry.token
         {
-            controller.moveMouseToWindow(entry.token, preferredFrame: preferredMouseFrame)
+            if entry.mode == .tiling, controller.niriLayoutHandler.hasScrollAnimation(for: entry.workspaceId) {
+                controller.deferredNiriFocusWarp = (entry.token, entry.workspaceId)
+            } else {
+                controller.moveMouseToWindow(entry.token, preferredFrame: preferredMouseFrame)
+            }
         }
-        controller.scratchpadStacking.noteScratchpadStackingAppActivation(pid: entry.pid, source: observation.source)
+        let stacking = controller.scratchpadStacking
+        stacking.noteScratchpadStackingAppActivation(pid: entry.pid, source: observation.source)
         if let confirmedRequest {
-            controller.scratchpadStacking.continueScratchpadStacking(after: confirmedRequest)
+            stacking.continueScratchpadStacking(after: confirmedRequest)
         }
+    }
+
+    private func autoHideScratchpad(
+        after observation: borrowing ManagedActivationObservation,
+        controller: WMController
+    ) {
+        let manager = controller.workspaceManager
+        guard let index = manager.revealedScratchpadIndex() else { return }
+        if !observation.isWorkspaceActive, !observation.shouldActivateWorkspace { return }
+        let token = observation.entry.token
+        guard manager.nativeManagedFocusToken == token, manager.systemModalFocusToken != token,
+              !manager.isScratchpadToken(token), observation.entry.target.hostedMetadata?.role.parent == nil
+        else { return }
+
+        if case let .echoOf(intent) = observation.focusObservation {
+            guard !intent.isFocusRestoration, !intent.origin.preservesViewportOnActivation else { return }
+        }
+        guard let monitor = manager.monitor(for: observation.entry.workspaceId) else { return }
+        controller.parkRevealedScratchpad(controller.scratchpadEntries(in: index), on: monitor)
     }
 }

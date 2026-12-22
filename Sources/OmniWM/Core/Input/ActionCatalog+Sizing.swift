@@ -2,6 +2,7 @@
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
 import Carbon
+import OmniWMAutomation
 import OmniWMIPC
 
 extension ActionCatalog {
@@ -147,5 +148,53 @@ extension ActionCatalog {
             action(id: "toggleSplit", command: .dwindle(.toggleSplit), category: .layout, binding: .unassigned),
             action(id: "swapSplit", command: .dwindle(.swapSplit), category: .layout, binding: .unassigned)
         ])
+    }
+
+    static func appendVisibleContainerBindings(_ specs: inout [ActionSpec]) {
+        for count in IPCVisibleContainerCounts.range {
+            specs.append(
+                action(
+                    id: "setVisibleContainers.\(count)",
+                    command: .sizing(.setVisibleContainers(count)),
+                    category: .layout,
+                    binding: .unassigned,
+                    keywords: ["visible containers", "columns", "count"]
+                )
+            )
+        }
+    }
+
+    static func appendCenterFocusedColumnBindings(_ specs: inout [ActionSpec]) {
+        for mode in CenterFocusedColumn.allCases {
+            specs.append(
+                action(
+                    id: "setCenterFocusedColumn.\(mode.rawValue)",
+                    command: .sizing(.setCenterFocusedColumn(mode)),
+                    category: .layout,
+                    binding: .unassigned,
+                    visibility: .advanced,
+                    keywords: ["center focused column", "centering", "mode"]
+                )
+            )
+        }
+    }
+
+    static func appendLayoutHistoryBindings(_ specs: inout [ActionSpec]) {
+        specs.append(action(
+            id: "undo",
+            command: .sizing(.undo),
+            category: .layout,
+            binding: KeyBinding(keyCode: UInt32(kVK_ANSI_Z), modifiers: UInt32(optionKey | cmdKey)),
+            visibility: .niriSettings,
+            keywords: ["undo", "layout", "move", "stack", "resize", "tabs", "restore"]
+        ))
+        specs.append(action(
+            id: "redo",
+            command: .sizing(.redo),
+            category: .layout,
+            binding: KeyBinding(keyCode: UInt32(kVK_ANSI_Z), modifiers: UInt32(optionKey | cmdKey | shiftKey)),
+            visibility: .niriSettings,
+            keywords: ["redo", "layout", "move", "stack", "resize", "tabs"]
+        ))
     }
 }

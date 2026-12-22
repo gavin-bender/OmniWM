@@ -14,8 +14,12 @@ enum DiagnosticsIssueAggregator {
         if !controller.accessibilityPermissionGranted {
             issues.append(DiagnosticsIssue(kind: .accessibilityNotGranted))
         }
+        if let issue = controller.inputTapIssue {
+            issues.append(issue)
+        }
 
         let hotkeyIssues = controller.hotkeyRegistrationFailures
+            .filter { $0.value != .eventTapUnavailable }
             .sorted { $0.key.displayName < $1.key.displayName }
             .map { failure in
                 DiagnosticsIssue(kind: .hotkeyRegistration(command: failure.key.displayName, reason: failure.value))
@@ -39,8 +43,14 @@ enum DiagnosticsIssueAggregator {
 
         issues.append(contentsOf: SettingsConfigDiagnostics.issues(
             directoryURL: controller.settings.settingsFileURL.deletingLastPathComponent(),
-            notice: controller.settings.configNotice
+            notice: controller.settings.configNotice,
+            tomlImport: controller.settings.tomlImportNotice,
+            scriptLoadError: controller.settings.configScriptLoadError
         ))
+
+        if let recipes = controller.configScript?.recipeAttention {
+            issues.append(DiagnosticsIssue(kind: recipes))
+        }
 
         return issues
     }

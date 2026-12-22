@@ -14,6 +14,7 @@ final class WindowRuleEngineTests: XCTestCase {
         ("app.zen-browser.zen", "Picture-in-Picture"),
         ("net.librewolf.librewolf", "Picture-in-Picture"),
         ("com.google.Chrome", "Picture-in-picture"),
+        ("com.google.Chrome", "Picture in Picture"),
         ("com.brave.Browser", "Picture-in-picture"),
         ("com.microsoft.edgemac", "Picture in Picture")
     ]
@@ -321,10 +322,58 @@ final class WindowRuleEngineTests: XCTestCase {
         )
     }
 
+    func testBorderPlacementTakesTheMostSpecificMatchingRule() {
+        let engine = WindowRuleEngine()
+        let general = AppRule(bundleId: "com.test.app", borderPlacement: .above)
+        let meeting = AppRule(bundleId: "com.test.app", titleSubstring: "Meeting", borderPlacement: .below)
+        engine.rebuild(rules: [general, meeting])
+
+        let focused = evaluate(engine, facts(appName: "Test", bundleId: "com.test.app", title: "Meeting"))
+        XCTAssertEqual(focused.ruleEffects.borderPlacement, .below)
+        XCTAssertEqual(focused.ruleProvenance.borderPlacement, meeting.id)
+
+        let other = evaluate(engine, facts(appName: "Test", bundleId: "com.test.app", title: "Chat"))
+        XCTAssertEqual(other.ruleEffects.borderPlacement, .above)
+        XCTAssertEqual(other.ruleProvenance.borderPlacement, general.id)
+    }
+
+    func testAnyMatchingRuleExemptsTheWindowFromDimmingAndNamesTheMostSpecificOne() {
+        let engine = WindowRuleEngine()
+        let general = AppRule(bundleId: "com.test.app", exemptFromInactiveDimming: true)
+        let meeting = AppRule(bundleId: "com.test.app", titleSubstring: "Meeting", exemptFromInactiveDimming: true)
+        let other = AppRule(bundleId: "com.other.app", layout: .float, exemptFromInactiveDimming: false)
+        engine.rebuild(rules: [meeting, general, other])
+
+        let focused = evaluate(engine, facts(appName: "Test", bundleId: "com.test.app", title: "Meeting"))
+        XCTAssertTrue(focused.ruleEffects.exemptFromInactiveDimming)
+        XCTAssertEqual(focused.ruleProvenance.exemptFromInactiveDimming, meeting.id)
+
+        let chat = evaluate(engine, facts(appName: "Test", bundleId: "com.test.app", title: "Chat"))
+        XCTAssertTrue(chat.ruleEffects.exemptFromInactiveDimming)
+        XCTAssertEqual(chat.ruleProvenance.exemptFromInactiveDimming, general.id)
+
+        let unexempted = evaluate(engine, facts(appName: "Other", bundleId: "com.other.app"))
+        XCTAssertFalse(unexempted.ruleEffects.exemptFromInactiveDimming)
+        XCTAssertNil(unexempted.ruleProvenance.exemptFromInactiveDimming)
+    }
+
+    func testFinderQuickLookHidesTheFocusBorder() {
+        let engine = WindowRuleEngine()
+        let quickLook = evaluate(engine, facts(
+            appName: "Finder", bundleId: AXWindowService.finderBundleId,
+            subrole: AXWindowService.finderQuickLookSubrole
+        ))
+        XCTAssertTrue(quickLook.ruleEffects.hidesFocusBorder)
+        let window = evaluate(engine, facts(appName: "Finder", bundleId: AXWindowService.finderBundleId))
+        XCTAssertFalse(window.ruleEffects.hidesFocusBorder)
+    }
+
     func testEachSettingTakesTheMostSpecificThenEarliestRule() {
         let engine = WindowRuleEngine()
         let early = AppRule(bundleId: "com.test.app", assignToWorkspace: "1", minWidth: 300)
-        let late = AppRule(bundleId: "com.test.app", assignToWorkspace: "2", minHeight: 200)
+        let late = AppRule(
+            bundleId: "com.test.app", assignToWorkspace: "2", assignToWorkspaceForAllWindows: true, minHeight: 200
+        )
         let specific = AppRule(bundleId: "com.test.app", titleSubstring: "Editor", minWidth: 500)
         engine.rebuild(rules: [early, late, specific])
 
@@ -332,6 +381,7 @@ final class WindowRuleEngineTests: XCTestCase {
 
         XCTAssertEqual(decision.source, .userRule(specific.id))
         XCTAssertEqual(decision.workspaceName, "1")
+        XCTAssertFalse(decision.assignToWorkspaceForAllWindows)
         XCTAssertEqual(decision.ruleEffects, ManagedWindowRuleEffects(minWidth: 500, minHeight: 200))
         XCTAssertEqual(
             decision.ruleProvenance,
@@ -474,7 +524,9 @@ final class WindowRuleEngineTests: XCTestCase {
 
     func testManualOverrideKeepsComposedEffectsAndDropsLayoutProvenance() {
         let engine = WindowRuleEngine()
-        let floating = AppRule(bundleId: "com.test.app", layout: .float, assignToWorkspace: "2")
+        let floating = AppRule(
+            bundleId: "com.test.app", layout: .float, assignToWorkspace: "2", assignToWorkspaceForAllWindows: true
+        )
         let sized = AppRule(bundleId: "com.test.app", titleSubstring: "Doc", minWidth: 400)
         engine.rebuild(rules: [floating, sized])
 
@@ -486,6 +538,7 @@ final class WindowRuleEngineTests: XCTestCase {
         XCTAssertEqual(decision.disposition, .managed)
         XCTAssertEqual(decision.source, .manualOverride)
         XCTAssertEqual(decision.workspaceName, "2")
+        XCTAssertTrue(decision.assignToWorkspaceForAllWindows)
         XCTAssertEqual(decision.ruleEffects.minWidth, 400)
         XCTAssertEqual(decision.ruleProvenance, WindowRuleProvenance(workspace: floating.id, minWidth: sized.id))
     }
@@ -494,6 +547,8 @@ final class WindowRuleEngineTests: XCTestCase {
         let workspaceRuleId = UUID()
         let minWidthRuleId = UUID()
         let scratchpadRuleId = UUID()
+        let borderPlacementRuleId = UUID()
+        let exemptionRuleId = UUID()
         let snapshot = WindowDecisionDebugSnapshot(
             token: nil,
             appName: "Test",
@@ -512,11 +567,15 @@ final class WindowRuleEngineTests: XCTestCase {
             scratchpad: 5,
             minWidth: 400,
             minHeight: nil,
+            borderPlacement: .below,
+            exemptFromInactiveDimming: true,
             initialNiriContainerPrimarySpan: nil,
             ruleProvenance: WindowRuleProvenance(
                 workspace: workspaceRuleId,
                 minWidth: minWidthRuleId,
-                scratchpad: scratchpadRuleId
+                scratchpad: scratchpadRuleId,
+                borderPlacement: borderPlacementRuleId,
+                exemptFromInactiveDimming: exemptionRuleId
             ),
             heuristicReasons: [],
             attributeFetchSucceeded: true
@@ -528,6 +587,10 @@ final class WindowRuleEngineTests: XCTestCase {
         XCTAssertTrue(lines.contains("scratchpadRuleId=\(scratchpadRuleId.uuidString)"))
         XCTAssertTrue(lines.contains("minWidthRuleId=\(minWidthRuleId.uuidString)"))
         XCTAssertTrue(lines.contains("minHeightRuleId=nil"))
+        XCTAssertTrue(lines.contains("borderPlacement=below"))
+        XCTAssertTrue(lines.contains("borderPlacementRuleId=\(borderPlacementRuleId.uuidString)"))
+        XCTAssertTrue(lines.contains("exemptFromInactiveDimming=true"))
+        XCTAssertTrue(lines.contains("exemptFromInactiveDimmingRuleId=\(exemptionRuleId.uuidString)"))
         XCTAssertTrue(lines.contains("layoutRuleId=nil"))
     }
 
@@ -958,6 +1021,25 @@ final class WindowRuleEngineTests: XCTestCase {
         }
     }
 
+    func testAutomatorWorkflowRunnerModalDialogStaysUnderNativeFocusControl() {
+        let token = WindowToken(pid: 84_095, windowId: 84_096)
+        let decision = evaluate(
+            WindowRuleEngine(),
+            transientFacts(
+                bundleId: "com.apple.automator.xpc.runner",
+                windowServer: transientWindowServerInfo(token: token, parentId: 0),
+                subrole: kAXDialogSubrole as String,
+                hasCloseButton: true,
+                isModal: true
+            ),
+            token: token
+        )
+
+        XCTAssertEqual(decision.disposition, .unmanaged)
+        XCTAssertEqual(decision.source, .builtInRule(WindowRuleEngine.externalSurfaceRuleName))
+        XCTAssertNil(decision.trackedMode)
+    }
+
     func testFinderQuickLookRemainsExplicitFloatingWindow() {
         let engine = WindowRuleEngine()
         let quickLookToken = WindowToken(pid: 84_064, windowId: 84_065)
@@ -1103,9 +1185,10 @@ final class WindowRuleEngineTests: XCTestCase {
                 ).disposition,
                 .managed
             )
-            for browser in pictureInPictureBrowsers where browser.title != title {
+            let matchingBrowsers = pictureInPictureBrowsers.filter { $0.title == title }.map(\.bundleId)
+            for bundleId in Set(pictureInPictureBrowsers.map(\.bundleId)).subtracting(matchingBrowsers) {
                 XCTAssertEqual(
-                    evaluate(engine, facts(appName: "Browser", bundleId: browser.bundleId, title: title)).disposition,
+                    evaluate(engine, facts(appName: "Browser", bundleId: bundleId, title: title)).disposition,
                     .managed
                 )
             }

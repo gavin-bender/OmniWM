@@ -79,19 +79,24 @@ extension MouseEventHandler {
         let touches: [GestureTouchSample]
         let contactSession: MultitouchContactSession?
         var directDisplayLocation: CGPoint?
+        var lastBelowThreshold: CGPoint?
+        let hasPendingFourthContact: Bool
+        var surfaceAspectRatio: CGFloat = 1
 
         init(
             location: CGPoint,
             phaseRawValue: NSEvent.Phase.RawValue,
             timestamp: TimeInterval = CACurrentMediaTime(),
             touches: [GestureTouchSample],
-            contactSession: MultitouchContactSession? = nil
+            contactSession: MultitouchContactSession? = nil,
+            hasPendingFourthContact: Bool = false
         ) {
             self.location = location
             self.phaseRawValue = phaseRawValue
             self.timestamp = timestamp
             self.touches = touches
             self.contactSession = contactSession
+            self.hasPendingFourthContact = hasPendingFourthContact
         }
     }
 }

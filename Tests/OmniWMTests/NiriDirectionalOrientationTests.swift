@@ -142,7 +142,7 @@ final class NiriDirectionalOrientationTests: XCTestCase {
             .atWorkspaceEdge
         )
         XCTAssertEqual(fixture.engine.columns(in: fixture.workspaceId).count, 2)
-        execute(.move(.down), on: fixture.controller)
+        XCTAssertEqual(fixture.controller.commandHandler.performCommand(.move(.down)), .noChange)
         XCTAssertEqual(fixture.engine.columns(in: fixture.workspaceId).count, 2)
 
         execute(.move(.up), on: fixture.controller)
@@ -372,6 +372,36 @@ final class NiriDirectionalOrientationTests: XCTestCase {
         try assertOrder(fixture.secondToken, fixture.firstToken, in: rendered, by: \.midY)
     }
 
+    func testMovesWithoutATargetReportNoChange() throws {
+        let fixture = try makeFixture(
+            frame: CGRect(x: 0, y: 0, width: 1_600, height: 900),
+            topology: .containers
+        )
+        let controller = fixture.controller
+        for crosses in [false, true] {
+            controller.settings.focus.moveCrossesMonitorAtEdge = crosses
+            for direction in [Direction.up, .down] {
+                XCTAssertEqual(controller.commandHandler.performCommand(.move(direction), source: .ipc), .noChange)
+            }
+        }
+        XCTAssertEqual(fixture.engine.columns(in: fixture.workspaceId).map { $0.windowNodes.count }, [1, 1])
+        assertSelection(fixture.firstNode, in: fixture)
+    }
+
+    func testConsumeAndExpelReportOnlyActualChanges() throws {
+        let fixture = try makeFixture(
+            frame: CGRect(x: 0, y: 0, width: 1_600, height: 900),
+            topology: .containers
+        )
+        let controller = fixture.controller
+        _ = try executeIPCCommand("expel-window-from-column", on: controller, expecting: .noChange)
+        _ = try executeIPCCommand("consume-window-into-column", on: controller)
+        _ = try executeIPCCommand("consume-window-into-column", on: controller, expecting: .noChange)
+        XCTAssertEqual(fixture.engine.columns(in: fixture.workspaceId).count, 1)
+        _ = try executeIPCCommand("expel-window-from-column", on: controller)
+        XCTAssertEqual(fixture.engine.columns(in: fixture.workspaceId).count, 2)
+    }
+
     func testExplicitConsumeOrExpelIPCCommandDispatchesToNiri() throws {
         let fixture = try makeFixture(
             frame: CGRect(x: 0, y: 0, width: 1_600, height: 900),
@@ -417,7 +447,7 @@ final class NiriDirectionalOrientationTests: XCTestCase {
                 execute(.focus(.right), on: fixture.controller)
             }
 
-            _ = try executeIPCCommand(commandPath, on: fixture.controller)
+            _ = try executeIPCCommand(commandPath, on: fixture.controller, expecting: .noChange)
 
             XCTAssertEqual(fixture.engine.columns(in: fixture.workspaceId).count, 2)
             XCTAssertEqual(
@@ -432,7 +462,8 @@ final class NiriDirectionalOrientationTests: XCTestCase {
 
         _ = try executeIPCCommand(
             "consume-or-expel-window-right",
-            on: fixture.controller
+            on: fixture.controller,
+            expecting: .noChange
         )
 
         XCTAssertEqual(
@@ -447,7 +478,7 @@ final class NiriDirectionalOrientationTests: XCTestCase {
         )
     }
 
-    func testMoveLeftTOMLBindingRoundTripsAndExecutes() throws {
+    func testMoveLeftLuauBindingRoundTripsAndExecutes() throws {
         let customTrigger = try XCTUnwrap(
             HotkeyTrigger.fromHumanReadable("Control+Option+M")
         )
@@ -461,8 +492,8 @@ final class NiriDirectionalOrientationTests: XCTestCase {
                 )
                 : binding
         }
-        let data = try SettingsTOMLCodec.encode(export)
-        let decoded = try SettingsTOMLCodec.decode(data)
+        let data = try SettingsLuauDocument.initialSource(export)
+        let decoded = try SettingsLuauFixture.decode(data)
         let binding = try XCTUnwrap(
             decoded.hotkeyBindings.first { $0.id == "move.left" }
         )
@@ -504,6 +535,27 @@ extension NiriDirectionalOrientationTests {
         try assertOrder(fixture.secondToken, fixture.firstToken, in: rendered, by: \.midX)
     }
 
+    func testAMoveAcrossTheMonitorEdgeIsUndoneFromTheOtherMonitorsWorkspace() throws {
+        let fixture = try makeMixedMonitorFixture()
+        XCTAssertEqual(CommandHandler.layoutChangeCoverage(of: .move(.right)), .ownWorkspace)
+        execute(.move(.right), on: fixture.controller)
+        XCTAssertEqual(
+            fixture.controller.workspaceManager.workspace(for: fixture.token),
+            fixture.targetWorkspaceId
+        )
+
+        XCTAssertTrue(
+            fixture.controller.niriLayoutHandler.stepLayoutHistory(.undo, in: fixture.targetWorkspaceId)
+        )
+
+        XCTAssertEqual(
+            fixture.controller.workspaceManager.workspace(for: fixture.token),
+            fixture.sourceWorkspaceId
+        )
+        XCTAssertNotNil(fixture.engine.findNode(for: fixture.token, in: fixture.sourceWorkspaceId))
+        XCTAssertNil(fixture.engine.findNode(for: fixture.token, in: fixture.targetWorkspaceId))
+    }
+
     func testVerticalRightEdgeMoveCrossesToRightHorizontalMonitor() throws {
         let fixture = try makeMixedMonitorFixture()
 
@@ -532,7 +584,10 @@ extension NiriDirectionalOrientationTests {
 extension NiriDirectionalOrientationTests {
     private func executeIPCCommand(
         _ path: String,
-        on controller: WMController
+        on controller: WMController,
+        expecting result: ExternalCommandResult = .executed,
+        file: StaticString = #filePath,
+        line: UInt = #line
     ) throws -> IPCCommandDescriptor {
         let descriptors = IPCAutomationManifest.commandDescriptors(matching: [path])
         let descriptor = try XCTUnwrap(descriptors.first)
@@ -540,7 +595,7 @@ extension NiriDirectionalOrientationTests {
         let router = IPCCommandRouter(controller: controller, sessionToken: "test")
 
         XCTAssertEqual(descriptors.count, 1)
-        XCTAssertEqual(router.handle(request), .executed)
+        XCTAssertEqual(router.handle(request), result, file: file, line: line)
         return descriptor
     }
 

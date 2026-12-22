@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
+import OmniWMAutomation
 import OmniWMIPC
 import XCTest
 
@@ -153,6 +154,31 @@ final class IPCRuleValidatorTests: XCTestCase {
         XCTAssertNil(decoded.initialContainerPrimarySpan)
     }
 
+    func testWorkspaceAssignmentForAllWindowsRequiresAWorkspaceAndSurvivesIPC() throws {
+        let invalid = IPCRuleDefinition(
+            bundleId: "com.test.app", layout: .tile, assignToWorkspace: " ", assignToWorkspaceForAllWindows: true
+        )
+        XCTAssertNotNil(IPCRuleValidator.validate(invalid).workspaceAssignmentError)
+        let rule = IPCRuleDefinition(
+            bundleId: "com.test.app", assignToWorkspace: "32", assignToWorkspaceForAllWindows: true
+        )
+        XCTAssertTrue(IPCRuleValidator.validate(rule).isValid)
+
+        let request = IPCRequest(id: "1", rule: .add(rule: rule))
+        XCTAssertEqual(try IPCWire.decodeRequest(from: IPCWire.encodeRequestLine(request)), request)
+
+        let snapshot = IPCRuleSnapshot(
+            id: "r1", position: 1, bundleId: rule.bundleId, layout: .auto, assignToWorkspace: "32",
+            assignToWorkspaceForAllWindows: true, specificity: 2, isValid: true
+        )
+        let response = IPCResponse.success(
+            id: request.id, kind: .query, result: IPCResult(rules: IPCRulesQueryResult(rules: [snapshot]))
+        )
+        XCTAssertEqual(try IPCWire.decodeResponse(from: IPCWire.encodeResponseLine(response)), response)
+        let previous = Data(#"{"bundleId":"com.test.app","layout":"auto","assignToWorkspace":"32"}"#.utf8)
+        XCTAssertNil(try JSONDecoder().decode(IPCRuleDefinition.self, from: previous).assignToWorkspaceForAllWindows)
+    }
+
     func testScratchpadSlotBoundsAcceptedAsTheOnlyEffect() {
         let slots = IPCScratchpadSlots.range
         for slot in [slots.lowerBound, slots.upperBound] {
@@ -218,11 +244,31 @@ final class IPCRuleValidatorTests: XCTestCase {
         XCTAssertEqual(descriptor.valuePlaceholder, "<1-10>")
     }
 
+    func testBorderPlacementAloneGivesTheRuleAnEffect() {
+        for placement in IPCRuleBorderPlacement.allCases {
+            XCTAssertNil(IPCRuleValidator.effectError(for: IPCRuleDefinition(
+                bundleId: "com.example.App",
+                borderPlacement: placement
+            )))
+        }
+    }
+
+    func testOnlyAnActiveDimmingExemptionGivesTheRuleAnEffect() {
+        XCTAssertNil(IPCRuleValidator.effectError(for: IPCRuleDefinition(
+            bundleId: "com.example.App",
+            exemptFromInactiveDimming: true
+        )))
+        XCTAssertNotNil(IPCRuleValidator.effectError(for: IPCRuleDefinition(
+            bundleId: "com.example.App",
+            exemptFromInactiveDimming: false
+        )))
+    }
+
     func testMessagesAggregateAllErrors() {
         let report = IPCRuleValidator.validate(IPCRuleDefinition(bundleId: ""))
         XCTAssertEqual(report.messages, [
             "Set a bundle ID, app name, or title matcher",
-            "Set a layout, workspace, scratchpad, initial container primary span, or minimum size — this rule has no effect"
+            "Set a layout, workspace, scratchpad, initial container primary span, minimum size, border placement, or a Dim Inactive Windows exemption — this rule has no effect"
         ])
         XCTAssertEqual(report.messages, report.messages.filter { !$0.isEmpty })
         XCTAssertFalse(report.messages.isEmpty)

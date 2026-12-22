@@ -45,6 +45,9 @@ enum ManualWindowOverride: String, Codable, Equatable {
 struct ManagedWindowRuleEffects: Equatable, Sendable {
     var minWidth: Double?
     var minHeight: Double?
+    var borderPlacement: BorderPlacement?
+    var hidesFocusBorder = false
+    var exemptFromInactiveDimming = false
 
     static let none = ManagedWindowRuleEffects()
 }
@@ -56,6 +59,8 @@ struct WindowRuleProvenance: Equatable, Sendable {
     var minHeight: UUID?
     var initialContainerPrimarySpan: UUID?
     var scratchpad: UUID?
+    var borderPlacement: UUID?
+    var exemptFromInactiveDimming: UUID?
 
     static let none = WindowRuleProvenance()
 }
@@ -72,6 +77,7 @@ struct WindowDecision: Equatable, Sendable {
     let source: WindowDecisionSource
     let layoutDecisionKind: WindowDecisionLayoutKind
     let workspaceName: String?
+    var assignToWorkspaceForAllWindows = false
     let ruleEffects: ManagedWindowRuleEffects
     let admissionHints: ManagedWindowAdmissionHints
     let ruleProvenance: WindowRuleProvenance

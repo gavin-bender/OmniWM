@@ -65,8 +65,10 @@ final class AppVisibilityDiagnosticsTests: XCTestCase {
         XCTAssertTrue(report.contains("windows=1 workspaces=1 activeWorkspaces=1"))
         XCTAssertTrue(report.contains("pendingReveal=id:\(reveal.id),win:\(token.windowId)"))
         XCTAssertTrue(report.contains("destination:scratchpad"))
-        XCTAssertTrue(report
-            .contains("hidden=scratchpad minimized=false nativeWithdrawn=false layout=nativeFullscreen"))
+        XCTAssertTrue(
+            report
+                .contains("hidden=scratchpad minimized=false nativeWithdrawn=false layout=nativeFullscreen")
+        )
         XCTAssertTrue(report.contains("sync=unverified-os"))
         XCTAssertTrue(report.contains("projection workspace=\(workspaceId.uuidString) expectedExcluded=1"))
         XCTAssertTrue(report.contains("niri=excluded:1,missing:0,unexpected:0,match:true"), report)
@@ -337,9 +339,41 @@ final class AppVisibilityDiagnosticsTests: XCTestCase {
         ParkVisibilityAudit.shared.endCapture()
     }
 
+    func testParkAuditReadsAllItsWindowsInOneQuery() async throws {
+        let controller = makeController()
+        let workspaceId = try XCTUnwrap(controller.workspaceManager.workspaceId(for: "1", createIfMissing: true))
+        let shown = addWindow(pid: 881_005, windowId: 881_105, workspaceId: workspaceId, controller: controller)
+        let parked = addWindow(pid: 881_006, windowId: 881_106, workspaceId: workspaceId, controller: controller)
+        controller.workspaceManager.setHiddenState(
+            HiddenState(proportionalPosition: .zero, referenceMonitorId: nil, reason: .layoutTransient(.right)),
+            for: parked
+        )
+        var queries: [Set<UInt32>] = []
+        beginParkCapture(generation: 1)
+        defer { endParkCapture() }
+        let layout = controller.layoutRefreshController
+        layout.auditParkVisibility(displayId: 1) { ids in
+            queries.append(ids)
+            return .init(
+                bounds: [
+                    UInt32(shown.windowId): CGRect(x: 0, y: 0, width: 400, height: 300),
+                    UInt32(parked.windowId): CGRect(x: -100_000, y: -100_000, width: 400, height: 300)
+                ],
+                startedNs: 10, sampledNs: 20
+            )
+        }
+        let pending = try XCTUnwrap(layout.layoutState.parkAuditTask)
+        await pending.value
+
+        XCTAssertEqual(queries.count, 1)
+        XCTAssertEqual(Set(queries.first ?? []), [UInt32(shown.windowId), UInt32(parked.windowId)])
+        let dump = ParkVisibilityAudit.shared.dump()
+        XCTAssertTrue(dump.contains("visible=[\(shown.windowId)]"), dump)
+        XCTAssertTrue(dump.contains("parked=1"), dump)
+    }
+
     private func makeController() -> WMController {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("OmniWMAppVisibilityDiagnosticsTests-\(UUID().uuidString)", isDirectory: true)
+        let root = TestTemporaryDirectory.make(prefix: "OmniWMAppVisibilityDiagnosticsTests")
         let settings = SettingsStore(
             persistence: SettingsFilePersistence(
                 directory: root.appendingPathComponent("config", isDirectory: true),

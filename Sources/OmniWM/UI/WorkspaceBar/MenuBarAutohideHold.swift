@@ -16,25 +16,27 @@ struct MenuBarHideHold: Codable, Equatable {
     }
 }
 
+enum MenuBarAccessOwner {
+    case hiddenBar
+    case notifications
+    case nativeTopBar
+}
+
 @MainActor
 final class MenuBarAutohideHold {
     struct System {
         let preference: @MainActor () -> Bool?
         let apply: @MainActor (Bool?) -> Bool
 
+        let visibilityOverride: @MainActor (CGDirectDisplayID) -> Bool?
+        let overrideVisibility: @MainActor (CGDirectDisplayID, Bool) -> Bool
+
         static var live: System {
             System(
-                preference: {
-                    CFPreferencesCopyValue(
-                        hideKey as CFString,
-                        kCFPreferencesAnyApplication,
-                        kCFPreferencesCurrentUser,
-                        kCFPreferencesAnyHost
-                    ) as? Bool
-                },
+                preference: { MenuBarInsetSample.autohidePreference },
                 apply: { value in
                     CFPreferencesSetValue(
-                        hideKey as CFString,
+                        MenuBarInsetSample.preferenceKey as CFString,
                         value.map { $0 as CFBoolean },
                         kCFPreferencesAnyApplication,
                         kCFPreferencesCurrentUser,
@@ -52,24 +54,39 @@ final class MenuBarAutohideHold {
                         deliverImmediately: true
                     )
                     return true
+                },
+                visibilityOverride: { display in
+                    let sky = SkyLight.shared
+                    return sky.spaces.menuBarOverride?(sky.getMainConnectionID(), display)
+                },
+                overrideVisibility: { display, visible in
+                    if !visible, CGDisplayIsOnline(display) == 0 { return true }
+                    let sky = SkyLight.shared
+                    return sky.spaces.setMenuBarOverride?(sky.getMainConnectionID(), display, visible) == .success
                 }
             )
         }
-
-        private static let hideKey = "_HIHideMenuBar"
     }
 
+    private enum StatusItemOverride: Equatable {
+        case idle
+        case saving(UInt64)
+        case active
+        case restorePending
+    }
+
+    private var statusOverride = StatusItemOverride.idle
     private let system: System
     private let runtimeState: RuntimeStateStore
     private var request: Bool?
     private var deferredRequest: Bool?
-    private var menuAccess = false
-    private var panelRequestsMenu = false
-    private var modeRequestsMenu = false
+    private var menuAccess: Set<MenuBarAccessOwner> = []
+    private var restorePending = false
 
     init(system: System = .live, runtimeState: RuntimeStateStore) {
         self.system = system
         self.runtimeState = runtimeState
+        if runtimeState.statusItemDisplay != nil { endStatusItemAccess() }
         if runtimeState.menuBarHideHold?.temporarilyVisible == true {
             if apply(hiding: false) == nil { restoreCurrentPreference() }
         }
@@ -79,36 +96,82 @@ final class MenuBarAutohideHold {
         request == true
     }
 
-    var nativeAutoHideEnabled: Bool {
-        system.preference() == true
-    }
+    var nativeAutoHideEnabled: Bool { systemAutoHides }
 
     func update(topBarMode: TopBarMode?, configuredHiding: Bool) {
         update(hiding: topBarMode != .native && (topBarMode != nil || configuredHiding))
-        modeRequestsMenu = topBarMode == .native
-        _ = reconcileMenuAccess()
+        _ = setMenuAccess(topBarMode == .native, for: .nativeTopBar)
+    }
+
+    var systemAutoHides: Bool {
+        system.preference() == true
+    }
+
+    func beginStatusItemAccess(on display: CGDirectDisplayID) async -> Bool {
+        if statusOverride == .restorePending { endStatusItemAccess() }
+        guard statusOverride == .idle, let visible = system.visibilityOverride(display) else { return false }
+        if visible { return true }
+        runtimeState.statusItemDisplay = display
+        let revision = runtimeState.latestRevision
+        statusOverride = .saving(revision)
+        await runtimeState.waitForPendingSave()
+        guard statusOverride == .saving(revision) else { return false }
+        guard !Task.isCancelled, runtimeState.hasPersisted(through: revision),
+              let overridden = system.visibilityOverride(display)
+        else {
+            endStatusItemAccess()
+            return false
+        }
+        if overridden {
+            endStatusItemAccess()
+            return true
+        }
+        guard system.overrideVisibility(display, true) else {
+            endStatusItemAccess()
+            return false
+        }
+        statusOverride = .active
+        return true
+    }
+
+    func endStatusItemAccess() {
+        guard let display = runtimeState.statusItemDisplay else { return }
+        switch statusOverride {
+        case .saving: break
+        case .idle,
+             .active,
+             .restorePending:
+            guard system.overrideVisibility(display, false) else {
+                statusOverride = .restorePending
+                return
+            }
+        }
+        statusOverride = .idle
+        runtimeState.statusItemDisplay = nil
     }
 
     func update(hiding: Bool) {
-        if menuAccess {
+        if statusOverride == .restorePending { endStatusItemAccess() }
+        if !menuAccess.isEmpty {
             deferredRequest = hiding
+            return
+        }
+        if restorePending {
+            deferredRequest = hiding
+            restorePending = !restoreAfterMenuAccess()
             return
         }
         apply(hiding: hiding)
     }
 
     @discardableResult
-    func setMenuAccess(_ active: Bool) -> Bool {
-        panelRequestsMenu = active
-        let applied = reconcileMenuAccess()
-        if active, !applied { panelRequestsMenu = false }
-        return applied
-    }
-
-    private func reconcileMenuAccess() -> Bool {
-        let active = panelRequestsMenu || modeRequestsMenu
-        guard menuAccess != active else { return true }
+    func setMenuAccess(_ active: Bool, for owner: MenuBarAccessOwner = .hiddenBar) -> Bool {
+        guard menuAccess.contains(owner) != active else { return true }
         if active {
+            guard menuAccess.isEmpty else {
+                menuAccess.insert(owner)
+                return true
+            }
             let current = system.preference()
             let previousHold = currentHold(matching: current)
             var hold = previousHold ?? MenuBarHideHold(previous: current)
@@ -123,11 +186,14 @@ final class MenuBarAutohideHold {
                 }
                 return false
             }
-            menuAccess = true
+            menuAccess.insert(owner)
+            restorePending = false
             return true
         }
-        menuAccess = false
-        return restoreAfterMenuAccess()
+        menuAccess.remove(owner)
+        guard menuAccess.isEmpty else { return true }
+        restorePending = !restoreAfterMenuAccess()
+        return !restorePending
     }
 
     @discardableResult
@@ -207,11 +273,22 @@ extension WorkspaceBarManager {
     }
 
     static func hidesMenuBar(_ resolved: ResolvedBarSettings) -> Bool {
-        resolved.fullWidth && resolved.position != .belowMenuBar
+        resolved.fullWidth && resolved.position == .overlappingMenuBar
     }
 
-    static func coversAppMenus(_ resolved: ResolvedBarSettings) -> Bool {
-        hidesMenuBar(resolved) || resolved.notchMode == .fillLeftOfNotch
+    static func coversAppMenus(_ resolved: ResolvedBarSettings, menuBarHidden: Bool) -> Bool {
+        menuBarHidden || resolved.notchMode == .fillLeftOfNotch
+    }
+
+    func anyBarRequestsMenuBarAutohide(
+        _ bars: [DesiredBarSurface], controller: WMController, settings: SettingsStore
+    ) -> Bool {
+        if let mode = controller.topBarMode { return mode != .native }
+        return bars.contains { bar in
+            let resolved = controller.workspaceBarPresentation(for: bar.monitor)
+            return controller.isWorkspaceBarEnabled(on: bar.monitor, resolved: resolved)
+                && Self.hidesMenuBar(resolved)
+        }
     }
 }
 

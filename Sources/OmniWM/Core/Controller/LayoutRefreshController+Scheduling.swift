@@ -130,6 +130,7 @@ extension LayoutRefreshController {
             collectUnusedWorkspacesIfIdle()
         }
 
+        controller?.niriLayoutHandler.scheduleOverflowCheck()
         startNextRefreshIfNeeded()
     }
 
@@ -151,7 +152,7 @@ extension LayoutRefreshController {
                 completedRefresh.kind != .visibilityRefresh && completedRefresh.needsVisibilityReconciliation
 
             for postLayoutAction in completedRefresh.postLayoutActions {
-                postLayoutAction.runIfCurrent(using: controller.workspaceManager)
+                postLayoutAction.runIfCurrent(using: controller.workspaceManager, keyboardFocusController: controller)
             }
             if shouldRequestWorkspaceBarRefresh {
                 controller.requestWorkspaceBarRefresh()

@@ -28,10 +28,8 @@ struct MonitorSetupWorkspaceHomesStep: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             MonitorSetupExplanation(
-                title: String(localized: "Make every display a window destination"),
-                text: String(
-                    localized: "Moving a window to another display requires a workspace there. Assign at least one workspace to every connected display before finishing setup."
-                )
+                title: "Make every display a window destination",
+                text: "Moving a window to another display requires a workspace there. Assign at least one workspace to every connected display before finishing setup."
             )
 
             MonitorSetupCard {
@@ -54,6 +52,7 @@ struct MonitorSetupWorkspaceHomesStep: View {
                                 draft.removeDraftCreatedWorkspace(configuration.id)
                             }
                         )
+                        .settingsField(.workspaces, row: configuration.id.uuidString, leaf: "monitorAssignment")
                     }
                 }
             }
@@ -80,6 +79,7 @@ struct MonitorSetupWorkspaceHomesStep: View {
                                 systemImage: "plus.circle"
                             )
                         }
+                        .settingsField(.workspaces, row: nil)
                     }
                 }
             }
@@ -89,7 +89,7 @@ struct MonitorSetupWorkspaceHomesStep: View {
     private func displayName(for monitor: Monitor) -> String {
         let number = displayNumbers[monitor.id] ?? 0
         let name = draftDisplayLabels[monitor.id]?.accessibilityName ?? monitor.name
-        return String(localized: "Display \(number), \(name)")
+        return "Display \(number), \(name)"
     }
 
     private func monitorAssignmentBinding(

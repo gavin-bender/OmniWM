@@ -145,12 +145,15 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
     @ObservationIgnored var shellImageCache: [CommandPaletteSelectionID: CommandPaletteShellImage] = [:]
     @ObservationIgnored var shellImageSequence = 0
     @ObservationIgnored var shellFileIconRequests: [CommandPaletteShellFileIconRequest] = []
+    @ObservationIgnored var shortcuts: PresentationShortcuts = .defaults
     @ObservationIgnored var shellHeaderCache: CommandPaletteShellHeader?
     @ObservationIgnored var shellLauncherRowCache: [CommandPaletteSelectionID: CommandPaletteShellLauncherRow] = [:]
     @ObservationIgnored var shellGridKeys: [String: String] = [:]
     @ObservationIgnored var shellLauncherToolbarCache: CommandPaletteShellLauncherToolbar?
     @ObservationIgnored var shellFilePreviewCache: CommandPaletteShellFilePreviewCache?
     @ObservationIgnored var launcherQuickLook: ShellDesktopPlatform.Presentation?
+    @ObservationIgnored var launcherPreviewReservation: ShellDesktopPresentations.Reservation?
+    @ObservationIgnored var shellDesktopFocus: UInt64?
     @ObservationIgnored weak var deferredShellSource: WorkspaceBarManager?
 
     enum DismissReason {
@@ -181,6 +184,7 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
             show(wmController: wmController, mode: mode)
             return
         }
+        if let mode, wmController.settings.commandPalette.disabledModes.contains(mode) { return }
         if let mode, isUnifiedSearch {
             leaveUnifiedSearch(to: mode, keepingQuery: mode != .themes)
         } else if let mode, mode != selectedMode {
@@ -192,14 +196,13 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
     }
 
     func show(wmController: WMController, mode: CommandPaletteMode? = nil) {
+        if let mode, wmController.settings.commandPalette.disabledModes.contains(mode) { return }
         actionExecutor.cancelPendingCommand()
         if isVisible {
             dismiss(reason: .superseded)
         }
 
-        self.wmController = wmController
-
-        focusSession.begin(wmController: wmController)
+        guard let initialMode = beginFocusSession(wmController: wmController, requestedMode: mode) else { return }
         windows = CommandPaletteSearch.buildWindowItems(
             from: wmController, focusedWindow: focusSession.restoreFocusTarget
         )
@@ -207,7 +210,7 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
         isClipboardHistoryEnabled = environment.isClipboardHistoryEnabled(wmController)
         clipboardItems = isClipboardHistoryEnabled ? environment.clipboardItems(wmController) : []
         clipboardErrorText = nil
-        commandItems = CommandPaletteSearch.buildCommandItems(from: wmController)
+        CommandPaletteSearch.observeCommandItems(from: wmController) { [weak self] in self?.commandItems = $0 }
         menuSession.resetCache()
         isMenuLoading = false
         resetLauncherState(settings: wmController.settings)
@@ -230,7 +233,8 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
         isExpanded = false
 
         if !isUnifiedSearch {
-            selectInitialMode(mode, settings: wmController.settings)
+            selectedMode = initialMode
+            if mode != nil { wmController.settings.commandPaletteLastMode = initialMode }
         }
 
         installEventMonitor()
@@ -251,12 +255,11 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
         panel.makeKey()
         presentation.reveal(panel)
 
-        if isUnifiedSearch || selectedMode == .menu {
-            loadMenuItemsIfNeeded()
-        } else if isLauncherMode {
-            expandResults()
-            startLauncherSearch()
-        }
+        let opensExpanded = wmController.settings.commandPalette.openExpanded
+        let searchesLauncher = isLauncherMode && !isUnifiedSearch
+        if isUnifiedSearch || selectedMode == .menu { loadMenuItemsIfNeeded() }
+        if searchesLauncher || (opensExpanded && (!isUnifiedSearch || showsUnifiedWindowList)) { expandResults() }
+        if searchesLauncher { startLauncherSearch() }
     }
 
     private func preparePresentation(_ wmController: WMController) -> NSPanel? {
@@ -272,8 +275,11 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
     }
 
     func activateSelectedMode() {
-        guard isModeAvailable(selectedMode) else {
-            selectedMode = .windows
+        guard let mode = resolvedInitialMode(selectedMode) else {
+            dismiss(reason: .superseded)
+            return
+        }
+        guard mode == selectedMode else { selectedMode = mode
             return
         }
         closeLauncherQuickLook()
@@ -356,11 +362,6 @@ extension CommandPaletteController {
         dismiss(reason: .selection)
     }
 
-    func selectMode(_ mode: CommandPaletteMode) {
-        selectedMode = mode
-        expandResults()
-    }
-
     func expandResults() {
         guard isVisible, !isExpanded, let panel = presentation.panel else { return }
         isExpanded = true
@@ -385,8 +386,7 @@ extension CommandPaletteController {
         isMenuLoading = false
         menuSession.invalidate()
         if let wmController {
-            environment.observeClipboardItems(wmController, nil)
-            releasePaletteInput(wmController)
+            releasePaletteSession(wmController)
         }
         if let shell = presentation.shell {
             shell.publish(shellData(size: presentation.shellLayoutSize(expanded: false)))
@@ -426,19 +426,12 @@ extension CommandPaletteController {
 
     private func claimPaletteInput(_ wmController: WMController) {
         wmController.focusPolicyEngine.beginLease(owner: .commandPalette, reason: "command_palette", duration: nil)
-        reservePaletteShortcuts(wmController)
-        environment.observeKeyboardLayout { [weak self] in
-            guard let self, self.isVisible, let wmController = self.wmController else { return }
-            self.reservePaletteShortcuts(wmController)
-        }
+        updatePaletteShortcuts(for: wmController)
     }
 
-    private func reservePaletteShortcuts(_ wmController: WMController) {
-        wmController.hotkeys.setPaletteShortcutChords(environment.paletteShortcuts().chords.map(\.binding))
-    }
-
-    private func releasePaletteInput(_ wmController: WMController) {
-        environment.observeKeyboardLayout(nil)
+    private func releasePaletteSession(_ wmController: WMController) {
+        wmController.configScript?.onCommandsChanged = nil
+        environment.observeClipboardItems(wmController, nil)
         wmController.focusPolicyEngine.endLease(owner: .commandPalette)
         wmController.hotkeys.setPaletteShortcutChords([])
     }
@@ -469,11 +462,14 @@ extension CommandPaletteController {
                 syncLauncherPaths(event.modifierFlags)
                 return event
             }
-            guard !isPresentingModalPrompt, !nativeMenu.isTracking,
-                  launcherQuickLook == nil || event.window === presentation.panel
-            else { return event }
+            guard handlesLocalKey(event) else { return event }
             return handleKeyDown(event) ? nil : event
         }
+    }
+
+    func handlesLocalKey(_ event: NSEvent) -> Bool {
+        !isPresentingModalPrompt && !nativeMenu.isTracking
+            && ((launcherQuickLook == nil && shellDesktopFocus == nil) || event.window === presentation.panel)
     }
 
     private func removeEventMonitor() {
@@ -505,7 +501,7 @@ extension CommandPaletteController {
 
     func windowDidResignKey(_: Notification) {
         guard isVisible, !isProgrammaticDismiss, !isConfirmingClipboardClear, !isPresentingModalPrompt,
-              !nativeMenu.isTracking, launcherQuickLook == nil
+              !nativeMenu.isTracking, launcherQuickLook == nil, shellDesktopFocus == nil
         else {
             return
         }

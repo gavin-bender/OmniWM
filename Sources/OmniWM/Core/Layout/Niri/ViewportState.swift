@@ -8,11 +8,24 @@ struct OffsetTransition: Equatable {
     enum Kind: Equatable {
         case jump
         case spring(SpringConfig)
+        case navigationSpring(SpringConfig)
         case deceleration
+        case edgeScroll(speed: CGFloat)
     }
 
     var rebaseDelta: CGFloat = 0
     var kind: Kind?
+}
+
+struct NiriFullscreenViewportRestore: Equatable {
+    let token: WindowToken
+    let offset: CGFloat
+    let geometry: NiriSizingGeometry
+}
+
+enum NiriExplicitAlignment: Equatable {
+    case edge
+    case center(stripStart: CGFloat, columnIndex: Int)
 }
 
 struct ViewportState: Equatable {
@@ -24,11 +37,20 @@ struct ViewportState: Equatable {
 
     var offsetTransition = OffsetTransition()
 
-    var selectedNodeId: NodeId?
+    var selectedNodeId: NodeId? {
+        didSet {
+            if fullscreenViewportRestore != nil || explicitAlignment != nil, selectedNodeId != oldValue {
+                fullscreenViewportRestore = nil
+                explicitAlignment = nil
+            }
+        }
+    }
 
     var clickFocusedNodeId: NodeId?
 
-    var viewOffsetToRestore: CGFloat?
+    var explicitAlignment: NiriExplicitAlignment?
+
+    var fullscreenViewportRestore: NiriFullscreenViewportRestore?
 
     var activatePrevColumnOnRemoval: CGFloat?
 
@@ -36,10 +58,16 @@ struct ViewportState: Equatable {
 }
 
 extension ViewportState {
+    var hasExplicitAlignment: Bool {
+        explicitAlignment != nil
+    }
+
     var hasPendingOffsetAnimation: Bool {
         switch offsetTransition.kind {
         case .spring,
-             .deceleration: true
+             .navigationSpring,
+             .deceleration,
+             .edgeScroll: true
         default: false
         }
     }
@@ -63,6 +91,11 @@ extension ViewportState {
     mutating func decelerateOffset(to offset: CGFloat) {
         viewOffset = offset
         offsetTransition.kind = .deceleration
+    }
+
+    mutating func edgeScrollOffset(to limit: CGFloat, speed: CGFloat) {
+        viewOffset = limit
+        offsetTransition.kind = .edgeScroll(speed: speed)
     }
 
     mutating func clearOffsetTransition() {

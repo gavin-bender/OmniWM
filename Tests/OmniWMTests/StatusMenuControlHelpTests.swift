@@ -20,7 +20,8 @@ final class StatusMenuControlHelpTests: XCTestCase {
             "focusFollowsWindowToMonitor",
             "moveCrossesMonitorAtEdge",
             "mouseWarpEnabled",
-            "hiddenBarEnabled"
+            "hiddenBarEnabled",
+            "inactiveDimmingEnabled"
         ]
 
         XCTAssertEqual(Set(identifiers), expectedIdentifiers)
@@ -50,7 +51,8 @@ final class StatusMenuControlHelpTests: XCTestCase {
             .focusFollowsWindowToMonitor: .followMonitor,
             .moveCrossesMonitorAtEdge: .moveEdge,
             .mouseWarpEnabled: .mouseWarp,
-            .hiddenBarEnabled: .hiddenMenuIcons
+            .hiddenBarEnabled: .hiddenMenuIcons,
+            .inactiveDimmingEnabled: .dimInactiveWindows
         ]
 
         XCTAssertEqual(expectedPreviews.count, StatusMenuControl.allCases.count)
@@ -320,8 +322,8 @@ final class StatusMenuControlHelpTests: XCTestCase {
             at: directory.appendingPathComponent("look"),
             withIntermediateDirectories: true
         )
-        try Data("profile = 'look'\n[profiles.look.hiddenBar]\nenabled = false\n".utf8)
-            .write(to: directory.appendingPathComponent("shell.toml"))
+        try Data("return { profile = \"look\", profiles = { look = { hiddenBar = { enabled = false } } } }\n".utf8)
+            .write(to: directory.appendingPathComponent("shell.luau"))
         settings.hiddenBar.enabled = true
         let activeProfile = ShellConfig.resolve(shellDirectory: directory)
         settings.workspaceBar.profileOverride = activeProfile.barOverride
@@ -365,8 +367,8 @@ final class StatusMenuControlHelpTests: XCTestCase {
         let settings = fixture.model.settings
         let directory = ShellWidgetHost.shellDirectory(in: settings.settingsFileURL.deletingLastPathComponent())
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let invalid = Data("trailing = [".utf8)
-        let url = directory.appendingPathComponent("shell.toml")
+        let invalid = Data("return {trailing = {".utf8)
+        let url = directory.appendingPathComponent("shell.luau")
         try invalid.write(to: url)
         settings.hiddenBar.enabled = false
         var messages: [(String, String)] = []
@@ -385,21 +387,23 @@ final class StatusMenuControlHelpTests: XCTestCase {
         XCTAssertFalse(settings.hiddenBar.enabled)
         XCTAssertEqual(try Data(contentsOf: url), invalid)
         XCTAssertEqual(messages.count, 1)
-        XCTAssertEqual(messages.first?.0, String(localized: "Unable to Save Shell Settings"))
+        XCTAssertEqual(messages.first?.0, "Unable to Save Shell Settings")
         XCTAssertFalse(try XCTUnwrap(messages.first?.1).isEmpty)
     }
 
     func testCompactMenuBarMigratesAndRetiresLegacyKeyOnSave() throws {
-        let config = try SettingsTOMLCodec.encode(SettingsExport.defaults())
-        let legacy = String(decoding: config, as: UTF8.self)
-            .replacingOccurrences(of: "compactMenuBar = false", with: "suppressMacOSDynamicIsland = true")
-        let oldData = Data(legacy.utf8)
-        var decoded = try SettingsTOMLCodec.decode(oldData)
+        let legacy = Data("""
+        schemaVersion = 5
+        [island]
+        suppressMacOSDynamicIsland = true
+        """.utf8)
+        let imported = try SettingsTOMLImport.convert(legacy, monitorProvider: { [] })
+        var decoded = try SettingsLuauFixture.decode(imported.source)
         XCTAssertTrue(decoded.island.compactMenuBar)
         decoded.island.compactMenuBar = false
-        let updated = try SettingsTOMLCodec.encode(decoded, preservingUnknownKeysFrom: oldData)
+        let updated = try SettingsLuauFixture.editing(imported.source, to: decoded)
         XCTAssertFalse(String(decoding: updated, as: UTF8.self).contains("suppressMacOSDynamicIsland"))
-        XCTAssertFalse(try SettingsTOMLCodec.decode(updated).island.compactMenuBar)
+        XCTAssertFalse(try SettingsLuauFixture.decode(updated).island.compactMenuBar)
         let mixed = Data(#"{"compactMenuBar":false,"suppressMacOSDynamicIsland":true}"#.utf8)
         XCTAssertFalse(try JSONDecoder().decode(SettingsExport.Island.self, from: mixed).compactMenuBar)
     }
@@ -432,6 +436,25 @@ final class StatusMenuControlHelpTests: XCTestCase {
         tile.isOn.wrappedValue = false
 
         XCTAssertTrue(fixture.model.settings.focus.raiseOnMouseFocus)
+    }
+
+    func testDimInactiveTileComesLastIsShownByDefaultAndSwitchesTheSetting() throws {
+        for hiddenBarAvailable in [false, true] {
+            let fixture = makeStatusMenuModelFixture(hiddenBarAvailable: hiddenBarAvailable)
+            defer { try? FileManager.default.removeItem(at: fixture.root) }
+            let settings = fixture.model.settings
+            let control = StatusMenuControl.inactiveDimmingEnabled
+            XCTAssertTrue(settings.statusMenu.isControlVisible(control.rawValue))
+            XCTAssertEqual(fixture.model.toggleTiles.last?.control, control)
+            let tile = try XCTUnwrap(fixture.model.toggleTiles.last)
+
+            XCTAssertEqual(tile.isOn.wrappedValue, InactiveWindowDimming.default.enabled)
+            tile.isOn.wrappedValue = true
+            XCTAssertTrue(settings.borders.inactiveWindowDimming.enabled)
+            XCTAssertTrue(tile.isOn.wrappedValue)
+            tile.isOn.wrappedValue = false
+            XCTAssertFalse(settings.borders.inactiveWindowDimming.enabled)
+        }
     }
 
     private struct StatusMenuModelFixture {

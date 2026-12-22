@@ -9,6 +9,7 @@ struct CrossDisplayDrop: Equatable {
         case niriNewColumn(durableIndex: Int)
         case niriStack(target: WindowToken, after: Bool)
         case dwindleBeside(target: WindowToken, direction: Direction)
+        case dwindleGroup(target: WindowToken, index: Int)
         case dwindleEdge(Direction)
         case dwindleSplitBoundary(DwindleNodeId)
         case swap(target: WindowToken)
@@ -30,15 +31,6 @@ enum MoveLocation: Equatable {
 }
 
 extension MouseEventHandler {
-    func classifyMoveLocation(_ point: CGPoint) -> MoveLocation {
-        guard state.activeInteractionSource?.mouseButton != nil,
-              let source = activeMoveSource()
-        else {
-            return .sourceDisplay
-        }
-        return classifyMoveLocation(point, sourceToken: source.token, sourceWorkspaceId: source.workspaceId)
-    }
-
     func classifyMoveLocation(
         _ point: CGPoint,
         sourceToken: WindowToken,
@@ -53,8 +45,18 @@ extension MouseEventHandler {
         else {
             return .sourceDisplay
         }
+        return classifyCrossDisplayDrop(
+            at: point, sourceToken: sourceToken, from: sourceWorkspaceId, to: monitor, controller: controller
+        )
+    }
+
+    func classifyCrossDisplayDrop(
+        at point: CGPoint, sourceToken: WindowToken, from sourceWorkspaceId: WorkspaceDescriptor.ID,
+        to monitor: Monitor, controller: borrowing WMController
+    ) -> MoveLocation {
+        let manager = controller.workspaceManager
         guard let workspaceId = manager.activeWorkspaceOrFirst(on: monitor.id)?.id,
-              !hasPendingNativeFullscreenTransition(at: point),
+              !manager.hasPendingNativeFullscreenTransition(in: workspaceId),
               !isPointerDisplayShowingFullscreenSpace(at: point)
         else {
             return .cancel
@@ -65,7 +67,7 @@ extension MouseEventHandler {
                 at: point,
                 in: workspaceId,
                 monitor: monitor,
-                movesGroup: controller.crossDisplayDragUnit(for: sourceToken, in: sourceWorkspaceId).isGroup
+                movesGroup: controller.crossDisplayDragGroup(for: sourceToken, in: sourceWorkspaceId) != nil
             )
         guard let resolved else { return .cancel }
         return .crossDisplay(CrossDisplayDrop(
@@ -78,61 +80,18 @@ extension MouseEventHandler {
         ))
     }
 
-    func updateCrossDisplayHover(at location: CGPoint) -> Bool {
-        let preview: CGRect?
-        switch classifyMoveLocation(location) {
-        case .sourceDisplay:
-            return false
-        case let .crossDisplay(drop):
-            preview = drop.previewFrame
-        case .cancel:
-            preview = nil
-        }
-        state.dragGhostController?.updatePosition(cursorLocation: location)
-        clearActiveMoveTarget()
-        if let preview {
-            state.dragGhostController?.showSwapTarget(frame: preview)
-        } else {
-            state.dragGhostController?.hideSwapTarget()
-        }
-        return true
-    }
-
-    func cancelActiveEngineMove() {
-        if state.moveLayout == .dwindle {
-            controller?.dwindleEngine?.interactiveMoveCancel()
-        } else {
-            controller?.niriEngine?.interactiveMoveCancel()
-        }
-    }
-
-    private func activeMoveSource() -> (token: WindowToken, workspaceId: WorkspaceDescriptor.ID)? {
-        if state.moveLayout == .dwindle {
-            return controller?.dwindleEngine?.interactiveMove.map { ($0.token, $0.workspaceId) }
-        }
-        return controller?.niriEngine?.interactiveMove.map { ($0.windowToken, $0.workspaceId) }
-    }
-
-    private func clearActiveMoveTarget() {
-        if state.moveLayout == .dwindle {
-            controller?.dwindleEngine?.interactiveMoveClearTarget()
-        } else {
-            controller?.niriEngine?.interactiveMoveClearTarget()
-        }
-    }
-
     private func resolveNiriDrop(
         at point: CGPoint,
         in workspaceId: WorkspaceDescriptor.ID,
         monitor: Monitor,
-        movesGroup: Bool
+        movesGroup: @autoclosure () -> Bool
     ) -> (placement: CrossDisplayDrop.Placement, previewFrame: CGRect)? {
         guard let controller, let engine = controller.niriEngine else { return nil }
         let workingFrame = controller.niriInteractionGeometry(for: monitor).workingFrame
         guard workingFrame.contains(point) else { return nil }
         guard let hit = engine.hitTestMoveTarget(
                   point: point,
-                  excludingWindowId: NodeId(),
+                  excludingWindowId: nil,
                   allowsInsertion: true,
                   in: workspaceId
               ),
@@ -149,7 +108,7 @@ extension MouseEventHandler {
         if let step = direction.primaryStep(for: orientation) {
             return (.niriNewColumn(durableIndex: step > 0 ? columnIndex + 1 : columnIndex), preview)
         }
-        guard !movesGroup else { return (.workspace, workingFrame) }
+        guard !movesGroup() else { return (.workspace, workingFrame) }
         return (.niriStack(target: hit.token, after: direction.secondaryStep(for: orientation) == 1), preview)
     }
 

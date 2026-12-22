@@ -30,7 +30,14 @@ final class SettingsConfigNoticeController {
     }
 
     func refresh() {
-        let nextIssue = Self.issue(for: settings.configNotice, fileURL: settings.settingsFileURL)
+        let nextIssue = SettingsConfigDiagnostics.issues(
+            directoryURL: settings.settingsFileURL.deletingLastPathComponent(),
+            notice: settings.configNotice,
+            tomlImport: settings.tomlImportNotice,
+            scriptLoadError: settings.configScriptLoadError,
+            scriptCallbackError: settings.configScriptCallbackError,
+            scriptShortcutConflict: settings.configScriptShortcutConflicts?.message
+        ).first
         guard nextIssue != issue else { return }
         issue = nextIssue
         fileStatus = nil
@@ -51,7 +58,12 @@ final class SettingsConfigNoticeController {
     }
 
     func dismiss() {
-        surface?.panel.orderOut(nil)
+        if case .tomlImported? = issue?.kind {
+            settings.tomlImportNotice = nil
+            refresh()
+        } else {
+            surface?.panel.orderOut(nil)
+        }
     }
 
     func close() {
@@ -61,33 +73,25 @@ final class SettingsConfigNoticeController {
         self.surface = nil
     }
 
-    func openSettingsFile() {
-        do {
-            fileStatus = try SettingsFileWorkflow.perform(.open, settings: settings, openFile: openFile)
-        } catch {
-            fileStatus = .error(error.localizedDescription)
-        }
-        if let issue { render(issue) }
-    }
-
-    private static func issue(for notice: SettingsConfigNotice?, fileURL: URL) -> DiagnosticsIssue? {
-        guard let notice else { return nil }
-        let kind: DiagnosticsIssue.Kind
-        if case let .invalidRejected(reason) = notice {
-            kind = .settingsInvalidRejected(reason: reason)
-        } else if let reason = notice.blockingReason {
-            kind = .settingsPersistenceBlocked(reason: reason, backupURL: nil)
+    func openIssueFile() {
+        guard let issue else { return }
+        if issue.opensConfigFileDirectly, let url = issue.configFileURL {
+            fileStatus = openFile(url) ? nil : .error(CocoaError(.fileNoSuchFile).localizedDescription)
         } else {
-            return nil
+            do {
+                fileStatus = try SettingsFileWorkflow.perform(.open, settings: settings, openFile: openFile)
+            } catch {
+                fileStatus = .error(error.localizedDescription)
+            }
         }
-        return DiagnosticsIssue(kind: kind, configFileURL: fileURL)
+        render(issue)
     }
 
     private func content(_ issue: DiagnosticsIssue) -> SettingsConfigNoticeView {
         SettingsConfigNoticeView(
             issue: issue,
             fileStatus: fileStatus,
-            openFile: { [weak self] in self?.openSettingsFile() },
+            openFile: { [weak self] in self?.openIssueFile() },
             dismiss: { [weak self] in self?.dismiss() }
         )
     }
@@ -101,45 +105,15 @@ final class SettingsConfigNoticeController {
     private func makeSurface(
         issue: DiagnosticsIssue
     ) -> (panel: NSPanel, hostingView: NSHostingView<SettingsConfigNoticeView>) {
-        let panel = SettingsConfigNoticePanel(
+        let panel = NoticePanel(
             contentRect: CGRect(x: 0, y: 0, width: 440, height: 240),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
+            registry: ownedWindowRegistry,
+            surfaceID: Self.surfaceId
         )
-        panel.isFloatingPanel = true
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        panel.level = .popUpMenu
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        panel.animationBehavior = .none
         let hostingView = NSHostingView(rootView: content(issue))
         panel.contentView = hostingView
-        ownedWindowRegistry.register(
-            panel,
-            surfaceId: Self.surfaceId,
-            policy: SurfacePolicy(
-                kind: .utility,
-                hitTestPolicy: .interactive,
-                capturePolicy: .excluded,
-                suppressesManagedFocusRecovery: false
-            )
-        )
         surface = (panel, hostingView)
         return (panel, hostingView)
-    }
-}
-
-private final class SettingsConfigNoticePanel: NSPanel {
-    override var canBecomeKey: Bool {
-        false
-    }
-
-    override var canBecomeMain: Bool {
-        false
     }
 }
 
@@ -166,7 +140,13 @@ private struct SettingsConfigNoticeView: View {
                     .lineLimit(2)
             }
             HStack {
-                Button("Edit Settings File", action: openFile)
+                if issue.isScriptConfigIssue {
+                    Button("Edit init.luau", action: openFile)
+                } else if issue.opensConfigFileDirectly, let name = issue.configFileURL?.lastPathComponent {
+                    Button("Open \(name)", action: openFile)
+                } else {
+                    Button("Edit Settings File", action: openFile)
+                }
                 Spacer()
                 Button("Dismiss", action: dismiss)
             }

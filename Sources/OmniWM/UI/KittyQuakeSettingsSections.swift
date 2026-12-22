@@ -19,14 +19,14 @@ struct KittyQuakeSettingsSections: View {
         Section("Kitty Placement") {
             QuakePlacementOverrideControls(
                 title: "Override Kitty Placement",
-                anchor: "Kitty",
+                provider: .kitty,
                 placement: Bindable(quake).kitty.placement
             )
 
-            SettingsCaption(localized: "Placement changes apply the next time Kitty is shown.")
+            SettingsCaption("Placement changes apply the next time Kitty is shown.")
 
             SettingsCaption(
-                localized: "Turning an override off returns that setting to Kitty's quick-access-terminal.conf the next time the Kitty panel starts."
+                "Turning an override off returns that setting to Kitty's quick-access-terminal.conf the next time the Kitty panel starts."
             )
         }
         .id("Kitty Placement")
@@ -39,7 +39,7 @@ struct KittyQuakeSettingsSections: View {
         Section("Kitty Behavior") {
             QuakeAutoHideOverridePicker(
                 configTitle: "Kitty Config",
-                anchor: "Kitty",
+                provider: .kitty,
                 autoHide: Bindable(quake).kitty.autoHide
             )
         }
@@ -50,7 +50,7 @@ struct KittyQuakeSettingsSections: View {
         Section("Kitty Appearance") {
             QuakeOpacityOverrideControls(
                 title: "Override Kitty Opacity",
-                anchor: "Kitty",
+                provider: .kitty,
                 opacity: Bindable(quake).kitty.opacity
             )
 
@@ -60,7 +60,7 @@ struct KittyQuakeSettingsSections: View {
                 }
 
                 SettingsCaption(
-                    localized: "Opacity changes apply live as you drag."
+                    "Opacity changes apply live as you drag."
                 )
             }
         }

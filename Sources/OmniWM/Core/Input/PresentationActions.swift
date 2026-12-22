@@ -3,46 +3,21 @@
 
 import Carbon
 import Foundation
+import OmniWMAutomation
 import OmniWMIPC
 
 extension IPCPresentationCommand {
-    func actionDisplayName() -> LocalizedStringResource {
+    func actionDisplayName() -> String {
         switch self {
-        case .overview: LocalizedStringResource(
-                "command.presentation.overview", defaultValue: "Toggle Overview", table: "Commands", bundle: .omniWM
-            )
-        case .systemStats: LocalizedStringResource(
-                "command.presentation.systemStats", defaultValue: "Toggle System Stats", table: "Commands",
-                bundle: .omniWM
-            )
-        case .quakeTerminal: LocalizedStringResource(
-                "command.presentation.quakeTerminal", defaultValue: "Toggle Quake Terminal", table: "Commands",
-                bundle: .omniWM
-            )
-        case .workspaceBar: LocalizedStringResource(
-                "command.presentation.workspaceBar", defaultValue: "Toggle Workspace Bar", table: "Commands",
-                bundle: .omniWM
-            )
-        case .hideTopBar: LocalizedStringResource(
-                "command.presentation.hideTopBar", defaultValue: "Hide Top Bar", table: "Commands", bundle: .omniWM
-            )
-        case .toggleTopBar: LocalizedStringResource(
-                "command.presentation.toggleTopBar", defaultValue: "Switch Native and OmniWM Top Bars",
-                table: "Commands",
-                bundle: .omniWM
-            )
-        case .cycleTopBar: LocalizedStringResource(
-                "command.presentation.cycleTopBar", defaultValue: "Cycle Top Bar Mode", table: "Commands",
-                bundle: .omniWM
-            )
-        case .immersiveMode: LocalizedStringResource(
-                "command.presentation.immersiveMode", defaultValue: "Toggle Immersive Mode", table: "Commands",
-                bundle: .omniWM
-            )
-        case .hiddenBar: LocalizedStringResource(
-                "command.presentation.hiddenBar", defaultValue: "Toggle Hidden Icons Panel", table: "Commands",
-                bundle: .omniWM
-            )
+        case .overview: "Toggle Overview"
+        case .systemStats: "Toggle System Stats"
+        case .quakeTerminal: "Toggle Quake Terminal"
+        case .workspaceBar: "Toggle Workspace Bar"
+        case .hiddenBar: "Toggle Hidden Icons Panel"
+        case .hideTopBar: "Hide Top Bar"
+        case .toggleTopBar: "Switch Native and OmniWM Top Bars"
+        case .cycleTopBar: "Cycle Top Bar Mode"
+        case .immersiveMode: "Toggle Immersive Mode"
         }
     }
 

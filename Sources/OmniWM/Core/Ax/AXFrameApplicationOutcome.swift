@@ -18,6 +18,25 @@ struct AXFrameTerminalDelivery {
     }
 }
 
+struct AXFrameRetryBudget {
+    var immediate = true
+    var afterNativeFullscreen: Bool
+
+    var remaining: Int {
+        (immediate ? 1 : 0) + (afterNativeFullscreen ? 1 : 0)
+    }
+
+    mutating func nextDelay(for failure: AXFrameWriteFailureReason?) -> Duration? {
+        if immediate {
+            immediate = false
+            return .zero
+        }
+        guard afterNativeFullscreen, case .sizeWriteFailed = failure else { return nil }
+        afterNativeFullscreen = false
+        return .milliseconds(500)
+    }
+}
+
 struct AXFrameRetryRequest: Equatable, Sendable {
     let requestId: AXFrameRequestId
     let pid: pid_t
@@ -27,6 +46,8 @@ struct AXFrameRetryRequest: Equatable, Sendable {
     let currentFrameHint: CGRect?
     let components: AXFrameComponents
     let traceRequestId: UInt64
+    let widthPresetGeneration: WidthPresetGeneration
+    let delay: Duration
 
     init(
         requestId: AXFrameRequestId,
@@ -36,7 +57,9 @@ struct AXFrameRetryRequest: Equatable, Sendable {
         frame: CGRect,
         currentFrameHint: CGRect?,
         components: AXFrameComponents = .all,
-        traceRequestId: UInt64 = 0
+        traceRequestId: UInt64 = 0,
+        widthPresetGeneration: WidthPresetGeneration = .none,
+        delay: Duration = .zero
     ) {
         self.requestId = requestId
         self.pid = pid
@@ -46,6 +69,18 @@ struct AXFrameRetryRequest: Equatable, Sendable {
         self.currentFrameHint = currentFrameHint
         self.components = components
         self.traceRequestId = traceRequestId
+        self.widthPresetGeneration = widthPresetGeneration
+        self.delay = delay
+    }
+
+    func applicationTarget(windowId: Int) -> AXFrameApplicationTarget {
+        AXFrameApplicationTarget(
+            pid: pid,
+            window: AXWindowRef(element: expectedWindow.element, windowId: windowId),
+            frame: frame,
+            components: components,
+            widthPresetGeneration: widthPresetGeneration
+        )
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
@@ -56,6 +91,8 @@ struct AXFrameRetryRequest: Equatable, Sendable {
             && lhs.frame == rhs.frame
             && lhs.currentFrameHint == rhs.currentFrameHint
             && lhs.components == rhs.components
+            && lhs.widthPresetGeneration == rhs.widthPresetGeneration
+            && lhs.delay == rhs.delay
     }
 }
 
@@ -67,6 +104,7 @@ struct AXFrameTerminalRefusal: Equatable {
     let failureReason: AXFrameWriteFailureReason
     let requestId: AXFrameRequestId
     let traceRequestId: UInt64
+    let rechecksObservedWidth: Bool
 
     init(
         pid: pid_t,
@@ -75,7 +113,8 @@ struct AXFrameTerminalRefusal: Equatable {
         observedFrame: CGRect,
         failureReason: AXFrameWriteFailureReason,
         requestId: AXFrameRequestId = 0,
-        traceRequestId: UInt64 = 0
+        traceRequestId: UInt64 = 0,
+        rechecksObservedWidth: Bool = false
     ) {
         self.pid = pid
         self.windowId = windowId
@@ -84,6 +123,7 @@ struct AXFrameTerminalRefusal: Equatable {
         self.failureReason = failureReason
         self.requestId = requestId
         self.traceRequestId = traceRequestId
+        self.rechecksObservedWidth = rechecksObservedWidth
     }
 }
 

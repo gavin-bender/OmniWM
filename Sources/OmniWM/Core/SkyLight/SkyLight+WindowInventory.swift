@@ -4,6 +4,7 @@
 import CoreGraphics
 import Dispatch
 import Foundation
+import OmniWMLayerCorners
 
 extension SkyLight {
     private struct WindowBoundsQuery: Sendable {
@@ -107,7 +108,7 @@ extension SkyLight {
                     tags: windowIteratorGetTags(iterator),
                     attributes: attributes,
                     parentId: windowIteratorGetParentID(iterator),
-                    isOrderedIn: includeOrderedIn ? (attributes & 0x2) != 0 : nil
+                    isOrderedIn: includeOrderedIn ? WindowServerInfo.hasVisibleAttribute(attributes) : nil
                 )
             }
             return windowInfoById
@@ -138,18 +139,63 @@ extension SkyLight {
         } succeeded: { $0 != nil }
     }
 
-    func hasOverlappingWindowsAbove(_ windowId: UInt32, among candidates: Set<UInt32>) -> Bool? {
+    func visitWindowsAbove(_ windowId: Int, _ visit: @MainActor (Int) -> Bool) -> Bool {
+        func scan(_ count: Int, idAt: (Int) -> Int) -> Bool {
+            for index in 0 ..< count {
+                let id = idAt(index)
+                if id == windowId { return true }
+                if !visit(id) { return false }
+            }
+            return false
+        }
+
+        if let read = queries.getOnScreenWindowList {
+            let connection = getMainConnectionID()
+            let stackCapacity = 256
+            let found = withUnsafeTemporaryAllocation(of: CGWindowID.self, capacity: stackCapacity) { ids -> Bool? in
+                var count: Int32 = 0
+                guard connection != 0, let base = ids.baseAddress,
+                      read(connection, 0, Int32(ids.count), base, &count) == .success,
+                      count > 0, count < ids.count
+                else { return nil }
+                return scan(Int(count)) { Int(ids[$0]) }
+            }
+            if let found { return found }
+        }
+        guard let windows = omniwm_copy_on_screen_window_ids() else { return false }
+        return scan(CFArrayGetCount(windows)) { Int(bitPattern: CFArrayGetValueAtIndex(windows, $0)) }
+    }
+
+    func onScreenWindowRanksFrontToBack() -> [UInt32: Int] {
+        guard let windows = omniwm_copy_on_screen_window_ids() else { return [:] }
+        let count = CFArrayGetCount(windows)
+        var ranks: [UInt32: Int] = [:]
+        ranks.reserveCapacity(count)
+        for rank in 0 ..< count {
+            let value = CFArrayGetValueAtIndex(windows, rank)
+            guard let id = UInt32(exactly: UInt(bitPattern: value)), ranks[id] == nil else { continue }
+            ranks[id] = rank
+        }
+        return ranks
+    }
+
+    func hasOverlappingWindowsAbove(
+        _ windowId: UInt32,
+        among candidates: Set<UInt32>,
+        landingFrame: CGRect? = nil
+    ) -> Bool? {
         MainThreadAXSpanTrace.measure(.focusCoverageQuery, windowId: Int(windowId), count: candidates.count) {
             guard let windows = CGWindowListCopyWindowInfo(
                 [.optionOnScreenAboveWindow, .optionIncludingWindow], windowId
             ) as? [[String: Any]] else { return nil as Bool? }
-            return Self.hasOverlappingWindowsAbove(windowId, among: candidates, in: windows)
+            return Self.hasOverlappingWindowsAbove(windowId, among: candidates, landingFrame: landingFrame, in: windows)
         } succeeded: { $0 != nil }
     }
 
     static func hasOverlappingWindowsAbove(
         _ windowId: UInt32,
         among candidates: Set<UInt32>,
+        landingFrame: CGRect? = nil,
         in windows: [[String: Any]]
     ) -> Bool? {
         guard let targetIndex = windows.firstIndex(where: { $0[kCGWindowNumber as String] as? UInt32 == windowId }),
@@ -163,12 +209,18 @@ extension SkyLight {
             guard let bounds = window[kCGWindowBounds as String] as? [String: Any],
                   let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary)
             else { return nil }
-            let overlap = targetFrame.intersection(frame)
-            if !overlap.isNull, overlap.width > 4, overlap.height > 4 {
+            if overlapsForFocusRaise(targetFrame, frame) ||
+                (landingFrame.map { overlapsForFocusRaise($0, frame) } ?? false)
+            {
                 return true
             }
         }
         return false
+    }
+
+    private static func overlapsForFocusRaise(_ target: CGRect, _ candidate: CGRect) -> Bool {
+        let overlap = target.intersection(candidate)
+        return !overlap.isNull && overlap.width > 4 && overlap.height > 4
     }
 
     func queryWindowInfoDeferred(
@@ -212,7 +264,7 @@ extension SkyLight {
                 let tags = queries.windowIteratorGetTags(iterator)
                 let attributes = queries.windowIteratorGetAttributes(iterator)
 
-                let hasVisibleAttribute = (attributes & 0x2) != 0
+                let hasVisibleAttribute = WindowServerInfo.hasVisibleAttribute(attributes)
                 let hasTagBit54 = (tags & 0x0040_0000_0000_0000) != 0
                 guard hasVisibleAttribute || hasTagBit54 else { continue }
                 let hasDocumentTag = WindowServerInfo.hasDocumentTag(tags)

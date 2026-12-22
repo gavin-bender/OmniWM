@@ -241,8 +241,10 @@ final class ShellImageConversionTests: XCTestCase {
             var terminal: ShellServiceCompletion?
             for update in ledger.takeBatch() {
                 if update.isProgress {
-                    let progress = try XCTUnwrap(try ShellServiceValue.decode(update.payload).fields?["progress"]?
-                        .fields)
+                    let progress = try XCTUnwrap(
+                        try ShellServiceValue.decode(update.payload).fields?["progress"]?
+                            .fields
+                    )
                     XCTAssertEqual(progress["total"]?.number, Double(images.count))
                     let completed = try XCTUnwrap(progress["completed"]?.number)
                     XCTAssertTrue((0 ... Double(images.count)).contains(completed))
@@ -395,10 +397,7 @@ extension ShellImageConversionTests {
         let retiring = expectation(description: "retirements requested")
         retiring.expectedFulfillmentCount = retirementNames.count
         let retirements = retirementNames.map { _ in
-            Task {
-                retiring.fulfill()
-                return await store.retire(owner)
-            }
+            Task { await store.retire(owner, signalling: retiring) }
         }
         await fulfillment(of: [retiring], timeout: failureBound)
         let waiters = await store.imageConversionWaiterCount(key)
@@ -506,5 +505,12 @@ extension ShellImageConversionTests {
 private extension ShellResourceStore {
     func imageConversionWaiterCount(_ key: ShellResourceLeaseKey) -> Int {
         actions[key]?.conversionWaiters.count ?? 0
+    }
+
+    func retire(
+        _ owner: ShellServiceOwner, signalling started: XCTestExpectation
+    ) async -> [ShellResourcePersistenceResult] {
+        started.fulfill()
+        return await retire(owner)
     }
 }

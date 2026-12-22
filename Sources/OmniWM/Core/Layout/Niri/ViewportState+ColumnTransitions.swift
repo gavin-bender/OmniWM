@@ -13,10 +13,12 @@ extension ViewportState {
         centerMode: CenterFocusedColumn,
         alwaysCenterSingleColumn: Bool = false,
         fromColumnIndex: Int? = nil,
+        edges: ViewportEdgeRules = .init(),
         scale: CGFloat = 2.0,
         viewFrame: CGRect? = nil
     ) {
         preservesGestureOffset = false
+        explicitAlignment = nil
         guard !columns.isEmpty else { return }
         let clampedIndex = newIndex.clamped(to: 0 ... (columns.count - 1))
 
@@ -54,6 +56,7 @@ extension ViewportState {
             centerMode: centerMode,
             alwaysCenterSingleColumn: alwaysCenterSingleColumn,
             fromContainerIndex: fromColumnIndex ?? prevActiveColumn,
+            edges: edges,
             scale: scale,
             viewFrame: viewFrame
         )
@@ -72,7 +75,7 @@ extension ViewportState {
         if abs(toDiff) < pixel {
             rebaseOffset(by: toDiff)
             activatePrevColumnOnRemoval = nil
-            viewOffsetToRestore = nil
+            fullscreenViewportRestore = nil
             return
         }
 
@@ -83,7 +86,7 @@ extension ViewportState {
         }
 
         activatePrevColumnOnRemoval = nil
-        viewOffsetToRestore = nil
+        fullscreenViewportRestore = nil
     }
 
     mutating func ensureContainerVisible(
@@ -95,10 +98,12 @@ extension ViewportState {
         alwaysCenterSingleColumn: Bool = false,
         animationConfig: SpringConfig? = nil,
         fromContainerIndex: Int? = nil,
+        edges: ViewportEdgeRules = .init(),
         scale: CGFloat = 2.0,
         viewFrame: CGRect? = nil
     ) {
         preservesGestureOffset = false
+        explicitAlignment = nil
         guard !containers.isEmpty, containerIndex >= 0, containerIndex < containers.count else { return }
 
         let sizeKeyPath = context.orientation.settledSpanKeyPath
@@ -110,7 +115,6 @@ extension ViewportState {
             sizeKeyPath: sizeKeyPath
         )
         let stationaryViewStart = activePos + stationaryOffset
-        let pixelEpsilon: CGFloat = 1.0 / max(scale, 1.0)
 
         let targetOffset = computeVisibleOffset(
             containerIndex: containerIndex,
@@ -120,13 +124,13 @@ extension ViewportState {
             centerMode: centerMode,
             alwaysCenterSingleColumn: alwaysCenterSingleColumn,
             fromContainerIndex: fromContainerIndex,
+            edges: edges,
             scale: scale,
             viewFrame: viewFrame
         )
 
-        if abs(targetOffset - stationaryOffset) <= pixelEpsilon {
-            return
-        }
+        guard let targetOffset = Self.visibilityCorrection(from: stationaryOffset, to: targetOffset, scale: scale)
+        else { return }
 
         if animate {
             animateToOffset(
@@ -163,8 +167,10 @@ extension ViewportState {
             sizeKeyPath: orientation.renderedSpanKeyPath
         )
         rebaseOffset(by: oldActivePosition - newActivePosition)
+        if activeColumnIndex != targetIndex {
+            fullscreenViewportRestore = nil
+        }
         activeColumnIndex = targetIndex
         activatePrevColumnOnRemoval = nil
-        viewOffsetToRestore = nil
     }
 }

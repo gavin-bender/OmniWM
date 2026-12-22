@@ -4,9 +4,9 @@
 import CoreGraphics
 
 struct TabbedBarOptions: Equatable, Codable, Sendable {
-    enum Position: String, Codable { case top, left }
-    enum Size: String, Codable { case small, medium, large }
-    enum Content: String, Codable { case iconsAndTitles, icons, titles }
+    enum Position: String, Codable, CaseIterable { case top, left }
+    enum Size: String, Codable, CaseIterable { case small, medium, large }
+    enum Content: String, Codable, CaseIterable { case iconsAndTitles, icons, titles }
 
     var position: Position = .top
     var size: Size = .medium

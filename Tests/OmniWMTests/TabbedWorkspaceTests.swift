@@ -21,7 +21,7 @@ final class TabbedWorkspaceTests: XCTestCase {
         }
         XCTAssertEqual(directions, [false, true])
         center.cycleFocusedTabGroup = { _ in false }
-        XCTAssertFalse(center.handleWindowSwitcherEvent(type: .keyDown, event: event))
+        XCTAssertFalse(center.handleWindowSwitcherEvent(type: .keyDown, event: event, source: .shortcut))
     }
 
     func testCloseButtonTargetsInactiveTabWithoutSelectingIt() throws {

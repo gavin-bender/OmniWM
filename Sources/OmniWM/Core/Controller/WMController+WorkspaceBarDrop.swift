@@ -18,7 +18,7 @@ extension WMController {
         let columns = engine.projectedColumns(in: workspaceId)
         var placements: [WindowToken: WorkspaceBarDropGeometry.Placement] = [:]
         for (columnIndex, column) in columns.enumerated() {
-            for (row, window) in column.windows.enumerated() {
+            for (row, window) in NiriMemberOrder.screenOrder(column.windows).enumerated() {
                 placements[window.token] = .init(column: columnIndex, row: row, columnTileCount: column.windows.count)
             }
         }
@@ -34,6 +34,8 @@ extension WMController {
 
     @discardableResult
     func commitWorkspaceBarDrop(_ action: WorkspaceBarDropAction, source: WorkspaceBarDragSource) -> Bool {
+        let layoutStart = niriLayoutHandler.layoutChangeStartCoveringEveryNiriWorkspace(in: source.workspaceId)
+        defer { niriLayoutHandler.recordLayoutChange(since: layoutStart) }
         switch action {
         case let .moveToWorkspace(workspaceId):
             return workspaceNavigationHandler.moveWindowsFromBar(source.tokens, toWorkspaceId: workspaceId)
@@ -65,7 +67,12 @@ extension WMController {
             } ?? false
         case let .niriStack(_, target, position):
             changed = workspaceManager.handle(for: target).map {
-                niriLayoutHandler.insertWindow(handle: handle, targetHandle: $0, position: position, in: workspaceId)
+                niriLayoutHandler.insertWindow(
+                    handle: handle,
+                    targetHandle: $0,
+                    position: NiriMemberOrder.storageInsertPosition(for: position),
+                    in: workspaceId
+                )
             } ?? false
         default:
             changed = false
@@ -93,7 +100,7 @@ extension WMController {
                 into: .niriWindowInsert(
                     workspaceId: workspaceId,
                     targetHandle: targetHandle,
-                    position: actions.niriInsertPositionToOverview(position)
+                    position: position
                 ),
                 actions: actions
             )

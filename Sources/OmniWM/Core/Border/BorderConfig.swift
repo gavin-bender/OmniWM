@@ -30,19 +30,25 @@ struct BorderConfig: Equatable {
     var color: SettingsColor
     var gradient: BorderGradient?
     var glow: BorderGlow?
+    var floatingColor: SettingsColor?
+    var aboveWindows: Bool
 
     init(
         enabled: Bool = false,
         width: CGFloat = 4.0,
         color: SettingsColor = SettingsColor(red: 0, green: 0.478_431_372_5, blue: 1, alpha: 1),
         gradient: BorderGradient? = nil,
-        glow: BorderGlow? = nil
+        glow: BorderGlow? = nil,
+        floatingColor: SettingsColor? = nil,
+        aboveWindows: Bool = false
     ) {
         self.enabled = enabled
         self.width = width
         self.color = color
         self.gradient = gradient
         self.glow = glow
+        self.floatingColor = floatingColor
+        self.aboveWindows = aboveWindows
     }
 
     @MainActor static func from(
@@ -59,7 +65,13 @@ struct BorderConfig: Equatable {
             width: CGFloat(settings.borders.width),
             color: desktopGradient == nil ? solid : gradient?.start ?? solid,
             gradient: gradient,
-            glow: settings.borders.glow.map { resolvedGlow($0, isDark: isDark) }
+            glow: settings.borders.glow.map { resolvedGlow($0, isDark: isDark) },
+            floatingColor: resolvedOptionalColor(
+                settings.borders.floatingColor,
+                dark: settings.borders.floatingDarkColor,
+                isDark: isDark
+            ),
+            aboveWindows: settings.borders.aboveWindows
         )
     }
 
@@ -68,7 +80,8 @@ struct BorderConfig: Equatable {
         case .normal: nil
         case .paused: SettingsColor(red: 1, green: 0.584, blue: 0, alpha: 1)
         case .prefix,
-             .window: SettingsColor(red: 0.204, green: 0.78, blue: 0.349, alpha: 1)
+             .window,
+             .named: SettingsColor(red: 0.204, green: 0.78, blue: 0.349, alpha: 1)
         }
     }
 
@@ -78,6 +91,18 @@ struct BorderConfig: Equatable {
         config.color = color
         config.gradient = nil
         config.glow?.color = color
+        config.floatingColor = nil
+        return config
+    }
+
+    func applying(_ mode: TrackedWindowMode, _ effects: ManagedWindowRuleEffects = .none) -> BorderConfig {
+        var config = self
+        config.floatingColor = nil
+        if let placement = effects.borderPlacement { config.aboveWindows = placement == .above }
+        guard mode == .floating, let floatingColor else { return config }
+        config.color = floatingColor
+        config.gradient = nil
+        config.glow?.color = floatingColor
         return config
     }
 

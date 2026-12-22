@@ -8,7 +8,8 @@ import CoreWLAN
 enum ShellWiFiCommand: Equatable, Sendable {
     case authorize
     case scan
-    case join(UUID)
+    case join(String)
+    case joinSuggestion(UUID)
     case signIn
 
     init?(words: [String]) {
@@ -17,8 +18,14 @@ enum ShellWiFiCommand: Equatable, Sendable {
         case ["scan"]: self = .scan
         case ["sign-in"]: self = .signIn
         default:
-            guard words.count == 2, words[0] == "join", let id = UUID(uuidString: words[1]) else { return nil }
-            self = .join(id)
+            guard words.count == 2, words[0] == "join" else { return nil }
+            if let id = UUID(uuidString: words[1]) {
+                self = .joinSuggestion(id)
+            } else if ShellWiFiNetwork.ssidData(id: words[1]) != nil {
+                self = .join(words[1])
+            } else {
+                return nil
+            }
         }
     }
 }
@@ -198,9 +205,11 @@ final class WiFiMonitor: NSObject, ShellDeviceSource, CLLocationManagerDelegate 
 
     func perform(_ command: ShellWiFiCommand) {
         switch command {
+        case .join:
+            break
         case .scan:
             startScan()
-        case let .join(id):
+        case let .joinSuggestion(id):
             guard joining == nil, let candidate = value?.quickJoin?.networks.first(where: { $0.id == id }),
                   candidate.ssid != value?.ssid else { return }
             joining = id
@@ -232,13 +241,17 @@ final class WiFiMonitor: NSObject, ShellDeviceSource, CLLocationManagerDelegate 
                   let url = URL(string: "http://captive.apple.com/hotspot-detect.html") else { return }
             NSWorkspace.shared.open(url)
         case .authorize:
-            if location.authorizationStatus == .notDetermined {
-                location.requestWhenInUseAuthorization()
-            } else if let url = URL(
-                string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_LocationServices"
-            ) {
-                NSWorkspace.shared.open(url)
-            }
+            authorize()
+        }
+    }
+
+    func authorize() {
+        if location.authorizationStatus == .notDetermined {
+            location.requestWhenInUseAuthorization()
+        } else if let url = URL(
+            string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_LocationServices"
+        ) {
+            NSWorkspace.shared.open(url)
         }
     }
 

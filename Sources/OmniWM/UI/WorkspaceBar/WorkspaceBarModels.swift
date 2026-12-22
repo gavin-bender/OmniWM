@@ -20,6 +20,12 @@ struct WorkspaceBarItem: Identifiable, Equatable {
 struct WorkspaceBarProjection: Equatable {
     let items: [WorkspaceBarItem]
     let scratchpads: [WorkspaceBarScratchpadItem]
+    var layoutWindowTargets = false
+}
+
+struct WorkspaceBarColumnMembership: Equatable, Sendable {
+    let index: Int
+    let isActiveTab: Bool
 }
 
 struct WorkspaceBarWindowItem: Identifiable, Equatable, @unchecked Sendable {
@@ -33,6 +39,7 @@ struct WorkspaceBarWindowItem: Identifiable, Equatable, @unchecked Sendable {
     let windowCount: Int
     let hiddenWindowCount: Int
     let allWindows: [WorkspaceBarWindowInfo]
+    var column: WorkspaceBarColumnMembership?
 
     var isAppHidden: Bool {
         hiddenWindowCount == windowCount
@@ -49,6 +56,7 @@ struct WorkspaceBarWindowItem: Identifiable, Equatable, @unchecked Sendable {
             && lhs.windowCount == rhs.windowCount
             && lhs.hiddenWindowCount == rhs.hiddenWindowCount
             && lhs.allWindows == rhs.allWindows
+            && lhs.column == rhs.column
     }
 }
 
@@ -126,6 +134,7 @@ struct WorkspaceBarShellWidget: Identifiable, Equatable {
     var island = WorkspaceBarIslandSlice.all
     var failure: ShellWidgetFailure?
     var priority = Int.max
+    var stops: [CGFloat]?
 }
 
 struct ShellWidgetFailure: Equatable {
@@ -256,7 +265,13 @@ enum WorkspaceBarIslandSlice: String, CaseIterable, Sendable {
 @MainActor @Observable
 final class WorkspaceBarModel {
     var beaconDisplay: CGDirectDisplayID?
-    var snapshot: WorkspaceBarSnapshot
+    @ObservationIgnored private var currentSnapshot: WorkspaceBarSnapshot
+
+    var snapshot: WorkspaceBarSnapshot {
+        access(keyPath: \.snapshot)
+        return currentSnapshot
+    }
+
     var hiddenBarJoinEdge: PopupAttachment.Edge?
     var position: WorkspaceBarPosition?
     var darkWallpaper: [WorkspaceBarIslandSlice: Bool] = [:]
@@ -267,8 +282,16 @@ final class WorkspaceBarModel {
     var displayedFullscreenBackgroundExtension: CGFloat
 
     init(snapshot: WorkspaceBarSnapshot) {
-        self.snapshot = snapshot
+        currentSnapshot = snapshot
         displayedFullscreenBackgroundExtension = snapshot.fullscreenBackgroundExtension
+    }
+
+    func updateSnapshot(_ snapshot: borrowing WorkspaceBarSnapshot) -> Bool {
+        guard currentSnapshot != snapshot else { return false }
+        withMutation(keyPath: \.snapshot) {
+            currentSnapshot = copy snapshot
+        }
+        return true
     }
 
     func showsItems(in slice: WorkspaceBarIslandSlice) -> Bool {

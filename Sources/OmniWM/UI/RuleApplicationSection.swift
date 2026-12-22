@@ -5,6 +5,7 @@ import SwiftUI
 
 struct RuleApplicationSection: View {
     @Binding var draft: AppRuleDraft
+    let row: String?
     let controller: WMController
 
     @State private var runningApps: [RunningAppInfo] = []
@@ -15,6 +16,7 @@ struct RuleApplicationSection: View {
         Section("Application") {
             TextField("Bundle ID", text: $draft.bundleId)
                 .textFieldStyle(.roundedBorder)
+                .settingsField(.appRules, row: row, leaf: "bundleId")
             if let error = draft.bundleIdError {
                 Text(error)
                     .font(.caption)
@@ -26,13 +28,13 @@ struct RuleApplicationSection: View {
                 isPickerPresented = true
             }
             .buttonStyle(.bordered)
-            .popover(isPresented: $isPickerPresented, arrowEdge: .bottom) {
+            .popover(isPresented: $isPickerPresented, arrowEdge: .bottom) { [runningApps] in
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Running Apps")
                         .font(.headline)
 
                     if runningApps.isEmpty {
-                        SettingsCaption(localized: "No running apps found")
+                        SettingsCaption("No running apps found")
                     } else {
                         ScrollView(.vertical) {
                             LazyVStack(spacing: 0) {
@@ -57,6 +59,7 @@ struct RuleApplicationSection: View {
                     isPickerPresented = false
                 }
             }
+            .settingsField(.appRules, row: row, leaf: "bundleId", "appNameSubstring")
 
             if let windowSize = selectedAppInfo?.trackedWindowSize {
                 Button {
@@ -68,16 +71,19 @@ struct RuleApplicationSection: View {
                     )
                 }
                 .buttonStyle(.bordered)
+                .settingsField(.appRules, row: row, leaf: "minWidth", "minHeight")
             }
 
             Toggle("Also match by app name", isOn: $draft.appNameMatcherEnabled)
+                .settingsField(.appRules, row: row, leaf: "appNameSubstring")
             if draft.appNameMatcherEnabled {
                 TextField("App name contains, e.g. Preview", text: $draft.appNameSubstring)
                     .textFieldStyle(.roundedBorder)
+                    .settingsField(.appRules, row: row, leaf: "appNameSubstring")
             }
 
             SettingsCaption(
-                localized: "Bundle ID is the app's runtime identifier (e.g. com.apple.finder). Some apps have none — leave it blank and match by app name or title instead. A codesign identifier won't match."
+                "Bundle ID is the app's runtime identifier (e.g. com.apple.finder). Some apps have none — leave it blank and match by app name or title instead. A codesign identifier won't match."
             )
 
             if let identifierHint = draft.identifierHint {
@@ -132,7 +138,7 @@ private struct RunningAppRow: View {
                 Text(app.appName)
                     .font(.body)
                     .foregroundStyle(.primary)
-                Text(app.bundleId ?? String(localized: "No bundle ID"))
+                Text(app.bundleId ?? "No bundle ID")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -147,14 +153,14 @@ private struct RunningAppRow: View {
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(String(localized: "\(app.appName), \(app.bundleId ?? String(localized: "no bundle ID"))"))
+        .accessibilityLabel("\(app.appName), \(app.bundleId ?? "no bundle ID")")
         .accessibilityValue(accessibilityValue)
     }
 
     private var accessibilityValue: String {
         guard let windowSize = app.trackedWindowSize else {
-            return String(localized: "Running application")
+            return "Running application"
         }
-        return String(localized: "\(Int(windowSize.width)) by \(Int(windowSize.height)) pixels")
+        return "\(Int(windowSize.width)) by \(Int(windowSize.height)) pixels"
     }
 }

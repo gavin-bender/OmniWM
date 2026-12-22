@@ -16,7 +16,11 @@ extension ShellAppDefinition {
         guard !dependencies.contains(where: { $0.widget == id }) else {
             throw ShellComponentCatalog.Failure("\(id): component dependency collides with the app id")
         }
-        let descriptors = dependencies + [descriptor]
+        var binder = try ShellAppConsentBinder(folder: folder, home: home)
+        let entry = folder.appendingPathComponent(Self.sourceFile)
+        let descriptors = try dependencies.map {
+            try binder.bind($0, file: $0.folder.appendingPathComponent(ShellComponentCatalog.sourceName))
+        } + [descriptor.consent == nil ? binder.bind(descriptor, file: entry) : descriptor]
         let modules = try descriptors.flatMap { descriptor in
             try Self.modules(descriptor, isApp: descriptor.widget == id)
         }
@@ -37,9 +41,13 @@ extension ShellAppDefinition {
         source.componentDescriptors = descriptors
         source.assetPackages = Dictionary(uniqueKeysWithValues: descriptors.map { ($0.widget, $0.folder) })
         source.fontFolders = ShellFontLibrary.folders([folder])
-        source.strings = try ShellStrings.load([folder])
         source.profile = "app.\(id)"
-        source.principal = ShellWidgetPrincipal(role: .root, name: source.profile, folder: folder)
+        let principal = binder.principal(role: .root, name: source.profile, folder: folder)
+        let identities = try binder.identities(file: entry, principal: principal)
+        source.principal = principal
+        source.consent = identities.consent
+        source.networkSubject = identities.network
+        try binder.validate()
         return source
     }
 
@@ -65,7 +73,7 @@ extension ShellAppDefinition {
     private func validation(_ descriptor: ShellComponentDescriptor) -> String {
         let module = Self.luauString("@self/component")
         let checks = descriptor.views.map { view in
-            let message = Self.luauString("\(id)/component.toml: missing declared view \(view)")
+            let message = Self.luauString("\(id)/component.manifest.luau: missing declared view \(view)")
             return "assert(type(rawget(views, \(Self.luauString(view)))) == 'function', \(message))"
         }.joined(separator: "\n")
         return """

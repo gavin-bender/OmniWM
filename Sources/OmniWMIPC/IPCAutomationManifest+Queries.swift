@@ -132,6 +132,14 @@ extension IPCAutomationManifest {
             fields: displayFieldCatalog
         ),
         IPCQueryDescriptor(
+            name: .dwindleTree,
+            summary: "Read the interaction workspace's Dwindle tree."
+        ),
+        IPCQueryDescriptor(
+            name: .inactiveDimming,
+            summary: "Read whether Dim Inactive Windows is on, its direction and its strength."
+        ),
+        IPCQueryDescriptor(
             name: .rules,
             summary: "Return persisted user window rules with normalized public fields."
         ),

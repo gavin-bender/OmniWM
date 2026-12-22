@@ -76,10 +76,10 @@ struct DesktopThemeWallpaperPicker: View {
 
     private func save(_ url: URL?, keys: [String]) {
         let prefix = ShellProfiles.key("themeWallpapers", of: config.profile) + [config.themeName]
-        let entries = keys.map { (prefix + [$0], url.map { ShellTOMLText.quoted($0.path) }) }
+        let entries = keys.map { (prefix + [$0], url.map { SettingsLuauValue.string($0.path) }) }
         editor.perform { [configuration = editor.configuration] in
             _ = try await configuration.editFile(refreshMetadata: false, scansSources: false) {
-                try ShellProfiles.setTopLevel(entries, in: $0)
+                try ShellProfiles.setNodes(entries, in: $0)
             }
         }
     }

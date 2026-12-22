@@ -39,11 +39,12 @@ actor ShellSettingsPreviewRenderer {
         var fontSets: [[URL]: ShellFontSet] = [:]
         return try inputs.compactMap { input in
             try Task.checkCancellation()
+            if popout, input.isBarComponent { return nil }
             let source = try ShellWidgetSourceLoader.build(input)
             let fonts = fontSets[source.fontFolders] ?? ShellFontLibrary.shared.fonts(in: source.fontFolders)
             fontSets[source.fontFolders] = fonts
             guard let vm = ShellVM.make(
-                memoryLimit: ShellWidgetPackage.memoryLimit, fonts: fonts, strings: source.strings
+                memoryLimit: ShellWidgetPackage.memoryLimit, fonts: fonts
             ) else {
                 throw ShellScriptFailure(kind: .memory, message: "The preview could not create a script VM.")
             }
@@ -88,7 +89,7 @@ actor ShellSettingsPreviewRenderer {
             try Task.checkCancellation()
             do {
                 let source = try ShellWidgetSourceLoader.build(input)
-                guard let vm = ShellVM.make(memoryLimit: ShellWidgetPackage.memoryLimit, strings: source.strings) else {
+                guard let vm = ShellVM.make(memoryLimit: ShellWidgetPackage.memoryLimit) else {
                     throw ShellScriptFailure(kind: .memory, message: "The preview could not create a script VM.")
                 }
                 defer { _ = omni_vm_destroy(vm) }
@@ -134,7 +135,7 @@ actor ShellSettingsPreviewRenderer {
         try check(omni_vm_load(
             vm, source.chunk, main, main.utf8.count, ShellWidgetPackage.loadBudget, &error, error.count
         ))
-        if source.isIslandRoot {
+        if source.isIslandRoot || !source.components.isEmpty {
             let bytes = ShellComponentCatalog.configurationBytes(
                 instances: source.components, descriptors: source.componentDescriptors
             )

@@ -32,13 +32,15 @@ final class OwnedWindowRegistry {
         _ window: NSWindow,
         surfaceId: String,
         policy: SurfacePolicy,
+        visibilityProvider: (@MainActor () -> Bool)? = nil,
         regionProvider: (@MainActor () -> [CGRect])? = nil
     ) {
         surfaceCoordinator.register(
             window: window,
             id: surfaceId,
             policy: policy,
-            regionProvider: regionProvider
+            regionProvider: regionProvider,
+            visibilityProvider: visibilityProvider
         )
     }
 
@@ -76,8 +78,8 @@ final class OwnedWindowRegistry {
         surfaceCoordinator.unregister(id: surfaceId)
     }
 
-    func contains(point: CGPoint, excluding kinds: [SurfaceKind] = []) -> Bool {
-        surfaceCoordinator.containsInteractive(point: point, excluding: kinds)
+    func contains(point: CGPoint, excluding kinds: [SurfaceKind] = [], excludingWindow: NSWindow? = nil) -> Bool {
+        surfaceCoordinator.containsInteractive(point: point, excluding: kinds, excludingWindow: excludingWindow)
     }
 
     func containsGeometric(point: CGPoint) -> Bool {

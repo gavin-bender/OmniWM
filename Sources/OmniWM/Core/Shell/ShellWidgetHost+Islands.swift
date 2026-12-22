@@ -2,7 +2,6 @@
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
 import AppKit
-import OmniWMIPC
 
 extension ShellWidgetHost {
     func updateIslands(_ desired: [DesiredIslandSurface], level: NSWindow.Level) {
@@ -22,7 +21,7 @@ extension ShellWidgetHost {
         let next = islandPlacements(desiredIslands)
         guard next != islandData else { return false }
         islandData = next
-        if let popout, popout.key.placement == .island, next[popout.key]?.surface?.visible != true {
+        if let opener = popout?.openingKey, opener.placement == .island, next[opener]?.surface?.visible != true {
             closePopout()
         }
         return true
@@ -50,14 +49,16 @@ extension ShellWidgetHost {
             )
             result[key] = ShellBarData(
                 monitor: target.monitor.name,
-                monitorId: IPCDisplayRef.identifier(target.monitor.id),
+                monitorId: target.monitor.id.displayIdentifier,
                 layout: bar?.layout,
                 style: bar?.style ?? ShellBarStyle(),
                 barEnabled: bar != nil,
                 workspaces: bar?.workspaces ?? [],
                 scratchpads: bar?.scratchpads ?? [],
                 drag: bar?.drag,
-                surface: data
+                surface: data,
+                layoutWindowTargets: bar?.layoutWindowTargets == true,
+                visibleContainers: bar?.visibleContainers
             )
         }
         return result
@@ -71,6 +72,7 @@ extension ShellWidgetHost {
         for (monitor, island) in islandWindows {
             let key = ShellBarKey(monitor: monitor, placement: .island)
             if islandData[key] == nil || state.instances[key]?.surface !== island.surface {
+                closePopout(openedFrom: key)
                 releaseIslandFocus(on: monitor, restore: true)
                 island.close()
                 islandWindows.removeValue(forKey: monitor)
@@ -81,6 +83,7 @@ extension ShellWidgetHost {
             let key = ShellBarKey(monitor: monitor.id, placement: .island)
             guard let data = islandData[key]?.surface, let instance = state.instances[key] else { continue }
             if let existing = islandWindows[monitor.id], existing.surface.scale != monitor.backingScale {
+                closePopout(openedFrom: key)
                 releaseIslandFocus(on: monitor.id, restore: true)
                 existing.close()
                 islandWindows[monitor.id] = nil
@@ -126,11 +129,16 @@ extension ShellWidgetHost {
         guard let root = config.island?.root,
               islandData[ShellBarKey(monitor: monitor, placement: .island)]?.surface?.visible == true
         else { return false }
-        return trigger(root, name: "toggle", value: IPCDisplayRef.identifier(monitor))
+        return trigger(root, name: "toggle", value: monitor.displayIdentifier)
+    }
+
+    private func closePopout(openedFrom key: ShellBarKey) {
+        if popout?.openingKey == key { closePopout() }
     }
 
     func closeIslands() {
         if let monitor = focusedIsland { releaseIslandFocus(on: monitor, restore: true) }
+        if popout?.openingKey.placement == .island { closePopout() }
         for island in islandWindows.values { island.close() }
         islandWindows.removeAll()
         updateIslandInputMonitoring()

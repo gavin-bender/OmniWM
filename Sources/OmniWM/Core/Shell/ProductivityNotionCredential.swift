@@ -53,7 +53,8 @@ enum ProductivityNotionCredential {
 
     static func authorize(_ request: inout URLRequest, policy: ShellHTTPPolicy) throws {
         guard request.value(forHTTPHeaderField: marker) != nil else { return }
-        guard case let .widget(principal, _, _) = policy.current,
+        guard case let .widget(subject, _, _) = policy.current,
+              case let principal = subject.principal,
               principal.role == .bar, principal.name == "productivity",
               let url = request.url, url.scheme == "https", url.host == "api.notion.com", url.port == nil,
               permits(method: request.httpMethod, path: url.path)

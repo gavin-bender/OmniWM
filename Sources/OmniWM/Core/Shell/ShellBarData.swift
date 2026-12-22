@@ -19,6 +19,7 @@ struct ShellBarItem: Equatable, Sendable {
     var badge = ""
     var floating = false
     let windows: [ShellBarWindow]
+    var column: WorkspaceBarColumnMembership?
 
     var minimized: Int {
         windows.count { $0.minimized && !$0.hidden }
@@ -69,6 +70,7 @@ struct ShellBarStyle: Equatable, Sendable {
     var previews = true
     var hideInFullscreen = true
     var hidesMenuBar = false
+    var dark = false
 
     func write(to writer: inout ShellValueWriter) {
         let optional = { (value: String?) -> (inout ShellValueWriter) -> Void in
@@ -154,9 +156,22 @@ struct ShellBarData: Equatable, Sendable {
     var scratchpads: [ShellBarScratchpad] = []
     var drag: ShellBarDrag?
     var surface: ShellIslandData?
+    var workspacesRoom: Double?
+    var layoutWindowTargets = false
+    var visibleContainers: Int?
+
+    func viewDiffers(from previous: ShellBarData?) -> Bool {
+        guard let previous,
+              previous.layoutWindowTargets != layoutWindowTargets || previous.visibleContainers != visibleContainers
+        else { return true }
+        var view = previous
+        view.layoutWindowTargets = layoutWindowTargets
+        view.visibleContainers = visibleContainers
+        return view != self
+    }
 
     func write(to writer: inout ShellValueWriter) {
-        writer.map(layout == nil ? 8 : 9)
+        writer.map(8 + (layout == nil ? 0 : 1) + (workspacesRoom == nil ? 0 : 1))
         writer.key("drag")
         if let drag {
             drag.write(to: &writer)
@@ -174,6 +189,10 @@ struct ShellBarData: Equatable, Sendable {
         if let layout {
             writer.key("layout")
             writer.string(layout.rawValue)
+        }
+        if let workspacesRoom {
+            writer.key("workspacesRoom")
+            writer.number(workspacesRoom)
         }
         writer.key("style")
         (barEnabled ? style : nil).map { $0.write(to: &writer) } ?? writer.null()
@@ -218,7 +237,7 @@ struct ShellBarData: Equatable, Sendable {
     private static func write(_ items: [ShellBarItem], to writer: inout ShellValueWriter) {
         writer.array(items.count)
         for item in items {
-            writer.map(10)
+            writer.map(item.column == nil ? 10 : 12)
             writer.key("id")
             writer.string(item.id)
             writer.key("bundle")
@@ -237,6 +256,12 @@ struct ShellBarData: Equatable, Sendable {
             writer.string(item.badge)
             writer.key("floating")
             writer.bool(item.floating)
+            if let column = item.column {
+                writer.key("column")
+                writer.number(Double(column.index))
+                writer.key("activeTab")
+                writer.bool(column.isActiveTab)
+            }
             writer.key("windows")
             writer.array(item.windows.count)
             for window in item.windows {

@@ -11,6 +11,22 @@ enum ActiveLayoutKind: String, Equatable {
     var usesGroupedTiles: Bool { self == .dwindle || self == .tabbed }
 }
 
+enum NiriMemberOrder {
+    static func screenOrder<Members: BidirectionalCollection>(
+        _ members: consuming Members
+    ) -> ReversedCollection<Members> {
+        members.reversed()
+    }
+
+    static func storageInsertPosition(for position: InsertPosition) -> InsertPosition {
+        switch position {
+        case .before: .after
+        case .after: .before
+        case .swap: .swap
+        }
+    }
+}
+
 struct LayoutTopology: Equatable {
     struct Tile: Equatable {
         let nodeId: NodeId
@@ -18,8 +34,30 @@ struct LayoutTopology: Equatable {
         let isFullscreen: Bool
     }
 
-    struct Column: Equatable {
-        let tiles: [Tile]
+    enum Column: Equatable, RandomAccessCollection {
+        case single(Tile)
+        case group(ContiguousArray<Tile>)
+
+        var startIndex: Int {
+            0
+        }
+
+        var endIndex: Int {
+            switch self {
+            case .single: 1
+            case let .group(tiles): tiles.count
+            }
+        }
+
+        subscript(index: Int) -> Tile {
+            switch self {
+            case let .single(tile):
+                precondition(index == startIndex)
+                return tile
+            case let .group(tiles):
+                return tiles[index]
+            }
+        }
     }
 
     var columns: [Column] = []
@@ -33,13 +71,13 @@ extension LayoutTopology {
 
     func containsNiriWindow(_ token: WindowToken) -> Bool {
         columns.contains { column in
-            column.tiles.contains { $0.token == token }
+            column.contains { $0.token == token }
         }
     }
 
     func token(for nodeId: NodeId) -> WindowToken? {
         for column in columns {
-            if let tile = column.tiles.first(where: { $0.nodeId == nodeId }) {
+            if let tile = column.first(where: { $0.nodeId == nodeId }) {
                 return tile.token
             }
         }
@@ -51,19 +89,28 @@ extension LayoutTopology {
             return true
         }
         return columns.contains { column in
-            column.tiles.contains { $0.token == token && $0.isFullscreen }
+            column.contains { $0.token == token && $0.isFullscreen }
         }
     }
 }
 
 extension NiriLayoutEngine {
     func topologyColumns(in workspaceId: WorkspaceDescriptor.ID) -> [LayoutTopology.Column] {
-        columns(in: workspaceId).map { column in
-            LayoutTopology.Column(
-                tiles: column.windowNodes.map {
-                    LayoutTopology.Tile(nodeId: $0.id, token: $0.token, isFullscreen: $0.isFullscreen)
-                }
-            )
+        let columns = columns(in: workspaceId)
+        return columns.indices.map { index in
+            let nodes = columns[index].windowNodes
+            let members = nodes.span
+            if members.count == 1 { return .single(Self.topologyTile(members[0])) }
+            var tiles = ContiguousArray<LayoutTopology.Tile>()
+            tiles.reserveCapacity(members.count)
+            for offset in 0 ..< members.count {
+                tiles.append(Self.topologyTile(members[offset]))
+            }
+            return .group(tiles)
         }
+    }
+
+    private static func topologyTile(_ node: NiriWindow) -> LayoutTopology.Tile {
+        LayoutTopology.Tile(nodeId: node.id, token: node.token, isFullscreen: node.isFullscreen)
     }
 }

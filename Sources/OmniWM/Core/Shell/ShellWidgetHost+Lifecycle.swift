@@ -8,7 +8,7 @@ import OmniWMScriptHost
 
 extension ShellWidgetHost {
     func start() {
-        guard !started else { return }
+        guard !started, !configurationCoordinator.packageAdmissionHeld else { return }
         do {
             try SettingsFileAccess.ensureDirectoryExists(at: widgetsDirectory)
         } catch {
@@ -20,7 +20,9 @@ extension ShellWidgetHost {
         joinTraceCapture()
         installAuthoringFiles()
         configProblems = []
-        config = ShellConfig.resolve(shellDirectory: shellDirectory, problems: &configProblems)
+        failedConfigHelpers = []
+        var inputs = ShellConfig.SourceFiles(versions: [:])
+        config = ShellConfig.resolve(shellDirectory: shellDirectory, problems: &configProblems, inputs: &inputs)
         onConfigChange?(config)
         refreshPalettes()
         resources.shaders.onChange = { [weak self] in
@@ -41,11 +43,12 @@ extension ShellWidgetHost {
             self?.receive(batch)
         }
         observation = ShellDirectoryObservation(watchLinks: true) { [weak self] in
-            self?.rescan()
+            guard let self, !configurationCoordinator.packageAdmissionHeld else { return }
+            onSourceFilesChanged?()
+            rescan()
         }
         observeSystem()
-        rescan()
-        updateWallpaperPalette()
+        rescan(reusing: inputs.versions)
     }
 
     private func observeSystem() {
@@ -57,17 +60,6 @@ extension ShellWidgetHost {
             Task { @MainActor [weak self] in
                 self?.shadersChanged()
             }
-        }
-        displaySleepObservers = [
-            (NSWorkspace.screensDidSleepNotification, true),
-            (NSWorkspace.screensDidWakeNotification, false)
-        ].map { name, asleep in
-            NSWorkspace.shared.notificationCenter
-                .addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated {
-                        self?.setDisplaysAsleep(asleep)
-                    }
-                }
         }
         systemColorsObserver = NotificationCenter.default.addObserver(
             forName: NSColor.systemColorsDidChangeNotification,
@@ -88,11 +80,9 @@ extension ShellWidgetHost {
         resources.ambientPlayer.stop()
         feed?.stop()
         feed = nil
-        latestData.publish(ShellWidgetData())
+        latestData.reset()
         observation?.cancel()
         observation = nil
-        wallpaperPalette?.stop()
-        wallpaperPalette = nil
         if let systemColorsObserver {
             NotificationCenter.default.removeObserver(systemColorsObserver)
             self.systemColorsObserver = nil
@@ -101,8 +91,6 @@ extension ShellWidgetHost {
             NotificationCenter.default.removeObserver(powerStateObserver)
             self.powerStateObserver = nil
         }
-        displaySleepObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
-        displaySleepObservers = []
         displaysAsleep = false
         outbox = nil
         closePopout()
@@ -126,34 +114,22 @@ extension ShellWidgetHost {
         desiredIslands = []
         islandData = [:]
         widgets.removeAll()
-        publishTitleDemand(false)
+        linkApprovals = []
+        publishHostDemands(0)
+        publishStatusItemsDemand()
         publishToggleNames()
         bars = [:]
+        hasBarComponentPackages = false
         placedSlots = [:]
-        networkApprovals = [:]
-        providerApprovals = [:]
+        clearPermissionApprovals()
     }
 
-    func updateWallpaperPalette() {
-        guard config.themeName == ShellWallpaperPalette.themeName else {
-            wallpaperPalette?.stop()
-            wallpaperPalette = nil
-            return
-        }
-        if let wallpaperPalette {
-            wallpaperPalette.setScheme(config.wallpaperScheme)
-            return
-        }
-        let writer = ShellWallpaperPaletteWriter(
-            destination: shellDirectory.appendingPathComponent("themes/\(ShellWallpaperPalette.themeName).toml"),
-            scheme: config.wallpaperScheme
-        ) { [weak self] problem in
-            guard let self, !configProblems.contains(problem) else { return }
-            ShellConfig.report(problem, &configProblems)
-            publishToggleNames()
-        }
-        wallpaperPalette = writer
-        writer.start()
+    private func clearPermissionApprovals() {
+        networkApprovals = [:]
+        hiddenBarMenuProgramKeys = []
+        hiddenBarMenuHosts = []
+        hiddenBarMenuNetworkSubject = nil
+        providerApprovals = [:]
     }
 
     func setBarColors(accent: SettingsColor?, foreground: SettingsColor?) {
@@ -220,19 +196,31 @@ extension ShellWidgetHost {
         }
     }
 
-    func rescan(reloadConfiguration: Bool = true) {
-        guard started else { return }
-        let (found, directories) = discoverPackages()
+    func rescan(
+        reloadConfiguration: Bool = true, reusing inputs: SettingsFileVersions? = nil,
+        barSnapshot: [ShellBarKey: ShellBarData]? = nil
+    ) {
+        guard started, outbox != nil, !configurationCoordinator.packageAdmissionHeld else { return }
+        let (packages, directories) = discoverPackages()
+        hasBarComponentPackages = packages.values.contains { $0.lastPathComponent == ShellComponentCatalog.sourceName }
+        let barSnapshot = packages.isEmpty ? [:] : barSnapshot ?? barData()
+        let found = if barSnapshot.isEmpty, hasBarComponentPackages {
+            packages.filter { $0.value.lastPathComponent != ShellComponentCatalog.sourceName }
+        } else {
+            packages
+        }
         syncDiscoveredPackages(found)
-        updateBars()
+        syncBars(barSnapshot)
         for (name, sourceURL) in found {
             guard let state = widgets[name] else { continue }
             place(state)
             let fingerprint = fingerprint(of: sourceURL)
             if fingerprint != state.fingerprint {
                 state.fingerprint = fingerprint
-                if name == config.island?.root, state.package != nil, state.loadingPackage == nil {
-                    syncComponents()
+                if state.isBarComponent || name == config.island?.root,
+                   state.package != nil, state.loadingPackage == nil
+                {
+                    syncComponents(of: state)
                 } else {
                     load(state)
                 }
@@ -248,7 +236,7 @@ extension ShellWidgetHost {
         }
         shadersChanged(includingAssets: false)
         refreshSlots()
-        if reloadConfiguration { reloadConfig() }
+        if reloadConfiguration, inputs?.isCurrent != true { reloadConfig() }
         refreshConfigurationCatalog()
         publishToggleNames()
     }
@@ -284,7 +272,10 @@ extension ShellWidgetHost {
     }
 
     func watchFiles() {
-        let paths = watchedPaths + resources.shaders.files + resources.images.files + configurationMetadataPaths
+        var paths = watchedPaths + resources.shaders.files + resources.images.files + configurationMetadataPaths
+        if !config.helperFiles.isEmpty || !failedConfigHelpers.isEmpty {
+            paths += ShellConfigurationInputs.helperPaths(config.helperFiles.union(failedConfigHelpers))
+        }
         observation?.sync(paths: paths, recursivePaths: paths)
     }
 
@@ -336,13 +327,12 @@ extension ShellWidgetHost {
             )) ?? []
             return [
                 directory,
-                directory.appendingPathComponent("shell.toml"),
+                directory.appendingPathComponent("shell.luau"),
                 directory.appendingPathComponent("widgets", isDirectory: true),
                 directory.appendingPathComponent("shaders", isDirectory: true),
                 directory.appendingPathComponent("fonts", isDirectory: true),
-                directory.appendingPathComponent(ShellStrings.folder, isDirectory: true),
                 themes
-            ] + files.filter { $0.pathExtension == "toml" }
+            ] + files.filter { $0.pathExtension == "luau" }
         }
     }
 
@@ -360,13 +350,13 @@ extension ShellWidgetHost {
                 }
             }
         }
-        for name in config.leading + config.center + config.trailing
-            + [config.hiddenBarWidget, config.systemStatsWidget, allowsIsland ? config.island?.root : nil].compactMap(\.self)
-            + drawers.flatMap(\.widgets) where packages[name] == nil
-        {
-            packages[name] = config.widget(name) ?? ShellConfig.bundledWidget(name)
+        let references = allowsIsland ? config.widgetReferences
+            : config.leading + config.center + config.trailing
+            + [config.hiddenBarWidget, config.systemStatsWidget].compactMap(\.self) + drawers.flatMap(\.widgets)
+        for name in references where packages[name] == nil {
+            packages[name] = config.resolvedWidget(name)
             if packages[name] == nil, reportedMissing.insert(name).inserted {
-                Log.shell.error("shell.toml names a widget \(name) that is not in any widgets folder")
+                Log.shell.error("shell.luau names a widget \(name) that is not in any widgets folder")
             }
         }
         for (name, trip) in trips {
@@ -390,10 +380,11 @@ extension ShellWidgetHost {
         if widgets.isEmpty {
             feed?.stop()
             feed = nil
-            latestData.publish(ShellWidgetData())
+            latestData.reset()
         } else if feed == nil {
             let feed = ShellDataFeed(
                 permissions: permissions,
+                stats: resources.stats,
                 appVolumes: resources.appVolumes,
                 media: resources.media,
                 calendar: resources.calendar,
@@ -423,11 +414,13 @@ extension ShellWidgetHost {
         self.locked = locked
         feed?.setPaused(isPaused)
         pauseBarShaders()
+        publishStatusItemsDemand()
     }
 
-    private func setDisplaysAsleep(_ asleep: Bool) {
+    func setDisplaysAsleep(_ asleep: Bool) {
         displaysAsleep = asleep
         feed?.setPaused(isPaused)
         pauseBarShaders()
+        publishStatusItemsDemand()
     }
 }

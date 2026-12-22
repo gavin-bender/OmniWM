@@ -54,15 +54,15 @@ extension NiriLayoutHandler {
         return outcome
     }
 
-    private func performWindowMove(
+    func performWindowMove(
         in ctx: NiriOperationContext,
         direction: Direction,
-        state: inout ViewportState
+        state: inout ViewportState,
+        explicitTransfer: Bool = false
     ) -> NiriStructuralMutation? {
-        let allowEdgeWrap = !ctx.controller.settings.focus.moveCrossesMonitorAtEdge
-        let stacksIntoColumn = ctx.controller.settings.niri.moveWindowStacksIntoColumn
+        let allowEdgeWrap = !explicitTransfer && !ctx.controller.settings.focus.moveCrossesMonitorAtEdge
+        let stacksIntoColumn = explicitTransfer || ctx.controller.settings.niri.moveWindowStacksIntoColumn
         let movesAcrossContainers = direction.primaryStep(for: ctx.orientation) != nil
-        let usesPredictedAnimation = ctx.orientation == .vertical || !movesAcrossContainers
         if !stacksIntoColumn, movesAcrossContainers,
            let column = ctx.engine.findColumn(containing: ctx.windowNode, in: ctx.wsId),
            ctx.engine.projectedWindows(in: column, workspaceId: ctx.wsId).count == 1,
@@ -78,36 +78,36 @@ extension NiriLayoutHandler {
             }
             return NiriStructuralMutation(operation: .columnMoved)
         }
-        let oldFrames = usesPredictedAnimation
-            ? ctx.engine.captureWindowFrames(in: ctx.wsId)
-            : [:]
-        let motion = ctx.orientation == .vertical && movesAcrossContainers
-            ? MotionSnapshot.disabled
-            : ctx.motion
-        guard ctx.engine.moveWindow(
+        let oldFrames = movesAcrossContainers
+            ? ctx.captureTransferFrames()
+            : ctx.engine.captureWindowFrames(in: ctx.wsId)
+        var context = ctx.interactionContext(motion: ctx.motion)
+        context.predictsVerticalTransfer = movesAcrossContainers && ctx.orientation == .vertical
+        switch ctx.engine.moveWindow(
             ctx.windowNode,
             direction: direction,
-            context: ctx.interactionContext(motion: motion),
+            context: context,
             state: &state,
             allowEdgeWrap: allowEdgeWrap
-        ) else {
+        ) {
+        case .changed:
+            break
+        case let .lacksRoom(neighbor):
+            return swapColumn(withColumnAt: neighbor, in: ctx, state: &state)
+        case .unchanged:
             return nil
         }
 
-        if usesPredictedAnimation {
-            ctx.preparePredictedAnimation(
-                state: state,
-                oldFrames: oldFrames,
-                yContainmentFrame: ctx.orientation == .vertical
-                    ? ctx.monitor.frame
-                    : nil
+        let yContainmentFrame = ctx.orientation == .vertical ? ctx.monitor.frame : nil
+        if !movesAcrossContainers {
+            return NiriStructuralMutation(
+                operation: .windowMovedInColumn(token: ctx.windowNode.token),
+                stackSwap: (oldFrames, yContainmentFrame)
             )
         }
-        return NiriStructuralMutation(
-            operation: movesAcrossContainers
-                ? .windowConsumedOrExpelled(token: ctx.windowNode.token)
-                : .windowMovedInColumn(token: ctx.windowNode.token)
-        )
+
+        ctx.prepareTransferAnimation(state: state, oldFrames: oldFrames)
+        return NiriStructuralMutation(operation: .windowConsumedOrExpelled(token: ctx.windowNode.token))
     }
 
     private func adjacentColumnIsTabbed(
@@ -139,7 +139,7 @@ extension NiriLayoutHandler {
     ) -> StructuralMutationOutcome {
         guard let step = direction.secondaryStep(for: .horizontal) else { return .unchanged }
         var edgeOutcome = WindowMoveOutcome.blocked
-        let outcome = performStructuralMutation(handle: handle) { ctx, state in
+        let outcome = performStructuralMutation(handle: handle) { ctx, _ in
             edgeOutcome = windowMoveOutcomeAtEdge(
                 for: ctx.windowNode,
                 direction: direction,
@@ -155,12 +155,9 @@ extension NiriLayoutHandler {
             ) else {
                 return nil
             }
-            ctx.preparePredictedAnimation(
-                state: state,
-                oldFrames: oldFrames
-            )
             return NiriStructuralMutation(
-                operation: .windowMovedInColumn(token: ctx.windowNode.token)
+                operation: .windowMovedInColumn(token: ctx.windowNode.token),
+                stackSwap: (oldFrames, nil)
             )
         }
 
@@ -170,9 +167,13 @@ extension NiriLayoutHandler {
         return outcome
     }
 
-    func moveWindowOrToAdjacentWorkspace(direction: Direction) {
+    func moveWindowOrToAdjacentWorkspace(
+        direction: Direction,
+        widening changeStart: inout NiriLayoutChangeStart?
+    ) {
         guard direction == .down || direction == .up else { return }
         guard moveWindowWithinContainer(direction: direction) == .atWorkspaceEdge else { return }
+        changeStart = coveringEveryNiriWorkspace(changeStart)
         controller?.workspaceNavigationHandler.moveWindowToAdjacentWorkspace(direction: direction)
     }
 

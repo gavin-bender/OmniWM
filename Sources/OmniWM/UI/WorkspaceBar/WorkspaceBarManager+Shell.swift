@@ -57,18 +57,22 @@ extension WorkspaceBarManager {
     }
 
     func shellConfigurationSaved(_ config: ShellConfig) {
+        guard !shellConfiguration.packageAdmissionHeld else { return }
         controller?.desktopThemes.configurationChanged(config)
         if let shellHost {
             shellHost.applyConfig(config, problems: shellConfiguration.configProblems)
         } else {
             applyShellProfile(config)
             commandPaletteConfigCache = nil
+            updateShellTheme(config, needed: usesShellThemeWithoutHost)
             controller?.appThemeShellIsOff(
                 theme: { [weak self] in self?.appThemeFallbackTheme() ?? .native },
                 refresh: true
             )
         }
-        controller?.commandPaletteController.prewarmShell(from: self)
+        if shellHost != nil || commandPaletteResources != nil {
+            controller?.commandPaletteController.prewarmShell(from: self)
+        }
     }
 
     func toggleShellSystemStats(preferring monitors: [Monitor]) -> Bool {
@@ -101,12 +105,19 @@ extension WorkspaceBarManager {
         lastIslands = []
         notificationBadges.onLabelsChange = nil
         host?.stop()
+        if let host {
+            updateShellTheme(host.config, needed: usesShellThemeWithoutHost)
+        }
         controller?.appThemeShellIsOff { [weak self] in self?.appThemeFallbackTheme() ?? .native }
         setShellBadgeDemand(false)
+        stopStatusItems()
         controller?.mouseEventHandler.reconcileMouseMoveSubscription()
     }
 
     func flushShellForQuit() async {
+        isQuittingShell = true
+        shellConfiguration.stopObserving(for: .shellTheme)
+        stopWallpaperPalette()
         shellHost?.stop()
         await shellConfiguration.flush()
         await ShellWidgetHost.flushRetiredWork()
@@ -147,19 +158,39 @@ extension WorkspaceBarManager {
         let host = makeShellHost(configDirectory: configDirectory)
         observeShellHost(host)
         shellHost = host
+        host.onSourceFilesChanged = { [weak self, weak settings] in
+            guard let settings else { return }
+            self?.refreshShellPermissionStyleReceipts(settings.shellPermissions)
+        }
         host.onBadgesDemandChange = { [weak self] in self?.setShellBadgeDemand($0) }
         host.onBadgeRefresh = { [weak self] in self?.notificationBadges.readNow() }
+        configureStatusItemBridge(for: host)
+        host.onBarWindowLayoutDemandChange = { [weak self] demanded in
+            guard let controller = self?.controller else { return }
+            controller.barWindowLayoutDemanded = demanded
+            controller.surfaceReconciler.noteBordersAndBarsChanged()
+        }
+        host.onVisibleContainersDemandChange = { [weak self] demanded in
+            guard let controller = self?.controller else { return }
+            controller.visibleContainersDemanded = demanded
+            controller.surfaceReconciler.noteBordersAndBarsChanged()
+        }
         notificationBadges.onLabelsChange = { [weak self] in
             guard let self else { return }
             if notificationBadges.mode != .off { shellHost?.updateBars() }
             publishShellBadges()
         }
+        host.onFlexCommand = { [weak self] name in
+            self?.controller?.enqueueWidgetFlexCommand(name) ?? .unavailable
+        }
         host.setBarColors(accent: settings.workspaceBar.accentColor, foreground: settings.workspaceBar.textColor)
         host.onPaletteChange = { [weak self] theme in
             self?.controller?.appThemePaletteDidChange(theme)
         }
+        host.desktopPrompts = shellPermissionPrompts
         shellPermissionPrompts?.observe(host)
         setShellLocked(controller?.isLockScreenActive == true)
+        host.setDisplaysAsleep(controller?.displaysAsleep == true)
         host.start()
         controller?.commandPaletteController.prewarmShell(from: self)
     }
@@ -169,6 +200,7 @@ extension WorkspaceBarManager {
             configDirectory: configDirectory,
             configurationCoordinator: shellConfiguration,
             resources: makeShellResources(),
+            desktopPresentations: shellDesktopPresentations,
             focusPolicyEngine: controller?.focusPolicyEngine,
             sessionToken: shellSessionToken,
             permissions: shellPermissions,
@@ -212,6 +244,9 @@ extension WorkspaceBarManager {
             appVolumes: controller?.appVolumeMixer,
             media: controller?.mediaController,
             calendar: controller?.calendarController,
+            notifications: ShellNotificationsController(menuBarAccess: { [weak self] active in
+                self?.menuBarHold?.setMenuAccess(active, for: .notifications) ?? false
+            }),
             windowIcon: { [weak self] id in self?.browserFavicons.images[id] ?? self?.shellItemIcons[id] },
             iconOverride: { [weak self] bundleId in
                 self?.controller?.workspaceBarIconResolver.image(for: bundleId)
@@ -256,6 +291,8 @@ extension WorkspaceBarManager {
         host.onConfigChange = { [weak self] config in
             self?.shellConfiguration.adopt(config)
             self?.controller?.desktopThemes.configurationChanged(config)
+            self?.statusItemBridge?.updateTargets(from: config)
+            self?.updateShellTheme(config)
             NotificationCenter.default.post(name: .shellConfigDidChange, object: nil)
             self?.applyShellProfile(config)
             self?.applyIslands(self?.lastIslands ?? [])
@@ -267,29 +304,12 @@ extension WorkspaceBarManager {
         }
     }
 
-    static func presentReplacedShellDefaults(_ backups: [URL]) {
-        Log.shell.notice("Replaced edited default shell files; kept \(backups.map(\.lastPathComponent))")
-        Task { @MainActor in
-            let alert = NSAlert()
-            alert.messageText = String(localized: "OmniWM updated its default shell files")
-            alert.informativeText = String(localized:
-                "Files you had edited in the shell’s default folder were replaced. Your versions are kept next to them with “.edited” in their names."
-            )
-            alert.addButton(withTitle: String(localized: "Show in Finder"))
-            alert.addButton(withTitle: String(localized: "OK"))
-            if alert.runModal() == .alertFirstButtonReturn {
-                NSWorkspace.shared.activateFileViewerSelecting(backups)
-            }
-        }
-    }
-
     func updateShellPermissions(_ settings: SettingsStore, reloadingManagedPolicy: Bool = false) {
         guard shellPermissions.update(
-            decisions: settings.shellPermissions.decisions,
+            decisions: settings.shellPermissions.effectiveDecisions,
             managed: reloadingManagedPolicy ? ShellManagedPolicy.current() : nil
         ) else { return }
-        shellHost?.permissionsChanged()
-        controller?.shellAppWindowManager.permissionsChanged()
+        refreshShellPermissionConsumers()
     }
 
     func shellPermissionTitle(of principal: ShellWidgetPrincipal) -> String? {
@@ -330,10 +350,14 @@ extension WorkspaceBarManager {
                 let id = ShellBarData.id(item.id, shellSessionToken)
                 browsers[id] = .init(reference: reference, title: window.title)
             }
+            var style = ShellBarStyle(
+                resolved, settings: settings, snapshot: bar.snapshot, menuBarHidden: menuBarHiddenByShellBars
+            )
+            style.dark = usesDarkPalette(resolved, on: bar.monitor)
             var data = ShellBarData(
                 monitor: bar.monitor,
                 snapshot: bar.snapshot,
-                style: ShellBarStyle(resolved, settings: settings, snapshot: bar.snapshot),
+                style: style,
                 sessionToken: shellSessionToken,
                 badges: notificationBadges,
                 icons: &icons
@@ -341,6 +365,9 @@ extension WorkspaceBarManager {
             data.drag = ShellBarDrag(shellDrag, snapshot: bar.snapshot, sessionToken: shellSessionToken)
             if showsLayout, let workspaceId = controller.workspaceManager.visibleWorkspaceId(on: bar.monitor.id) {
                 data.layout = controller.workspaceManager.activeLayoutKind(for: workspaceId)
+            }
+            if controller.visibleContainersDemanded {
+                data.visibleContainers = controller.settings.niri.visibleContainerCountUntracked(for: bar.monitor)
             }
             let geometry = WorkspaceBarGeometry.resolve(monitor: bar.monitor, resolved: resolved, isVisible: true)
             let islands: [WorkspaceBarIslandSlice] = WorkspaceBarInstance.splits(
@@ -354,6 +381,9 @@ extension WorkspaceBarManager {
                 if island != .active {
                     compactScratchpads(in: &data, slice: island, bar: bar, geometry: geometry, resolved: resolved)
                 }
+                data.workspacesRoom = island == .all
+                    ? workspacesRoom(for: bar, geometry: geometry, resolved: resolved)
+                    : nil
                 result[ShellBarKey(monitor: bar.monitor.id, island: island)] = data
             }
         }
@@ -387,24 +417,29 @@ extension WorkspaceBarManager {
         shellCompactedScratchpads[bar.monitor.id] = compact
     }
 
-    static func compactScratchpads(
-        _ snapshot: WorkspaceBarSnapshot,
-        beside slots: [WorkspaceBarShellWidget],
-        availableWidth: CGFloat,
-        icons: Int
-    ) -> Set<Int> {
-        let others = slots.filter { $0.id != ShellConfig.bundledScratchpads }
-        let presented = WorkspaceBarScratchpadLayout.compactedItems(
-            snapshot.scratchpads,
-            widthBudget: .init(
-                availableWidth: availableWidth,
-                baseWidth: 8 + others.reduce(0) { $0 + $1.size.width } + CGFloat(max(0, others.count - 1)) * 8
-            ),
-            barHeight: snapshot.barHeight,
-            icons: icons,
-            hasAdjacentContent: !others.isEmpty
+    private func workspacesRoom(
+        for bar: DesiredBarSurface,
+        geometry: WorkspaceBarGeometry,
+        resolved: ResolvedBarSettings
+    ) -> Double? {
+        guard !bar.snapshot.orientation.isVertical, let shellHost else { return nil }
+        let frame = geometry.frame(fittingLength: 0, monitor: bar.monitor, resolved: resolved)
+        guard let zones = geometry.zones(frame: frame, monitor: bar.monitor, resolved: resolved) else { return nil }
+        let compact = shellCompactedScratchpads[bar.monitor.id]
+        return Self.workspacesRoom(
+            beside: shellHost.slots(for: bar.monitor.id).filter { $0.island == .all },
+            length: frame.width,
+            zones: zones,
+            scratchpads: compact.map { compact in
+                WorkspaceBarScratchpadLayout.estimatedWidth(
+                    of: bar.snapshot.scratchpads.map {
+                        $0.presented(as: compact.contains($0.index) ? .compact : .expanded)
+                    },
+                    barHeight: bar.snapshot.barHeight,
+                    icons: shellHost.config.scratchpadIcons
+                )
+            }
         )
-        return Set(presented.filter { $0.presentation == .compact }.map(\.index))
     }
 
     enum ShellBarClick: Equatable {
@@ -428,8 +463,15 @@ extension WorkspaceBarManager {
         if shellHost != nil {
             service.setTheme(appTheme())
         } else {
+            updateShellTheme(commandPaletteConfig)
             service.setFallbackTheme { [weak self] in self?.appThemeFallbackTheme() ?? .native }
         }
+    }
+
+    func stopShellThemeObservationIfUnused() {
+        guard shellHost == nil, !usesShellThemeWithoutHost else { return }
+        shellConfiguration.stopObserving(for: .shellTheme)
+        stopWallpaperPalette()
     }
 
     func appThemeFallbackTheme() -> ShellTheme {
@@ -438,5 +480,54 @@ extension WorkspaceBarManager {
             accent: controller?.settings.workspaceBar.accentColor,
             foreground: controller?.settings.workspaceBar.textColor
         )
+    }
+
+    func updateShellTheme(_ config: ShellConfig, needed: Bool = true) {
+        guard !isQuittingShell else { return }
+        if needed, shellHost == nil {
+            shellConfiguration.startObserving(for: .shellTheme)
+        } else {
+            shellConfiguration.stopObserving(for: .shellTheme)
+        }
+        guard needed, config.themeName == ShellWallpaperPalette.themeName else {
+            stopWallpaperPalette()
+            return
+        }
+        if let wallpaperPalette {
+            wallpaperPalette.setScheme(config.wallpaperScheme)
+            return
+        }
+        let destination = shellConfiguration.shellDirectory
+            .appendingPathComponent("themes/\(ShellWallpaperPalette.themeName).luau")
+        let writer = makeWallpaperPalette(destination, config.wallpaperScheme) { [weak self] problem in
+            guard let self else { return }
+            if let shellHost {
+                guard !shellHost.configProblems.contains(problem) else { return }
+                ShellConfig.report(problem, &shellHost.configProblems)
+                shellHost.publishToggleNames()
+            } else {
+                Log.shell.error(problem)
+            }
+        }
+        writer.onWrite = { [weak self] in
+            guard let self else { return }
+            if let shellHost {
+                shellHost.reloadConfig()
+            } else {
+                shellConfiguration.requestRefresh()
+            }
+        }
+        wallpaperPalette = writer
+        writer.start()
+    }
+
+    private var usesShellThemeWithoutHost: Bool {
+        commandPaletteResources != nil || controller?.appThemeService != nil
+    }
+
+    private func stopWallpaperPalette() {
+        wallpaperPalette?.onWrite = nil
+        wallpaperPalette?.stop()
+        wallpaperPalette = nil
     }
 }

@@ -4,6 +4,7 @@
 import ApplicationServices
 import Foundation
 @testable import OmniWM
+import OmniWMAutomation
 import OmniWMIPC
 import XCTest
 
@@ -63,9 +64,9 @@ final class WorkspaceSlotNavigationTests: XCTestCase {
     func testWorkspaceCommandRoutesTransferFocusAfterMouseWarp() throws {
         let routes: [(String, (Fixture) -> ExternalCommandResult)] = [
             ("shortcut", { $0.controller.commandHandler.performCommand(.workspace(.switchTo(1))) }),
-            ("numeric IPC", { $0.router.handle(IPCCommandRequest.workspace(.switchTo(workspaceNumber: 2))) }),
-            ("anywhere IPC", { $0.router.handle(IPCCommandRequest.workspace(.switchAnywhere(workspaceNumber: 2))) }),
-            ("slot IPC", { $0.router.handle(IPCCommandRequest.workspace(.switchSlot(slotNumber: 1))) }),
+            ("numeric IPC", { $0.router.handle(IPCCommandRequest(.workspace(.switchTo(workspaceNumber: 2)))) }),
+            ("anywhere IPC", { $0.router.handle(IPCCommandRequest(.workspace(.switchAnywhere(workspaceNumber: 2)))) }),
+            ("slot IPC", { $0.router.handle(IPCCommandRequest(.workspace(.switchSlot(slotNumber: 1)))) }),
             ("raw name IPC", { $0.router.handle(IPCWorkspaceRequest.focusName(target: .rawID("2"))) }),
             (
                 "display name IPC",
@@ -91,6 +92,38 @@ final class WorkspaceSlotNavigationTests: XCTestCase {
 
             try assertBrowserFocused(scenario, focusedWindowIds: focusedWindowIds, in: fixture)
         }
+    }
+
+    func testWorkspaceSwitchToOtherDisplayKeepsAutoHidingScratchpadOpen() throws {
+        let fixture = try makeFixture()
+        defer { resetWarpState(in: fixture) }
+        let controller = fixture.controller
+        let manager = fixture.manager
+        controller.settings.scratchpadAutoHide = true
+        let browser = addFocusedWindow(to: fixture.workspace2, in: fixture, pid: 473_002, windowId: 12)
+        let pid: pid_t = 473_003
+        let windowId = 13
+        let member = manager.addWindow(
+            AXWindowRef(element: AXUIElementCreateApplication(pid), windowId: windowId),
+            pid: pid, windowId: windowId, to: fixture.workspace1, mode: .floating
+        )
+        XCTAssertTrue(manager.setScratchpadMembership(member, to: 1))
+        XCTAssertTrue(manager.setRevealedScratchpad(1))
+        XCTAssertTrue(manager.setManagedFocus(member, in: fixture.workspace1, onMonitor: fixture.monitorA.id))
+        controller.layoutRefreshController.resetState()
+        blockLayoutRefresh(in: fixture, for: fixture.workspace1)
+        controller.focusWorkspaceFromBar(id: fixture.workspace2)
+        try runPendingPostLayoutActions(in: fixture)
+        let request = try XCTUnwrap(controller.intentLedger.activeManagedRequest)
+        XCTAssertEqual(request.token, browser)
+        controller.axEventHandler.handleManagedAppActivation(
+            entry: try XCTUnwrap(manager.entry(for: browser)),
+            isWorkspaceActive: true, appFullscreen: false, activeRequestId: request.requestId
+        )
+        XCTAssertEqual(manager.nativeManagedFocusToken, browser)
+        XCTAssertEqual(manager.revealedScratchpadIndex(), 1)
+        XCTAssertEqual(manager.workspace(for: member), fixture.workspace1)
+        XCTAssertNil(manager.hiddenState(for: member))
     }
 
     func testWorkspaceSlotShortcutTransfersFocusAfterMouseWarp() throws {
@@ -178,29 +211,53 @@ final class WorkspaceSlotNavigationTests: XCTestCase {
         XCTAssertEqual(fixture.manager.activeWorkspace(on: fixture.monitorA.id)?.id, fixture.workspace3)
     }
 
+    func testScriptBindsMonitorLocalSlotAndWorkspaceIDIndependently() async throws {
+        let fixture = try makeFixture()
+        defer { fixture.controller.layoutRefreshController.resetState() }
+        let workspaceNumber = try XCTUnwrap(fixture.manager.descriptor(for: fixture.workspace2)?.name)
+        let source = """
+        local wm = omniwm
+        wm.keymap.set("Control+Option+S", wm.cmd.switchWorkspace("slot", "\(workspaceNumber)"))
+        wm.keymap.set("Control+Option+W", wm.cmd.switchWorkspace("\(workspaceNumber)"))
+        """
+        let result = try await ConfigScriptLoader().evaluate(
+            Data(source.utf8), hyperMask: fixture.controller.settings.hyperKeyModifiers.carbonMask
+        )
+        let commands = result.bindings.map(\.command)
+        let number = try XCTUnwrap(Int(workspaceNumber))
+        XCTAssertEqual(commands, [.workspace(.switchSlot(number)), .workspace(.switchTo(number - 1))])
+        let slot = try XCTUnwrap(commands.first)
+        let named = try XCTUnwrap(commands.last)
+        XCTAssertEqual(fixture.controller.commandHandler.performCommand(slot), .executed)
+        XCTAssertEqual(fixture.controller.activeWorkspace()?.id, fixture.workspace3)
+        XCTAssertEqual(fixture.controller.commandHandler.performCommand(named), .executed)
+        XCTAssertEqual(fixture.controller.activeWorkspace()?.id, fixture.workspace2)
+        XCTAssertEqual(fixture.manager.activeWorkspace(on: fixture.monitorA.id)?.id, fixture.workspace3)
+    }
+
     func testRouterDistinguishesInvalidAbsentAndUnchangedSlots() throws {
         let fixture = try makeFixture()
         defer { fixture.controller.layoutRefreshController.resetState() }
 
         XCTAssertEqual(
-            fixture.router.handle(IPCCommandRequest.workspace(.switchSlot(slotNumber: 0))),
+            fixture.router.handle(IPCCommandRequest(.workspace(.switchSlot(slotNumber: 0)))),
             .invalidArguments
         )
-        XCTAssertEqual(fixture.router.handle(IPCCommandRequest.workspace(.switchSlot(slotNumber: 9))), .notFound)
-        XCTAssertEqual(fixture.router.handle(IPCCommandRequest.workspace(.switchSlot(slotNumber: 1))), .noChange)
-        XCTAssertEqual(fixture.router.handle(IPCCommandRequest.workspace(.switchSlot(slotNumber: 2))), .executed)
+        XCTAssertEqual(fixture.router.handle(IPCCommandRequest(.workspace(.switchSlot(slotNumber: 9)))), .notFound)
+        XCTAssertEqual(fixture.router.handle(IPCCommandRequest(.workspace(.switchSlot(slotNumber: 1)))), .noChange)
+        XCTAssertEqual(fixture.router.handle(IPCCommandRequest(.workspace(.switchSlot(slotNumber: 2)))), .executed)
         XCTAssertEqual(fixture.controller.activeWorkspace()?.id, fixture.workspace3)
 
         XCTAssertEqual(
-            fixture.router.handle(IPCCommandRequest.workspace(.moveToSlot(slotNumber: 0))),
+            fixture.router.handle(IPCCommandRequest(.workspace(.moveToSlot(slotNumber: 0)))),
             .invalidArguments
         )
-        XCTAssertEqual(fixture.router.handle(IPCCommandRequest.workspace(.moveToSlot(slotNumber: 1))), .notFound)
+        XCTAssertEqual(fixture.router.handle(IPCCommandRequest(.workspace(.moveToSlot(slotNumber: 1)))), .notFound)
 
         let token = addFocusedWindow(to: fixture.workspace3, in: fixture)
-        XCTAssertEqual(fixture.router.handle(IPCCommandRequest.workspace(.moveToSlot(slotNumber: 2))), .noChange)
-        XCTAssertEqual(fixture.router.handle(IPCCommandRequest.workspace(.moveToSlot(slotNumber: 9))), .notFound)
-        XCTAssertEqual(fixture.router.handle(IPCCommandRequest.workspace(.moveToSlot(slotNumber: 1))), .executed)
+        XCTAssertEqual(fixture.router.handle(IPCCommandRequest(.workspace(.moveToSlot(slotNumber: 2)))), .noChange)
+        XCTAssertEqual(fixture.router.handle(IPCCommandRequest(.workspace(.moveToSlot(slotNumber: 9)))), .notFound)
+        XCTAssertEqual(fixture.router.handle(IPCCommandRequest(.workspace(.moveToSlot(slotNumber: 1)))), .executed)
         XCTAssertEqual(fixture.manager.workspace(for: token), fixture.workspace1)
     }
 
@@ -295,12 +352,12 @@ final class WorkspaceSlotNavigationTests: XCTestCase {
         assertNoSwitchQueued(in: fixture)
         XCTAssertFalse(fixture.navigation.switchWorkspaceSlot(1))
         assertNoSwitchQueued(in: fixture)
-        XCTAssertEqual(fixture.router.handle(IPCCommandRequest.workspace(.switchTo(workspaceNumber: 1))), .noChange)
+        XCTAssertEqual(fixture.router.handle(IPCCommandRequest(.workspace(.switchTo(workspaceNumber: 1)))), .noChange)
         assertNoSwitchQueued(in: fixture)
-        XCTAssertEqual(fixture.router.handle(IPCCommandRequest.workspace(.switchSlot(slotNumber: 1))), .noChange)
+        XCTAssertEqual(fixture.router.handle(IPCCommandRequest(.workspace(.switchSlot(slotNumber: 1)))), .noChange)
         assertNoSwitchQueued(in: fixture)
         XCTAssertEqual(
-            fixture.router.handle(IPCCommandRequest.workspace(.switchAnywhere(workspaceNumber: 1))),
+            fixture.router.handle(IPCCommandRequest(.workspace(.switchAnywhere(workspaceNumber: 1)))),
             .noChange
         )
         assertNoSwitchQueued(in: fixture)

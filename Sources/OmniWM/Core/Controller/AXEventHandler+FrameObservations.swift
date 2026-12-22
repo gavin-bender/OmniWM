@@ -5,11 +5,25 @@ import AppKit
 import Foundation
 
 extension AXEventHandler {
+    private struct ScriptFrameObservation {
+        let registrationGeneration: UInt64
+        let queryGeneration: UInt64
+        let pressGeneration: UInt64?
+    }
+
+    private enum ScriptFrameGeometry {
+        case seed(CGRect)
+        case ownChange(CGRect)
+        case externalChange(CGRect)
+    }
+
     struct FrameObservation {
         let generation: UInt64
         let hiddenState: HiddenState?
         let task: Task<Void, Never>
         var needsRequery = false
+        var pressGeneration: UInt64?
+        var scriptInvalidated = false
     }
 
     struct FrameObservations {
@@ -21,13 +35,25 @@ extension AXEventHandler {
             SkyLight.shared.queryWindowInfoOffMainConnection($0)
         }
 
+        var scriptFrameTransform: (@MainActor (CGRect) -> CGRect)?
+        var observedFrame: (@MainActor (borrowing WindowState) -> CGRect?)?
+        #if OMNIWM_SCRIPT_ARC_AUDIT
+            var ownsWindow: (@MainActor (Int) -> Bool)?
+        #endif
         var byWindowId: [UInt32: FrameObservation] = [:]
         var tabBoundarySettlements: [UInt32: Task<Void, Never>] = [:]
         var nextGeneration: UInt64 = 1
+        var parkedWindowGeometryRevision: UInt64 = 0
+        var watchesNiriReveal = false
     }
 
     func handleFrameChanged(windowId: UInt32) {
-        guard let controller, !controller.isOwnedWindow(windowNumber: Int(windowId)) else { return }
+        borderBoundsObservation.windowChanged(Int(windowId))
+        guard let controller else { return }
+        guard !ownsFrameObservationWindow(Int(windowId), controller: controller) else {
+            noteOwnedBorderFrameChanged(windowId: windowId, controller: controller)
+            return
+        }
         if controller.layoutRefreshController.workspaceSwipe.handleLiveFrameChange(windowId) {
             cancelFrameObservation(windowId: windowId)
             return
@@ -36,9 +62,13 @@ extension AXEventHandler {
         let tracked = controller.workspaceManager.withEntry(forWindowId: Int(windowId)) {
             (mode: $0.mode, hiddenState: $0.hiddenState, workspaceId: $0.workspaceId)
         }
+        if tracked?.hiddenState?.workspaceInactive == true {
+            frameObservations.parkedWindowGeometryRevision &+= 1
+        }
         if let tracked, tracked.mode == .tiling, tracked.hiddenState == nil,
            controller.niriLayoutHandler.hasScrollAnimation(for: tracked.workspaceId)
         {
+            ConfigScriptEventObservers.invalidateWindowGeometry(Int(windowId), controller: controller)
             return
         }
         if controller.mouseEventHandler.tracksNativeTitleBarDrag(windowId: Int(windowId)) {
@@ -58,21 +88,64 @@ extension AXEventHandler {
         }
     }
 
+    func requestScriptGeometryObservationAfterRelease(for token: WindowToken, pressGeneration: UInt64) {
+        guard let controller, controller.scriptGeometryObserver != nil,
+              let windowId = UInt32(exactly: token.windowId)
+        else { return }
+        let canObserve = controller.workspaceManager.withEntry(token) {
+            $0.mode == .floating && controller.isManagedWindowDisplayable($0)
+        }
+        guard canObserve == true else {
+            ConfigScriptEventObservers.invalidateWindowGeometry(token.windowId, controller: controller)
+            return
+        }
+        if frameObservations.byWindowId[windowId] != nil {
+            frameObservations.byWindowId[windowId]?.needsRequery = true
+            frameObservations.byWindowId[windowId]?.pressGeneration = pressGeneration
+        } else {
+            startFrameObservation(windowId: windowId, hiddenState: nil, pressGeneration: pressGeneration)
+        }
+    }
+
     func cancelFrameObservation(windowId: UInt32) {
         frameObservations.tabBoundarySettlements.removeValue(forKey: windowId)?.cancel()
         frameObservations.byWindowId.removeValue(forKey: windowId)?.task.cancel()
     }
 
+    func invalidatePendingScriptGeometry(_ windowId: Int) {
+        guard let id = UInt32(exactly: windowId) else { return }
+        frameObservations.byWindowId[id]?.scriptInvalidated = true
+    }
+
     func cancelFrameObservations() {
         for task in frameObservations.tabBoundarySettlements.values { task.cancel() }
         frameObservations.tabBoundarySettlements.removeAll()
+        borderBoundsObservation.invalidate()
         for observation in frameObservations.byWindowId.values {
             observation.task.cancel()
         }
         frameObservations.byWindowId.removeAll()
     }
 
-    private func startFrameObservation(windowId: UInt32, hiddenState: HiddenState?) {
+    private func ownsFrameObservationWindow(_ windowId: Int, controller: WMController) -> Bool {
+        #if OMNIWM_SCRIPT_ARC_AUDIT
+            if let ownsWindow = frameObservations.ownsWindow { return ownsWindow(windowId) }
+        #endif
+        return controller.isOwnedWindow(windowNumber: windowId)
+    }
+
+    private func noteOwnedBorderFrameChanged(windowId: UInt32, controller: WMController) {
+        guard controller.settings.borders.enabledUntracked,
+              let token = controller.workspaceManager.borderFocusToken,
+              token.windowId == Int(windowId),
+              controller.workspaceManager.withEntry(token, { controller.isManagedWindowDisplayable($0) }) == true
+        else { return }
+        controller.surfaceReconciler.noteBorderChanged()
+    }
+
+    private func startFrameObservation(
+        windowId: UInt32, hiddenState: HiddenState?, pressGeneration: UInt64? = nil
+    ) {
         let generation = frameObservations.nextGeneration
         frameObservations.nextGeneration &+= 1
         let query = frameObservations.query
@@ -83,7 +156,8 @@ extension AXEventHandler {
         frameObservations.byWindowId[windowId] = FrameObservation(
             generation: generation,
             hiddenState: hiddenState,
-            task: task
+            task: task,
+            pressGeneration: pressGeneration
         )
     }
 
@@ -91,40 +165,79 @@ extension AXEventHandler {
         guard let observation = frameObservations.byWindowId[windowId],
               observation.generation == generation
         else { return }
+        let hiddenState = observation.hiddenState
+        let needsRequery = observation.needsRequery
+        let scriptInvalidated = observation.scriptInvalidated
+        let pressGeneration = observation.pressGeneration
         frameObservations.byWindowId[windowId] = nil
-        guard let controller, !controller.isOwnedWindow(windowNumber: Int(windowId)) else { return }
+        guard let controller, !ownsFrameObservationWindow(Int(windowId), controller: controller) else { return }
         let tracked = controller.workspaceManager.withEntry(forWindowId: Int(windowId)) {
             (mode: $0.mode, hiddenState: $0.hiddenState, workspaceId: $0.workspaceId)
         }
         if let tracked, tracked.mode == .tiling, tracked.hiddenState == nil,
            controller.niriLayoutHandler.hasScrollAnimation(for: tracked.workspaceId)
         {
+            ConfigScriptEventObservers.invalidateWindowGeometry(Int(windowId), controller: controller)
             return
         }
-        let isCurrent = tracked?.hiddenState == observation.hiddenState
+        let isCurrent = tracked?.hiddenState == hiddenState
+        let script = currentScriptFrameObservation(
+            generation, invalidated: scriptInvalidated, pressGeneration: pressGeneration,
+            controller: controller
+        )
         if isCurrent {
             applyFrameChange(
                 windowId: windowId,
                 identity: WindowServerIdentityResolution(windowId: windowId, info: info),
-                controller: controller
+                controller: controller,
+                script: script,
+                cleanGeneration: needsRequery ? nil : generation
             )
+        } else if script != nil {
+            ConfigScriptEventObservers.invalidateWindowGeometry(Int(windowId), controller: controller)
         }
-        if !isCurrent || observation.needsRequery {
+        if !isCurrent || needsRequery {
             startFrameObservation(
                 windowId: windowId,
-                hiddenState: controller.workspaceManager.withEntry(forWindowId: Int(windowId)) { $0.hiddenState } ?? nil
+                hiddenState: controller.workspaceManager
+                    .withEntry(forWindowId: Int(windowId)) { $0.hiddenState } ?? nil,
+                pressGeneration: pressGeneration
             )
         }
+    }
+
+    private func currentScriptFrameObservation(
+        _ generation: UInt64,
+        invalidated: Bool,
+        pressGeneration: UInt64?,
+        controller: WMController
+    ) -> ScriptFrameObservation? {
+        guard !invalidated, let observer = controller.scriptGeometryObserver,
+              generation >= observer.geometryObservationFloor
+        else { return nil }
+        return .init(
+            registrationGeneration: observer.geometryGeneration, queryGeneration: generation,
+            pressGeneration: pressGeneration
+        )
     }
 
     private func applyFrameChange(
         windowId: UInt32,
         identity: WindowServerIdentityResolution,
-        controller: WMController
+        controller: WMController,
+        script: ScriptFrameObservation? = nil,
+        cleanGeneration: UInt64? = nil
     ) {
-        guard case let .exact(windowServerToken, windowInfo) = identity else { return }
-        if retryAdmissionForFrameChange(windowId: windowId, windowServerToken: windowServerToken) { return }
-        guard let entry = controller.workspaceManager.entry(for: windowServerToken) else { return }
+        let isClean = cleanGeneration != nil
+        guard case let .exact(windowServerToken, windowInfo) = identity,
+              !retryAdmissionForFrameChange(windowId: windowId, windowServerToken: windowServerToken),
+              let entry = controller.workspaceManager.entry(for: windowServerToken)
+        else {
+            if script != nil, isClean {
+                ConfigScriptEventObservers.invalidateWindowGeometry(Int(windowId), controller: controller)
+            }
+            return
+        }
         if controller.workspaceManager.borderFocusToken == entry.token,
            isWindowDisplayable(token: entry.token)
         {
@@ -170,16 +283,35 @@ extension AXEventHandler {
         {
             return
         }
-        if repairParkedWindowFrame(entry, windowInfo: windowInfo, controller: controller) { return }
-        let focusedObservedFrame = observedFrameForFocusedFrameChange(
+        if repairParkedWindowFrame(entry, windowInfo: windowInfo, controller: controller) {
+            if script !=
+                nil { ConfigScriptEventObservers.invalidateWindowGeometry(Int(windowId), controller: controller) }
+            return
+        }
+        let focusedObservedFrame = entry.mode == .floating ? nil : observedFrameForFocusedFrameChange(
             windowId: windowId,
             windowServerToken: windowServerToken,
             resolvedToken: windowServerToken
         )
 
-        guard isWindowDisplayable(token: windowServerToken) else { return }
+        guard isWindowDisplayable(token: windowServerToken),
+              entry.mode == .floating || (!controller.isInteractiveGestureActive
+                  && !controller.niriLayoutHandler.hasScrollAnimation(for: entry.workspaceId))
+        else {
+            if script !=
+                nil { ConfigScriptEventObservers.invalidateWindowGeometry(Int(windowId), controller: controller) }
+            return
+        }
 
+        let geometry = observeFrameGeometry(
+            script, entry: entry, windowInfo: windowInfo, cleanGeneration: cleanGeneration, controller: controller
+        )
         applyObservedFrameChange(entry, focusedObservedFrame: focusedObservedFrame, controller: controller)
+        if let geometry, let script {
+            publishScriptFrameGeometry(
+                geometry, token: entry.token, script: script, isClean: isClean, controller: controller
+            )
+        }
     }
 
     // WindowServer reports native touch moves even without a mouse drag session. Wait for motion
@@ -212,12 +344,90 @@ extension AXEventHandler {
         }
     }
 
-    private func retryAdmissionForFrameChange(windowId: UInt32, windowServerToken: WindowToken) -> Bool {
-        if let retryState = admissionRetryStateByWindowId[windowId] {
-            guard retryState.expectedToken.map({ $0 == windowServerToken }) ?? true else { return true }
-            if retryAdmissionAfterFrameChangeRequiresEarlyReturn(windowId: windowId) { return true }
+    private func publishScriptFrameGeometry(
+        _ geometry: ScriptFrameGeometry,
+        token: WindowToken,
+        script: ScriptFrameObservation,
+        isClean: Bool,
+        controller: WMController
+    ) {
+        guard let observer = controller.scriptGeometryObserver,
+              observer.geometryGeneration == script.registrationGeneration,
+              script.queryGeneration >= observer.geometryObservationFloor,
+              controller.isManagedWindowDisplayable(token)
+        else { return }
+        switch geometry {
+        case let .seed(frame):
+            ConfigScriptEventObservers.seedWindowGeometry(token, frame: frame, controller: controller)
+        case let .ownChange(frame):
+            ConfigScriptEventObservers.observeWindowGeometry(
+                token,
+                frame: frame,
+                isOwnChange: true,
+                maySeed: isClean,
+                queryGeneration: script.queryGeneration,
+                pressGeneration: script.pressGeneration,
+                controller: controller
+            )
+        case let .externalChange(frame):
+            ConfigScriptEventObservers.observeWindowGeometry(
+                token, frame: frame, queryGeneration: script.queryGeneration,
+                pressGeneration: script.pressGeneration, controller: controller
+            )
         }
-        return false
+    }
+
+    private func observeFrameGeometry(
+        _ script: ScriptFrameObservation?,
+        entry: borrowing WindowState,
+        windowInfo: borrowing WindowServerInfo,
+        cleanGeneration: UInt64?,
+        controller: WMController
+    ) -> ScriptFrameGeometry? {
+        if let cleanGeneration, frameObservations.watchesNiriReveal,
+           windowInfo.isOrderedIn != false
+        {
+            controller.niriEdgePictures.observeNativeReveal(
+                entry.token, frame: ScreenCoordinateSpace.toAppKit(rect: windowInfo.frame), generation: cleanGeneration
+            )
+        }
+        guard let script else { return nil }
+        let isClean = cleanGeneration != nil
+        guard windowInfo.isOrderedIn != false else {
+            if isClean {
+                ConfigScriptEventObservers.invalidateWindowGeometry(entry.windowId, controller: controller)
+            }
+            return nil
+        }
+        let isPressed = controller.mouseEventHandler.blocksScriptGeometryObservation(
+            for: entry.token, generation: script.registrationGeneration
+        )
+        let frame = frameObservations.scriptFrameTransform?(windowInfo.frame)
+            ?? ScreenCoordinateSpace.toAppKit(rect: windowInfo.frame)
+        guard frame.size.hasFinitePositiveDimensions(), frame.origin.x.isFinite, frame.origin.y.isFinite else {
+            if isClean { ConfigScriptEventObservers.invalidateWindowGeometry(entry.windowId, controller: controller) }
+            return nil
+        }
+        switch controller.axManager.frameObservationDisposition(for: entry.windowId, observedFrame: frame) {
+        case .pendingWrite:
+            if isClean, !isPressed { ConfigScriptEventObservers.invalidateWindowGeometry(
+                entry.windowId,
+                controller: controller
+            ) }
+            return nil
+        case .matchesOwnFrame:
+            return .ownChange(frame)
+        case .invalidatesAppliedFrame,
+             .external:
+            guard isClean else { return nil }
+            return isPressed ? .seed(frame) : .externalChange(frame)
+        }
+    }
+
+    private func retryAdmissionForFrameChange(windowId: UInt32, windowServerToken: WindowToken) -> Bool {
+        guard let retryState = admissionRetryStateByWindowId[windowId], !retryState.exhausted else { return false }
+        guard retryState.expectedToken.map({ $0 == windowServerToken }) ?? true else { return true }
+        return retryAdmissionAfterFrameChangeRequiresEarlyReturn(windowId: windowId)
     }
 
     private func repairParkedWindowFrame(
@@ -245,22 +455,15 @@ extension AXEventHandler {
         controller: WMController
     ) {
         if entry.mode == .floating {
-            if let frame = focusedObservedFrame ?? observedFrame(for: entry),
-               !shouldSuppressFrameChangedRelayout(for: entry, observedFrame: frame)
+            if let observation = observedFloatingFrame(for: entry),
+               !shouldSuppressFrameChangedRelayout(for: entry, observedFrame: observation.frame)
             {
                 updateFloatingWindowGeometryAndMonitorMembership(
                     entry: entry,
-                    frame: frame
+                    frame: observation.frame,
+                    sampledDisplay: observation.display
                 )
             }
-            return
-        }
-
-        if controller.isInteractiveGestureActive {
-            return
-        }
-
-        if controller.niriLayoutHandler.hasScrollAnimation(for: entry.workspaceId) {
             return
         }
 
@@ -339,6 +542,18 @@ extension AXEventHandler {
     }
 
     func observedFrame(for entry: WindowState) -> CGRect? {
-        entry.axRef.flatMap { observedFrame(for: $0) }
+        if let observedFrame = frameObservations.observedFrame { return observedFrame(entry) }
+        return entry.axRef.flatMap { observedFrame(for: $0) }
+    }
+
+    private func observedFloatingFrame(
+        for entry: borrowing WindowState
+    ) -> ScreenCoordinateSpace.FloatingFrameObservation? {
+        if let observedFrame = frameObservations.observedFrame {
+            guard let frame = observedFrame(entry) else { return nil }
+            return .init(frame: frame, display: nil)
+        }
+        guard let axRef = entry.axRef else { return nil }
+        return AXWindowService.floatingFrameObservation(axRef)
     }
 }

@@ -28,7 +28,7 @@ final class DesktopThemeAppTests: XCTestCase {
 
         func render(_ target: AppThemeTarget, dark: Bool) throws -> Data {
             let output = try XCTUnwrap(target.outputs.first)
-            let job = AppThemeJob(palette: palette, dark: dark, appearanceChanged: true, targets: [target])
+            let job = AppThemeJob(palette: palette, dark: dark, targets: [target])
             return try engine.render(output, job: job).after
         }
 
@@ -98,9 +98,9 @@ final class DesktopThemeAppTests: XCTestCase {
         XCTAssertEqual(target.outputs.map(\.path), [output.path])
         XCTAssertNil(target.reload)
 
-        let first = AppThemeJob(palette: palette, dark: false, appearanceChanged: true, targets: [target])
+        let first = AppThemeJob(palette: palette, dark: false, targets: [target])
         XCTAssertEqual(engine.run(first).results[target.id]?.outcome, .updated)
-        let second = AppThemeJob(palette: palette, dark: true, appearanceChanged: true, targets: [target])
+        let second = AppThemeJob(palette: palette, dark: true, targets: [target])
         XCTAssertEqual(engine.run(second).results[target.id]?.outcome, .unchanged)
 
         let family = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: output)) as? [String: Any])
@@ -131,7 +131,7 @@ final class DesktopThemeAppTests: XCTestCase {
         let (target, engine) = try DesktopZedTheme.plan(
             palette: palette, engine: sandbox.engine(AppThemeFakeEnvironment())
         )
-        var job = AppThemeJob(palette: palette, dark: true, appearanceChanged: true, targets: [target])
+        var job = AppThemeJob(palette: palette, dark: true, targets: [target])
 
         XCTAssertEqual(engine.run(job).results[target.id]?.outcome, .conflict)
         XCTAssertEqual(sandbox.read(relativePath), existing)
@@ -157,7 +157,7 @@ final class DesktopThemeAppTests: XCTestCase {
         let (target, engine) = try DesktopZedTheme.plan(
             palette: palette, engine: sandbox.engine(AppThemeFakeEnvironment())
         )
-        let job = AppThemeJob(palette: palette, dark: true, appearanceChanged: true, targets: [target])
+        let job = AppThemeJob(palette: palette, dark: true, targets: [target])
         XCTAssertEqual(engine.run(job).results[target.id]?.outcome, .failed)
         XCTAssertEqual(sandbox.read(settings), original)
     }
@@ -278,7 +278,7 @@ final class DesktopThemeAppTests: XCTestCase {
         settings.appTheming.obsidianVault = "/Users/example/Notes Vault"
         settings.appTheming.liveXcode = true
         settings.appTheming.liveChrome = true
-        let restored = try SettingsTOMLCodec.decode(SettingsTOMLCodec.encode(settings))
+        let restored = try SettingsLuauFixture.decode(SettingsLuauDocument.initialSource(settings))
         XCTAssertEqual(restored.appTheming, settings.appTheming)
     }
 
@@ -451,7 +451,7 @@ final class DesktopThemeAppTests: XCTestCase {
         func job(_ dark: Bool) throws -> AppThemeJob {
             let palette = AppThemeFixtures.palette
             return try AppThemeJob(
-                palette: palette, dark: dark, appearanceChanged: true,
+                palette: palette, dark: dark,
                 targets: [DesktopTerminalProfile.iTermTarget(scheme: palette.scheme(dark: dark))]
             )
         }

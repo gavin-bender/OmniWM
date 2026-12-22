@@ -34,7 +34,7 @@ final class DesktopCodeEditorThemeTests: XCTestCase {
             let target = try DesktopCodeEditorTheme.target(
                 app: .vsCode, path: settingsPath, scheme: palette.scheme(dark: dark)
             )
-            let job = AppThemeJob(palette: palette, dark: dark, appearanceChanged: true, targets: [target])
+            let job = AppThemeJob(palette: palette, dark: dark, targets: [target])
             return engine.run(job).results[target.id]?.outcome
         }
 
@@ -83,7 +83,7 @@ final class DesktopCodeEditorThemeTests: XCTestCase {
             return try DesktopCodeEditorTheme.target(app: app, path: settingsPath, scheme: palette.dark)
         }
         XCTAssertEqual(Set(targets.map(\.id)).count, paths.count)
-        let job = AppThemeJob(palette: palette, dark: true, appearanceChanged: true, targets: targets)
+        let job = AppThemeJob(palette: palette, dark: true, targets: targets)
         let report = engine.run(job)
         for (target, entry) in zip(targets, paths) {
             let path = entry.1
@@ -106,7 +106,7 @@ final class DesktopCodeEditorThemeTests: XCTestCase {
         try sandbox.write(existing, to: path)
         let palette = AppThemeFixtures.palette
         let target = try DesktopCodeEditorTheme.target(app: .vsCode, path: settingsPath, scheme: palette.dark)
-        var job = AppThemeJob(palette: palette, dark: true, appearanceChanged: true, targets: [target])
+        var job = AppThemeJob(palette: palette, dark: true, targets: [target])
         XCTAssertEqual(engine.run(job).results[target.id]?.outcome, .conflict)
         XCTAssertEqual(sandbox.read(path), existing)
 

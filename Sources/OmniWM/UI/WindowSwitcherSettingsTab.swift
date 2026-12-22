@@ -11,29 +11,32 @@ struct WindowSwitcherSettingsTab: View {
         Form {
             Section("Window Switcher") {
                 Toggle("Enable Window Switcher", isOn: Bindable(settings.windowSwitcher).enabled)
+                    .settingsField(.windowSwitcherEnabled)
                     .onChange(of: settings.windowSwitcher.enabled) { _, _ in
                         controller.updateWindowSwitcherSettings()
                     }
                 SettingsCaption(
-                    localized: "Hold Command or Option and press Tab to cycle windows. Shift reverses, release selects, and Escape cancels."
+                    "Hold Command or Option and press Tab to cycle windows. Shift reverses, release selects, and Escape cancels."
                 )
                 if settings.windowSwitcher.enabled {
                     shortcutControls
                     SettingsCaption(
-                        localized: "Each shortcut opens its assigned workspace scope. Last Used Scope remembers your choice."
+                        "Each shortcut opens its assigned workspace scope. Last Used Scope remembers your choice."
                     )
                     Picker("Window Order", selection: Bindable(settings.windowSwitcher).order) {
                         Text("Omni Layout").tag(WindowSwitcherOrder.omniLayout)
                         Text("Last Used").tag(WindowSwitcherOrder.lastUsed)
                     }
+                    .settingsField(.windowSwitcherOrder)
                     Toggle("Parallel Grids", isOn: Bindable(settings.windowSwitcher).parallelGrids)
                         .disabled(!PreviewCaptureMode.current.usesRealWindows)
                     SettingsCaption(
-                        localized: "Show a grid on each display with windows in scope. Available in Wallpaper only and Never."
+                        "Show a grid on each display with windows in scope. Available in Wallpaper only and Never."
                     )
                     Toggle("Show Switcher Footer", isOn: Bindable(settings.windowSwitcher).showFooter)
+                        .settingsField(.windowSwitcherShowFooter)
                     SettingsCaption(
-                        localized: "Show the scope button and window count. Press S to change scope and W to close the selected window."
+                        "Show the scope button and window count. Press S to change scope and W to close the selected window."
                     )
                 }
                 if settings.windowSwitcher.enabled, controller.hotkeysEnabled,
@@ -41,11 +44,11 @@ struct WindowSwitcherSettingsTab: View {
                    !controller.windowSwitcherInputAvailable
                 {
                     SettingsCaption(
-                        localized: "The window switcher could not capture keyboard input. Check Input Monitoring permission and restart OmniWM."
+                        "Window Switcher shortcuts are unavailable. If this continues, open Diagnostics to retry."
                     )
                 }
                 SettingsCaption(
-                    localized: "Hold the shortcut to preview eligible windows with a compatible Dock service. Tap to switch immediately. Live capture in Appearance uses Screen Recording for thumbnails. Disable matching shortcuts in AltTab."
+                    "Hold the shortcut to preview eligible windows with a compatible Dock service. Tap to switch immediately. Live capture in Appearance uses Screen Recording for thumbnails. Disable matching shortcuts in AltTab."
                 )
             }
         }
@@ -55,10 +58,12 @@ struct WindowSwitcherSettingsTab: View {
     @ViewBuilder
     private var shortcutControls: some View {
         shortcutPicker("Command-Tab", selection: Bindable(settings.windowSwitcher).commandTab)
+            .settingsField(.windowSwitcherCommandTab)
             .onChange(of: settings.windowSwitcher.commandTab) { _, _ in
                 controller.updateWindowSwitcherSettings()
             }
         shortcutPicker("Option-Tab", selection: Bindable(settings.windowSwitcher).optionTab)
+            .settingsField(.windowSwitcherOptionTab)
             .onChange(of: settings.windowSwitcher.optionTab) { _, _ in
                 controller.updateWindowSwitcherSettings()
             }
@@ -68,11 +73,12 @@ struct WindowSwitcherSettingsTab: View {
                 Text("Visible Workspaces").tag(WindowSwitcherScope.visibleWorkspaces)
                 Text("Active Workspace").tag(WindowSwitcherScope.activeWorkspace)
             }
+            .settingsField(.windowSwitcherScope)
         }
     }
 
     private func shortcutPicker(
-        _ title: LocalizedStringKey,
+        _ title: String,
         selection: Binding<WindowSwitcherShortcutScope>
     ) -> some View {
         Picker(title, selection: selection) {

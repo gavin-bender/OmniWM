@@ -53,6 +53,51 @@ final class TrackpadWindowGestureTests: XCTestCase {
         }
     }
 
+    private typealias Contact = MultitouchPalmFilterTests.Contact
+
+    @MainActor
+    private struct RawGestureDriver {
+        let handler: MouseEventHandler
+        let location: CGPoint
+        private let mailbox = MultitouchFrameMailbox()
+        private let generation: UInt = 1
+        private let slot = 0
+        private let sampleInterval: TimeInterval = 1 / 120
+        private var timestamp: TimeInterval = 0
+        private var previousActiveCount = 0
+        private var filter = MultitouchPalmFilter()
+
+        init(handler: MouseEventHandler, location: CGPoint) {
+            self.handler = handler
+            self.location = location
+            mailbox.activate(generation: generation)
+        }
+
+        mutating func frame(_ contacts: [Contact]) {
+            timestamp += sampleInterval
+            let frame = MultitouchPalmFilterTests.withRawContacts(contacts) { fingers, count in
+                MultitouchGestureSource.buildRawFrame(
+                    fingers: fingers, count: count, timestamp: timestamp, palmFilter: &filter
+                )
+            }
+            _ = mailbox.offer(frame, generation: generation, slot: slot)
+            let batch = mailbox.take()
+            for delivery in batch.deliveries {
+                let result = MultitouchGestureSource.makeSnapshot(
+                    frame: delivery.frame, location: location, previousActiveCount: previousActiveCount
+                )
+                previousActiveCount = result.activeCount
+                if let snapshot = result.snapshot { handler.receiveTapGestureEvent(snapshot) }
+            }
+            mailbox.recycle(batch.deliveries)
+        }
+    }
+
+    private static var normalizedRecognitionTravel: Float {
+        let gestureUnits = MouseEventHandler.GestureEventSnapshot.normalizedPositionToGestureUnits
+        return Float(TrackpadGestureIntent.recognitionThreshold / gestureUnits)
+    }
+
     @MainActor
     private struct NiriFixture {
         let controller: WMController
@@ -69,7 +114,8 @@ final class TrackpadWindowGestureTests: XCTestCase {
         }
 
         var travelToSecond: CGFloat {
-            (secondFrame.center.x - firstFrame.center.x) / monitor.frame.width
+            (secondFrame.midX - firstFrame.midX) /
+                (monitor.frame.width * CGFloat(SettingsExport.Gestures.defaultMoveSensitivity))
         }
 
         var firstRightEdgeGrip: CGPoint {
@@ -125,41 +171,130 @@ final class TrackpadWindowGestureTests: XCTestCase {
         }
     }
 
-    func testFourFingerDragMovesWindowAndSwapsOnRelease() throws {
+    func testWindowMoveWaitsForFourthContactWhenColumnScrollCanClaimIt() throws {
+        let fingers = multitouchFingerIds.prefix(GestureFingerCount.three.rawValue)
+        let recognitionTravel = Self.normalizedRecognitionTravel
+        let pendingStep = min(recognitionTravel / 2, MultitouchPalmFilter.recoveryTravel) / 2
+        let beforeThreshold = recognitionTravel - pendingStep / 2
+
+        for columnScrollEnabled in [true, false] {
+            let fixture = try makeThreeFingerMoveFixture(columnScrollEnabled: columnScrollEnabled)
+            let handler = fixture.handler
+            var driver = RawGestureDriver(handler: handler, location: fixture.firstFrame.center)
+            var contacts = fingers.map { Contact(pathId: $0, fingerId: $0) }
+            contacts.append(Contact(
+                pathId: multitouchTrackedPathCount,
+                fingerId: MultitouchPalmFilterTests.palmFingerId
+            ))
+            let fourth = contacts.index(before: contacts.endIndex)
+
+            driver.frame(contacts)
+            XCTAssertEqual(handler.tapInputs.gesturePhase, .armed)
+            for index in contacts.indices.dropLast() { contacts[index].x += beforeThreshold }
+            contacts[fourth].x += beforeThreshold / 3
+            driver.frame(contacts)
+
+            for index in contacts.indices { contacts[index].x += pendingStep }
+            driver.frame(contacts)
+            if columnScrollEnabled {
+                XCTAssertEqual(handler.tapInputs.gesturePhase, .armed)
+                XCTAssertFalse(handler.state.isMoving)
+                XCTAssertNil(handler.state.activeGestureMode)
+
+                let recoveryStep = MultitouchPalmFilter.recoveryTravel * 2
+                for index in contacts.indices { contacts[index].x += recoveryStep }
+                driver.frame(contacts)
+                XCTAssertEqual(handler.tapInputs.gesturePhase, .armed)
+                XCTAssertEqual(handler.state.lockedGestureContext?.fingerCount, contacts.count)
+
+                for index in contacts.indices { contacts[index].x += recognitionTravel * 2 }
+                driver.frame(contacts)
+                XCTAssertEqual(handler.tapInputs.gesturePhase, .committed)
+                XCTAssertEqual(handler.state.activeGestureMode, .columnScroll)
+                XCTAssertFalse(handler.state.isMoving)
+            } else {
+                XCTAssertEqual(handler.tapInputs.gesturePhase, .committed)
+                XCTAssertEqual(handler.state.activeGestureMode, .windowMove)
+            }
+            driver.frame([])
+        }
+    }
+
+    func testThreeFingerWindowMoveCommitsWithNoFourthFinger() throws {
+        let fingers = multitouchFingerIds.prefix(GestureFingerCount.three.rawValue)
+        let fourthPath = multitouchTrackedPathCount
+        let restingPalm = Contact(pathId: fourthPath, fingerId: MultitouchPalmFilterTests.palmFingerId)
+        let oversizedPalm = Contact(pathId: fourthPath, majorAxis: MultitouchPalmFilterTests.oversizedMajorAxis)
+        let step = MultitouchPalmFilter.recoveryTravel / 4
+        let stepsToCommit = Int(ceil(Self.normalizedRecognitionTravel / step))
+
+        for palm in [nil, restingPalm, oversizedPalm] {
+            let fixture = try makeThreeFingerMoveFixture(columnScrollEnabled: true)
+            let handler = fixture.handler
+            var driver = RawGestureDriver(handler: handler, location: fixture.firstFrame.center)
+            let initialContacts = fingers.map { Contact(pathId: $0, fingerId: $0) } + (palm.map { [$0] } ?? [])
+            let movingCount = palm?.fingerId == restingPalm.fingerId ? fingers.count : initialContacts.count
+            driver.frame(initialContacts)
+            XCTAssertEqual(handler.tapInputs.gesturePhase, .armed)
+
+            for sample in 1 ... stepsToCommit {
+                var contacts = initialContacts
+                for index in contacts.indices.prefix(movingCount) {
+                    contacts[index].x += Float(sample) * step
+                }
+                driver.frame(contacts)
+            }
+            XCTAssertEqual(handler.tapInputs.gesturePhase, .committed)
+            XCTAssertEqual(handler.state.activeGestureMode, .windowMove)
+            XCTAssertTrue(handler.state.isMoving)
+            driver.frame([])
+        }
+    }
+
+    private func makeThreeFingerMoveFixture(columnScrollEnabled: Bool) throws -> NiriFixture {
+        let fixture = try makeNiriFixture(pid: 9_101)
+        let gestures = fixture.controller.settings.gestures
+        gestures.windowResizeEnabled = false
+        gestures.windowMoveFingerCount = .three
+        gestures.overviewGestureEnabled = false
+        gestures.scrollEnabled = columnScrollEnabled
+        gestures.fingerCount = .four
+        return fixture
+    }
+
+    func testFourFingerDragOpensALiveLandingBeforeRelease() throws {
         let fixture = try makeNiriFixture(pid: 9_101)
         let handler = fixture.handler
         XCTAssertEqual(fixture.windowOrder(), [fixture.first.token, fixture.second.token])
 
         var gesture = fixture.driver(at: fixture.firstFrame.center)
         gesture.begin(fingers: 4, x: 0.2)
-        XCTAssertEqual(handler.state.gesturePhase, .armed)
+        XCTAssertEqual(handler.tapInputs.gesturePhase, .armed)
         XCTAssertFalse(handler.state.isMoving)
 
         gesture.drag(fingers: 4, fromX: 0.2, toX: 0.2 + fixture.travelToSecond)
 
-        XCTAssertEqual(handler.state.gesturePhase, .committed)
+        XCTAssertEqual(handler.tapInputs.gesturePhase, .committed)
         XCTAssertEqual(handler.state.activeGestureMode, .windowMove)
         XCTAssertTrue(handler.state.isMoving)
         XCTAssertTrue(handler.state.gestureOwnsWindowInteraction)
         XCTAssertEqual(handler.state.activeInteractionSource, .trackpadGesture)
         XCTAssertEqual(handler.state.moveLayout, .niri)
         XCTAssertNil(handler.state.activeInteractionButton)
-        XCTAssertEqual(fixture.engine.interactiveMove?.windowToken, fixture.first.token)
+        XCTAssertEqual(fixture.engine.liveColumnMove?.windowToken, fixture.first.token)
         XCTAssertFalse(handler.isViewportGestureActive)
         XCTAssertTrue(handler.isInteractiveGestureActive)
-        let hoverTarget = try XCTUnwrap(
-            fixture.engine.interactiveMove?.currentHoverTarget,
-            "Expected the virtual cursor to hover the second window"
-        )
-        XCTAssertEqual(hoverTarget.token, fixture.second.token)
-        XCTAssertNil(hoverTarget.direction)
+        let held = try XCTUnwrap(fixture.engine.liveColumnMove)
+        XCTAssertNotNil(held.narrowedSlot)
+        XCTAssertEqual(held.floatingFrame?.center.x, fixture.secondFrame.midX)
+        XCTAssertNil(handler.state.nativeTitleBarDrag)
 
         gesture.end()
 
-        XCTAssertEqual(handler.state.gesturePhase, .idle)
+        XCTAssertEqual(handler.tapInputs.gesturePhase, .idle)
         XCTAssertFalse(handler.state.isMoving)
         XCTAssertFalse(handler.state.gestureOwnsWindowInteraction)
-        XCTAssertNil(fixture.engine.interactiveMove)
+        XCTAssertNil(fixture.engine.liveColumnMove)
         XCTAssertEqual(fixture.windowOrder(), [fixture.second.token, fixture.first.token])
     }
 
@@ -250,22 +385,20 @@ final class TrackpadWindowGestureTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(fixture.frames()[fixture.first.token]).size, live.size)
     }
 
-    func testNiriGestureDropAtFarEdgeInsertsColumn() throws {
-        for source in [MouseInputState.InteractionSource.trackpadGesture, .touchDisplay] {
-            let fixture = try makeNiriFixture(pid: 9_154)
-            let workspace = try XCTUnwrap(fixture.controller.workspaceManager.descriptor(for: fixture.workspaceId))
-            let targetColumn = try XCTUnwrap(fixture.engine.findColumn(containing: fixture.second, in: workspace.id))
-            XCTAssertTrue(fixture.handler.beginWindowInteraction(
-                .windowMove, target: fixture.first.token, workspace: workspace, at: fixture.firstFrame.center,
-                source: source
-            ))
-            let drop = CGPoint(x: fixture.secondFrame.maxX - 3, y: fixture.secondFrame.midY)
-            fixture.handler.updateActiveMove(at: drop)
-            XCTAssertEqual(fixture.engine.interactiveMove?.currentHoverTarget?.direction, .right)
-            fixture.handler.completeActiveMove(at: drop)
-            XCTAssertEqual(fixture.windowOrder(), [fixture.second.token, fixture.first.token])
-            XCTAssertEqual(targetColumn.windowNodes.map(\.token), [fixture.second.token])
-        }
+    func testNiriTouchDropAtFarEdgeInsertsColumn() throws {
+        let fixture = try makeNiriFixture(pid: 9_154)
+        let workspace = try XCTUnwrap(fixture.controller.workspaceManager.descriptor(for: fixture.workspaceId))
+        let targetColumn = try XCTUnwrap(fixture.engine.findColumn(containing: fixture.second, in: workspace.id))
+        XCTAssertTrue(fixture.handler.beginWindowInteraction(
+            .windowMove, target: fixture.first.token, workspace: workspace, at: fixture.firstFrame.center,
+            source: .touchDisplay
+        ))
+        let drop = CGPoint(x: fixture.secondFrame.maxX - 3, y: fixture.secondFrame.midY)
+        fixture.handler.updateActiveMove(at: drop)
+        XCTAssertEqual(fixture.engine.interactiveMove?.currentHoverTarget?.direction, .right)
+        fixture.handler.completeActiveMove(at: drop)
+        XCTAssertEqual(fixture.windowOrder(), [fixture.second.token, fixture.first.token])
+        XCTAssertEqual(targetColumn.windowNodes.map(\.token), [fixture.second.token])
     }
 
     func testShortTouchDragAcrossAWideWindowMovesItOneStripPosition() throws {
@@ -437,16 +570,20 @@ final class TrackpadWindowGestureTests: XCTestCase {
     }
 
     func testThreeFingerResizePreservesLifecycleAcrossSensitivities() throws {
-        let cases: [(Double, CGFloat, pid_t)] = [(1, 160, 9_102), (0.5, 80, 9_103)]
-        for (sensitivity, delta, pid) in cases {
-            let fixture = try makeNiriFixture(pid: pid)
-            fixture.controller.settings.gestures.windowGestureSensitivity = sensitivity
+        let cases: [(move: Double, resize: Double)] = [(2, 1), (1, 1), (1, 0.5)]
+        let start: CGFloat = 3 / 8
+        let fingerTravel: CGFloat = 1 / 8
+        for speeds in cases {
+            let fixture = try makeNiriFixture(pid: 9_102)
+            fixture.controller.settings.gestures.windowResizeSensitivity = speeds.resize
+            fixture.controller.settings.gestures.windowMoveSensitivity = speeds.move
+            let delta = fixture.monitor.frame.width * fingerTravel * CGFloat(speeds.resize)
             let handler = fixture.handler
             let widthBefore = fixture.firstFrame.width
 
             var gesture = fixture.driver(at: fixture.firstRightEdgeGrip)
-            gesture.begin(fingers: 3, x: 0.4)
-            gesture.drag(fingers: 3, fromX: 0.4, toX: 0.5, steps: 8)
+            gesture.begin(fingers: 3, x: start)
+            gesture.drag(fingers: 3, fromX: start, toX: start + fingerTravel, steps: 8)
 
             XCTAssertEqual(handler.state.activeGestureMode, .windowResize)
             XCTAssertTrue(handler.state.isResizing)
@@ -456,13 +593,15 @@ final class TrackpadWindowGestureTests: XCTestCase {
             let resize = try XCTUnwrap(fixture.engine.interactiveResize)
             XCTAssertTrue(resize.edges.contains(.right))
             XCTAssertEqual(resize.startMouseLocation, gesture.location)
+            let context = try XCTUnwrap(handler.state.lockedGestureContext)
+            XCTAssertEqual(handler.gestureWindowLocation(for: context).x, gesture.location.x + delta)
 
             gesture.end()
 
             XCTAssertFalse(handler.state.isResizing)
             XCTAssertFalse(handler.state.gestureOwnsWindowInteraction)
             XCTAssertNil(fixture.engine.interactiveResize)
-            XCTAssertEqual(handler.state.gesturePhase, .idle)
+            XCTAssertEqual(handler.tapInputs.gesturePhase, .idle)
             let widthAfter = try XCTUnwrap(fixture.frames()[fixture.first.token]).width
             XCTAssertEqual(widthAfter, widthBefore + delta)
         }
@@ -474,15 +613,15 @@ final class TrackpadWindowGestureTests: XCTestCase {
 
         var gesture = fixture.driver(at: CGPoint(x: workingFrame.maxX + 400, y: workingFrame.midY))
         gesture.begin(fingers: 4, x: 0.2)
-        XCTAssertEqual(handler.state.gesturePhase, .idle)
+        XCTAssertEqual(handler.tapInputs.gesturePhase, .idle)
         XCTAssertTrue(
             handler.state.suppressGestureStartUntilAllTouchesLift,
             "The cursor cannot move while fingers rest, so retrying every frame is pointless"
         )
         gesture.drag(fingers: 4, fromX: 0.2, toX: 0.45, steps: 5)
-        XCTAssertEqual(handler.state.gesturePhase, .idle)
+        XCTAssertEqual(handler.tapInputs.gesturePhase, .idle)
         XCTAssertFalse(handler.state.isMoving)
-        XCTAssertNil(fixture.engine.interactiveMove)
+        XCTAssertNil(fixture.engine.liveColumnMove)
         gesture.end()
         XCTAssertFalse(handler.state.suppressGestureStartUntilAllTouchesLift)
     }
@@ -498,7 +637,7 @@ final class TrackpadWindowGestureTests: XCTestCase {
         gesture.begin(fingers: 4, x: 0.2)
         gesture.drag(fingers: 4, fromX: 0.2, toX: 0.45, steps: 5)
         XCTAssertFalse(handler.state.isMoving)
-        XCTAssertNil(fixture.engine.interactiveMove)
+        XCTAssertNil(fixture.engine.liveColumnMove)
         gesture.end()
     }
 
@@ -531,8 +670,8 @@ final class TrackpadWindowGestureTests: XCTestCase {
         gesture.end(.cancelled)
 
         XCTAssertFalse(handler.state.isMoving)
-        XCTAssertNil(fixture.engine.interactiveMove)
-        XCTAssertEqual(handler.state.gesturePhase, .idle)
+        XCTAssertNil(fixture.engine.liveColumnMove)
+        XCTAssertEqual(handler.tapInputs.gesturePhase, .idle)
         XCTAssertEqual(fixture.windowOrder(), [fixture.first.token, fixture.second.token])
     }
 
@@ -553,7 +692,7 @@ final class TrackpadWindowGestureTests: XCTestCase {
         gesture.frame(fingers: 3, x: endX, after: 0.1)
 
         XCTAssertFalse(handler.state.isMoving)
-        XCTAssertNil(fixture.engine.interactiveMove)
+        XCTAssertNil(fixture.engine.liveColumnMove)
         XCTAssertEqual(fixture.windowOrder(), [fixture.second.token, fixture.first.token])
         XCTAssertTrue(handler.state.suppressGestureStartUntilAllTouchesLift)
 
@@ -609,7 +748,7 @@ final class TrackpadWindowGestureTests: XCTestCase {
         var gesture = fixture.driver(at: fixture.firstFrame.center)
         gesture.begin(fingers: 3, x: 0.2)
         gesture.frame(fingers: 3, x: 0.21)
-        XCTAssertEqual(handler.state.gesturePhase, .armed)
+        XCTAssertEqual(handler.tapInputs.gesturePhase, .armed)
         XCTAssertEqual(handler.state.lockedGestureContext?.fingerCount, 3)
 
         gesture.frame(fingers: 4, x: 0.21)
@@ -632,6 +771,9 @@ final class TrackpadWindowGestureTests: XCTestCase {
         gesture.drag(fingers: 4, fromX: 0.2, toX: 0.28, steps: 4)
         XCTAssertTrue(handler.state.isMoving)
 
+        let before = try XCTUnwrap(fixture.engine.liveColumnMove?.floatingFrame)
+        let pointer = handler.livePointer.location
+        XCTAssertFalse(handler.receiveTapMouseDown(at: fixture.secondFrame.center, modifiers: []))
         handler.pressedMouseButtonsProvider = { 0 }
         handler.dispatchMouseDragged(at: fixture.secondFrame.center)
         XCTAssertTrue(handler.state.isMoving, "A mouse drag without a held button must not cancel a gesture move")
@@ -641,7 +783,8 @@ final class TrackpadWindowGestureTests: XCTestCase {
             handler.dispatchMouseDown(at: fixture.secondFrame.center, modifiers: .maskAlternate),
             "A modifier click cannot start a second interaction while the gesture owns one"
         )
-        XCTAssertNotNil(fixture.engine.interactiveMove)
+        XCTAssertEqual(fixture.engine.liveColumnMove?.floatingFrame, before)
+        XCTAssertEqual(handler.livePointer.location, pointer)
 
         gesture.end()
         XCTAssertFalse(handler.state.isMoving)
@@ -661,8 +804,8 @@ final class TrackpadWindowGestureTests: XCTestCase {
 
         XCTAssertFalse(handler.state.isMoving)
         XCTAssertFalse(handler.state.gestureOwnsWindowInteraction)
-        XCTAssertNil(fixture.engine.interactiveMove)
-        XCTAssertEqual(handler.state.gesturePhase, .idle)
+        XCTAssertNil(fixture.engine.liveColumnMove)
+        XCTAssertEqual(handler.tapInputs.gesturePhase, .idle)
         XCTAssertEqual(fixture.windowOrder(), [fixture.first.token, fixture.second.token])
 
         gesture.end()
@@ -682,8 +825,8 @@ final class TrackpadWindowGestureTests: XCTestCase {
 
         XCTAssertFalse(handler.state.isMoving)
         XCTAssertFalse(handler.state.gestureOwnsWindowInteraction)
-        XCTAssertNil(fixture.engine.interactiveMove)
-        XCTAssertEqual(handler.state.gesturePhase, .idle)
+        XCTAssertNil(fixture.engine.liveColumnMove)
+        XCTAssertEqual(handler.tapInputs.gesturePhase, .idle)
         XCTAssertFalse(handler.isInteractiveGestureActive)
     }
 
@@ -718,29 +861,48 @@ final class TrackpadWindowGestureTests: XCTestCase {
         XCTAssertNil(fixture.handler.state.tabbedGesture)
     }
 
-    func testFourFingerDragSwapsDwindleTilesOnRelease() throws {
+    func testFourFingerDragSwapsDwindleTilesBeforeLiftAndSettlesAfterFingerGrace() throws {
         let fixture = try makeDwindleFixture(pid: 9_201)
         let handler = fixture.handler
-        let travel = (fixture.secondFrame.minX + 32 - fixture.firstFrame.center.x) / fixture.screen.width
+        let travel = (fixture.secondFrame.midX - fixture.firstFrame.midX)
+            / (workingFrame.width * CGFloat(SettingsExport.Gestures.defaultMoveSensitivity))
+        let fingers = fixture.controller.settings.gestures.windowMoveFingerCount.rawValue
+        let startX: CGFloat = 1 / 4
+        let endX = startX + travel
 
-        var gesture = fixture.driver(at: fixture.firstFrame.center)
-        gesture.begin(fingers: 4, x: 0.2)
-        gesture.drag(fingers: 4, fromX: 0.2, toX: 0.2 + travel)
-
+        let grace = TrackpadGestureMode.windowMove.fingerCountGrace
+        var activeCount = 0
+        func emit(fingers: Int, x: CGFloat, at time: TimeInterval) throws {
+            let contact = MultitouchGestureSource.RawTouch(x: Float(x), y: 0.5)
+            let delivery = MultitouchGestureSource.makeSnapshot(
+                frame: .init(touches: Array(repeating: contact, count: fingers), timestamp: time),
+                location: fixture.firstFrame.center, previousActiveCount: activeCount
+            )
+            activeCount = delivery.activeCount
+            handler.receiveTapGestureEvent(try XCTUnwrap(delivery.snapshot))
+        }
+        try emit(fingers: fingers, x: startX, at: 0)
+        try emit(fingers: fingers, x: endX, at: grace / 2)
         XCTAssertTrue(handler.state.isMoving)
         XCTAssertEqual(handler.state.moveLayout, .dwindle)
-        XCTAssertEqual(fixture.engine.interactiveMove?.token, fixture.first)
-        XCTAssertEqual(fixture.engine.interactiveMove?.targetToken, fixture.second)
-        XCTAssertNil(fixture.engine.interactiveMove?.targetDirection)
-        XCTAssertEqual(fixture.engine.interactiveMoveTargetFrame(at: 0), fixture.secondFrame)
-
-        gesture.end()
-
-        XCTAssertFalse(handler.state.isMoving)
-        XCTAssertNil(fixture.engine.interactiveMove)
+        XCTAssertEqual(fixture.engine.liveMoveToken, fixture.first)
+        XCTAssertTrue(fixture.engine.liveMoveHoldsTarget(at: fixture.secondFrame.center))
         fixture.relayout()
         XCTAssertEqual(fixture.presentedFrame(fixture.first), fixture.secondFrame)
         XCTAssertEqual(fixture.presentedFrame(fixture.second), fixture.firstFrame)
+
+        let mismatch = grace
+        try emit(fingers: fingers - 1, x: endX, at: mismatch)
+        try emit(fingers: fingers - 1, x: endX, at: mismatch + grace / 2)
+        XCTAssertTrue(handler.state.isMoving)
+        try emit(fingers: fingers - 1, x: endX, at: (mismatch + grace).nextUp)
+        XCTAssertFalse(handler.state.isMoving)
+        XCTAssertNil(fixture.engine.interactiveMove)
+        XCTAssertNil(fixture.engine.liveMoveToken)
+        fixture.relayout()
+        XCTAssertEqual(fixture.presentedFrame(fixture.first), fixture.secondFrame)
+        XCTAssertEqual(fixture.presentedFrame(fixture.second), fixture.firstFrame)
+        try emit(fingers: 0, x: endX, at: mismatch + grace * 2)
     }
 
     func testThreeFingerDragResizesDwindleSplit() throws {
@@ -783,11 +945,22 @@ final class TrackpadWindowGestureTests: XCTestCase {
         XCTAssertGreaterThan(widthAfter, fixture.firstFrame.width + 100)
     }
 
-    func testMouseResizeKeepsExactEdgesAndRefusesAnImmovableOne() throws {
+    func testModifiedRightDragDoesNotStartDwindleResizeAtEitherEdge() throws {
         let fixture = try makeDwindleFixture(pid: 9_204)
-        let leftGrip = CGPoint(x: fixture.firstFrame.minX + 20, y: fixture.firstFrame.midY)
-        XCTAssertFalse(fixture.handler.dispatchMouseDown(at: leftGrip, modifiers: .maskAlternate, button: .right))
-        XCTAssertNil(fixture.engine.interactiveResize)
+        for x in [
+            fixture.firstFrame.minX + FrameTolerance.frameWrite,
+            fixture.firstFrame.maxX - FrameTolerance.frameWrite
+        ] {
+            let point = CGPoint(x: x, y: fixture.firstFrame.midY)
+            XCTAssertFalse(fixture.handler.dispatchMouseDown(at: point, modifiers: .maskAlternate, button: .right))
+            fixture.handler.dispatchMouseDragged(
+                at: CGPoint(x: x + fixture.firstFrame.width / 8, y: point.y), button: .right
+            )
+            XCTAssertNil(fixture.engine.interactiveResize)
+            XCTAssertFalse(fixture.handler.state.isResizing)
+            XCTAssertNil(fixture.handler.tapInputs.capturedInteractionButton)
+            fixture.handler.dispatchMouseUp(at: point, button: .right)
+        }
     }
 
     func testRearmingPreservesContactConsumptionUntilFreshContact() throws {
@@ -841,10 +1014,10 @@ final class TrackpadWindowGestureTests: XCTestCase {
             gesture.drag(fingers: fingers, fromX: 0.2, toX: 0.35)
             XCTAssertTrue(handler.state.gestureOwnsWindowInteraction)
             handler.resetForMultitouchSourceReplacement()
-            XCTAssertNil(fixture.engine.interactiveMove)
+            XCTAssertNil(fixture.engine.liveColumnMove)
             XCTAssertNil(fixture.engine.interactiveResize)
             XCTAssertNil(handler.state.activeInteractionSource)
-            XCTAssertEqual(handler.state.gesturePhase, .idle)
+            XCTAssertEqual(handler.tapInputs.gesturePhase, .idle)
             XCTAssertFalse(handler.state.isMoving)
             XCTAssertFalse(handler.state.isResizing)
             gesture.begin(fingers: fingers, x: 0.2)
@@ -906,8 +1079,9 @@ final class TrackpadWindowGestureTests: XCTestCase {
         let startX: Float = 0.2
         let endX = startX + Float(fixture.travelToSecond)
         var time = 100.0
-        func emit(fingers: Int, x: Float) {
-            time += 0.01
+        func emit(fingers: Int, x: Float, after interval: TimeInterval = 0.01) {
+            time += interval
+            handler.liveDragClock = { [time] in time }
             backend.emitFrame(
                 registryId: 101,
                 touches: Array(repeating: (x: x, y: Float(0.5)), count: fingers),
@@ -921,30 +1095,63 @@ final class TrackpadWindowGestureTests: XCTestCase {
             emit(fingers: 4, x: startX + (endX - startX) * Float(step) / 10)
         }
         XCTAssertTrue(handler.state.isMoving)
-
-        for _ in 0 ..< 20 {
-            emit(fingers: 1, x: endX)
+        let move = try XCTUnwrap(fixture.engine.liveColumnMove)
+        let slot = move.dropSpaceId ?? move.homeColumnId
+        let shownOrder = fixture.engine.columns(in: fixture.workspaceId).compactMap { column in
+            column.id == slot ? fixture.first.token : column.windowNodes.first { $0 === fixture.second }?.token
         }
+
+        let grace = TrackpadGestureMode.windowMove.fingerCountGrace
+        emit(fingers: 1, x: endX)
+        emit(fingers: 1, x: endX, after: grace / 2)
+        XCTAssertTrue(handler.state.isMoving)
+        emit(fingers: 1, x: endX, after: grace)
         XCTAssertFalse(handler.state.isMoving)
-        XCTAssertEqual(fixture.windowOrder(), [fixture.second.token, fixture.first.token])
+        XCTAssertEqual(fixture.windowOrder(), shownOrder)
 
         emit(fingers: 0, x: 0)
     }
 
-    func testMoveOvershootKeepsEdgeWindowAsDropTarget() throws {
+    func testMoveOvershootKeepsTheLivePointAtTheStartingDisplaysEdge() throws {
         let fixture = try makeNiriFixture(pid: 9_120)
-        fixture.second.renderedFrame = CGRect(x: 800, y: 0, width: 800, height: 900)
-        fixture.controller.settings.gestures.windowGestureSensitivity = 5
-        var gesture = fixture.driver(at: fixture.firstFrame.center)
+        let controller = fixture.controller
+        controller.settings.gaps.size = 0
+        controller.workspaceManager.setGaps(to: 0)
+        controller.settings.gaps.outerGapLeft = 0
+        controller.settings.gaps.outerGapRight = 0
+        controller.settings.gaps.outerGapTop = 0
+        controller.settings.gaps.outerGapBottom = 0
+        controller.settings.borders.enabled = false
+        controller.workspaceManager.applySettings()
+        let frame = fixture.monitor.frame
+        let width = frame.width / 2
+        for column in fixture.engine.columns(in: fixture.workspaceId) {
+            column.width = .fixed(width)
+            column.cachedWidth = width
+        }
+        controller.workspaceManager.withNiriViewportState(for: fixture.workspaceId) { state in
+            state.activeColumnIndex = 0
+            state.selectedNodeId = fixture.first.id
+            state.viewOffset = 0
+        }
+        let first = CGRect(x: frame.minX, y: frame.minY, width: width, height: frame.height)
+        let second = first.offsetBy(dx: width, dy: 0)
+        XCTAssertEqual(controller.innerGap(for: fixture.monitor), 0)
+        XCTAssertEqual(controller.insetWorkingFrame(for: fixture.monitor), frame)
+        XCTAssertEqual(fixture.frames(), [fixture.first.token: first, fixture.second.token: second])
+        controller.settings.gestures.windowMoveSensitivity = GestureSettings.windowGestureSensitivityRange.upperBound
+        var gesture = fixture.driver(at: first.center)
         gesture.begin(fingers: 4, x: 0.2)
         gesture.drag(fingers: 4, fromX: 0.2, toX: 1)
-        let hoverTarget = try XCTUnwrap(
-            fixture.engine.interactiveMove?.currentHoverTarget,
-            "Overshoot lost the edge drop target"
-        )
-        XCTAssertEqual(hoverTarget.token, fixture.second.token)
-        XCTAssertEqual(hoverTarget.direction, .right)
+        XCTAssertEqual(fixture.handler.liveDragSession?.edgeScroll?.edge, .trailing)
+        XCTAssertEqual(fixture.engine.liveColumnMove?.workspaceId, fixture.workspaceId)
+        let context = try XCTUnwrap(fixture.handler.state.lockedGestureContext)
+        let point = fixture.handler.gestureWindowLocation(for: context)
+        XCTAssertEqual(point, CGPoint(x: frame.maxX - 1, y: first.midY))
+        XCTAssertTrue(second.contains(point))
+        XCTAssertEqual(fixture.handler.livePointer.location, point)
         gesture.end()
+        XCTAssertFalse(fixture.handler.state.isMoving)
         XCTAssertEqual(fixture.windowOrder(), [fixture.second.token, fixture.first.token])
     }
 
@@ -959,7 +1166,6 @@ final class TrackpadWindowGestureTests: XCTestCase {
         settings.gestures.windowMoveFingerCount = .four
         settings.gestures.windowResizeEnabled = true
         settings.gestures.windowResizeFingerCount = .three
-        settings.gestures.windowGestureSensitivity = 1.0
         return controller
     }
 
@@ -1049,6 +1255,11 @@ final class TrackpadWindowGestureTests: XCTestCase {
         _ = controller.workspaceManager.focusWorkspace(named: "1")
         controller.enableDwindleLayout()
         let engine = try XCTUnwrap(controller.dwindleEngine)
+        controller.workspaceManager.withEngineMutationScope(in: workspaceId) {
+            controller.dwindleLayoutHandler.applyResolvedSettings(
+                controller.resolvedDwindleSettings(for: monitor), to: engine
+            )
+        }
         var tokens: [WindowToken] = []
         for windowId in 1 ... 2 {
             let token = controller.workspaceManager.addWindow(

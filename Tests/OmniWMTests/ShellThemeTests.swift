@@ -5,7 +5,6 @@ import AppKit
 @testable import OmniWM
 import OmniWMScriptHost
 import OmniWMShellCore
-import TOML
 import XCTest
 
 @MainActor
@@ -25,9 +24,11 @@ final class ShellThemeTests: XCTestCase {
         }
         let header = UnsafeRawPointer(bytes).loadUnaligned(as: omni_wire_header.self)
         let nodes = (0 ..< Int(header.node_count)).map { index in
-            UnsafeRawPointer(bytes + MemoryLayout<omni_wire_header>.stride + index * MemoryLayout<omni_wire_node>
-                .stride)
-                .loadUnaligned(as: omni_wire_node.self)
+            UnsafeRawPointer(
+                bytes + MemoryLayout<omni_wire_header>.stride + index * MemoryLayout<omni_wire_node>
+                    .stride
+            )
+            .loadUnaligned(as: omni_wire_node.self)
         }
         return (status, nodes)
     }
@@ -116,14 +117,15 @@ final class ShellThemeTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let themes = root.appendingPathComponent("themes", isDirectory: true)
         try FileManager.default.createDirectory(at: themes, withIntermediateDirectories: true)
-        try Data("profiles.default.theme = \"ocean\"\nprofiles.default.leading = [\"clock\"]\n".utf8)
-            .write(to: root.appendingPathComponent("shell.toml"))
+        try Data("return { profiles = { default = { theme = \"ocean\", leading = { \"clock\" } } } }\n".utf8)
+            .write(to: root.appendingPathComponent("shell.luau"))
         let fallback = try XCTUnwrap(ShellConfig.load(shellDirectory: root))
         XCTAssertEqual(fallback.themeName, "native")
         XCTAssertEqual(fallback.theme, ShellTheme.native)
         XCTAssertEqual(fallback.leading, ["clock"])
 
-        try Data("[light]\naccent = \"#112233\"\n".utf8).write(to: themes.appendingPathComponent("ocean.toml"))
+        try Data("return { light = { accent = \"#112233\" } }\n".utf8)
+            .write(to: themes.appendingPathComponent("ocean.luau"))
         let config = try XCTUnwrap(ShellConfig.load(shellDirectory: root))
         XCTAssertEqual(config.themeName, "ocean")
         XCTAssertEqual(config.theme.light[ShellRole.accent.rawValue], NSColor(shellHex: "#112233"))
@@ -139,19 +141,27 @@ final class ShellThemeTests: XCTestCase {
         var themes = [("native", ShellTheme.native)]
         for (profile, source) in sources {
             let name = source.deletingPathExtension().lastPathComponent
-            try Data("profile = \"\(profile)\"\nprofiles.\(profile).theme = \"\(name)\"\n".utf8)
-                .write(to: root.appendingPathComponent("shell.toml"))
+            try Data(
+                """
+                return {
+                    profile = "\(profile)",
+                    profiles = { \(profile) = { theme = "\(name)" } },
+                }
+
+                """.utf8
+            )
+            .write(to: root.appendingPathComponent("shell.luau"))
             let config = try XCTUnwrap(ShellConfig.load(shellDirectory: root), name)
             XCTAssertEqual(config.themeName, name)
             themes.append((name, config.theme))
         }
-        let wallpaper = root.appendingPathComponent("themes/\(ShellWallpaperPalette.themeName).toml")
+        let wallpaper = root.appendingPathComponent("themes/\(ShellWallpaperPalette.themeName).luau")
         for image in ShellWallpaperPaletteTests.wallpapers {
             for scheme in ShellWallpaperScheme.allCases {
                 let text = ShellWallpaperPalette.theme(pixels: image.pixels, scheme: scheme)
                 _ = try ShellWallpaperPalette.write(text, to: wallpaper)
-                try Data("profile = \"default\"\nprofiles.default.theme = \"wallpaper\"\n".utf8)
-                    .write(to: root.appendingPathComponent("shell.toml"))
+                try Data("return { profile = \"default\", profiles = { default = { theme = \"wallpaper\" } } }\n".utf8)
+                    .write(to: root.appendingPathComponent("shell.luau"))
                 let label = "wallpaper \(image.name) \(scheme)"
                 themes.append((label, try XCTUnwrap(ShellConfig.load(shellDirectory: root), label).theme))
             }
@@ -199,11 +209,10 @@ final class ShellThemeTests: XCTestCase {
 
     func testThemesKeepTheContainerRolesTheySet() throws {
         var problems: [String] = []
-        let toml = try TOMLDecoder().decode([String: TOMLNode].self, from: Data("""
-        [dark]
-        tertiaryAccent = "#123456"
-        """.utf8))
-        let theme = ShellTheme(toml: toml, name: "test", problems: &problems)
+        let themeValues = try ShellLuauFixture.table("""
+        return { dark = { tertiaryAccent = "#123456" } }
+        """)
+        let theme = ShellTheme(values: themeValues, name: "test", problems: &problems)
         XCTAssertEqual(problems, [])
         XCTAssertFalse(theme.derivedDark.contains(.tertiaryAccent))
         XCTAssertTrue(theme.derivedDark.contains(.secondaryAccent))
@@ -231,18 +240,16 @@ final class ShellThemeTests: XCTestCase {
     }
 
     func testThemeBorderGradientResolvesRoleAndHexStopsInTheirAppearances() throws {
-        let toml = try TOMLDecoder().decode([String: TOMLNode].self, from: Data("""
-        [borderGradient]
-        light = ["blue", "#FF000080"]
-        dark = ["accent", "tertiaryAccent"]
-        [light]
-        blue = "#0000FF"
-        [dark]
-        accent = "#FF0000"
-        tertiaryAccent = "#00FF00"
-        """.utf8))
+        let values: [String: SettingsLuauValue] = [
+            "borderGradient": .record([
+                "light": .list([.string("blue"), .string("#FF000080")]),
+                "dark": .list([.string("accent"), .string("tertiaryAccent")]),
+            ]),
+            "light": .record(["blue": .string("#0000FF")]),
+            "dark": .record(["accent": .string("#FF0000"), "tertiaryAccent": .string("#00FF00")]),
+        ]
         var problems: [String] = []
-        let theme = ShellTheme(toml: toml, name: "coast", problems: &problems)
+        let theme = ShellTheme(values: values, name: "coast", problems: &problems)
         let gradient = try XCTUnwrap(theme.borderGradient)
         XCTAssertTrue(problems.isEmpty)
         XCTAssertTrue(gradient.enabled)
@@ -254,12 +261,12 @@ final class ShellThemeTests: XCTestCase {
     }
 
     func testThemeBorderGradientDefaultsPerAppearanceAndReportsInvalidStops() throws {
-        let colors: [String: TOMLNode] = [
-            "light": .table(["accent": .string("#112233"), "tertiaryAccent": .string("#445566")]),
-            "dark": .table(["accent": .string("#778899"), "tertiaryAccent": .string("#AABBCC")])
+        let colors: [String: SettingsLuauValue] = [
+            "light": .record(["accent": .string("#112233"), "tertiaryAccent": .string("#445566")]),
+            "dark": .record(["accent": .string("#778899"), "tertiaryAccent": .string("#AABBCC")])
         ]
         var problems: [String] = []
-        let theme = ShellTheme(toml: colors, name: "coast", problems: &problems)
+        let theme = ShellTheme(values: colors, name: "coast", problems: &problems)
         let fallback = try XCTUnwrap(theme.borderGradient)
         XCTAssertTrue(problems.isEmpty)
         XCTAssertEqual(fallback.start.red, 0x11 / 255.0, accuracy: 0.0001)
@@ -267,19 +274,19 @@ final class ShellThemeTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(fallback.dark?.start).red, 0x77 / 255.0, accuracy: 0.0001)
         XCTAssertEqual(try XCTUnwrap(fallback.dark?.end).red, 0xAA / 255.0, accuracy: 0.0001)
         XCTAssertNil(ShellTheme.native.borderGradient)
-        let wallpaper = ShellTheme(toml: colors, name: ShellWallpaperPalette.themeName, problems: &problems)
+        let wallpaper = ShellTheme(values: colors, name: ShellWallpaperPalette.themeName, problems: &problems)
         XCTAssertNil(wallpaper.borderGradient)
 
-        let invalidStops: [TOMLNode] = [
-            .array([.string("blue")]), .array([.string("missing"), .string("red")]), .boolean(true)
+        let invalidStops: [SettingsLuauValue] = [
+            .list([.string("blue")]), .list([.string("missing"), .string("red")]), .boolean(true)
         ]
         for invalid in invalidStops {
             var document = colors
-            document["borderGradient"] = .table([
-                "light": invalid, "dark": .array([.string("#000000"), .string("#FFFFFF")])
+            document["borderGradient"] = .record([
+                "light": invalid, "dark": .list([.string("#000000"), .string("#FFFFFF")])
             ])
             problems = []
-            let parsed = ShellTheme(toml: document, name: "coast", problems: &problems)
+            let parsed = ShellTheme(values: document, name: "coast", problems: &problems)
             let gradient = try XCTUnwrap(parsed.borderGradient)
             XCTAssertEqual(gradient.start, fallback.start)
             XCTAssertEqual(gradient.end, fallback.end)
@@ -291,7 +298,7 @@ final class ShellThemeTests: XCTestCase {
         var document = colors
         document["borderGradient"] = .integer(123)
         problems = []
-        XCTAssertEqual(ShellTheme(toml: document, name: "coast", problems: &problems).borderGradient, fallback)
+        XCTAssertEqual(ShellTheme(values: document, name: "coast", problems: &problems).borderGradient, fallback)
         XCTAssertTrue(problems.contains { $0.contains("[borderGradient] must be a table") })
     }
 
@@ -301,8 +308,16 @@ final class ShellThemeTests: XCTestCase {
         XCTAssertEqual(try ShellStyleFixture.prepare(into: root), [])
         for (profile, source) in try ShellStyleFixture.themes() {
             let name = source.deletingPathExtension().lastPathComponent
-            try Data("profile = \"\(profile)\"\nprofiles.\(profile).theme = \"\(name)\"\n".utf8)
-                .write(to: root.appendingPathComponent("shell.toml"))
+            try Data(
+                """
+                return {
+                    profile = "\(profile)",
+                    profiles = { \(profile) = { theme = "\(name)" } },
+                }
+
+                """.utf8
+            )
+            .write(to: root.appendingPathComponent("shell.luau"))
             let config = try XCTUnwrap(ShellConfig.load(shellDirectory: root), name)
             XCTAssertEqual(config.themeName, name)
             XCTAssertNotEqual(
@@ -316,11 +331,11 @@ final class ShellThemeTests: XCTestCase {
         }
         let source = try XCTUnwrap(ShellStyleFixture.themeFiles(in: ShellStyleFixture.defaults).first)
         let name = source.deletingPathExtension().lastPathComponent
-        try Data("profile = \"default\"\nprofiles.default.theme = \"\(name)\"\n".utf8)
-            .write(to: root.appendingPathComponent("shell.toml"))
+        try Data("return { profile = \"default\", profiles = { default = { theme = \"\(name)\" } } }\n".utf8)
+            .write(to: root.appendingPathComponent("shell.luau"))
         var problems: [String] = []
         let original = try ShellTheme(
-            toml: TOMLDecoder().decode([String: TOMLNode].self, from: Data(contentsOf: source)),
+            values: ShellLuauFixture.table(at: source),
             name: name, problems: &problems
         )
         XCTAssertEqual(problems, [])
@@ -328,7 +343,8 @@ final class ShellThemeTests: XCTestCase {
         let accent = "#112233"
         let themes = root.appendingPathComponent("themes", isDirectory: true)
         try FileManager.default.createDirectory(at: themes, withIntermediateDirectories: true)
-        try Data("[dark]\naccent = \"\(accent)\"\n".utf8).write(to: themes.appendingPathComponent("\(name).toml"))
+        try Data("return { dark = { accent = \"\(accent)\" } }\n".utf8)
+            .write(to: themes.appendingPathComponent("\(name).luau"))
         let override = try XCTUnwrap(ShellConfig.load(shellDirectory: root))
         XCTAssertEqual(override.theme.dark[ShellRole.accent.rawValue], NSColor(shellHex: accent))
         XCTAssertEqual(override.theme.light, ShellTheme.native.light)
@@ -338,8 +354,11 @@ final class ShellThemeTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try Data("profiles.default.leading = [\"menu\"]\nprofiles.default.trailing = [\"clock\", \"wm\"]\n".utf8)
-            .write(to: root.appendingPathComponent("shell.toml"))
+        try Data(
+            "return { profiles = { default = { leading = { \"menu\" }, trailing = { \"clock\", \"wm\" } } } }\n"
+                .utf8
+        )
+        .write(to: root.appendingPathComponent("shell.luau"))
         let config = try XCTUnwrap(ShellConfig.load(shellDirectory: root))
         XCTAssertEqual(config.lane(of: "menu").lane, .leading)
         XCTAssertEqual(config.lane(of: "wm").rank, 1)

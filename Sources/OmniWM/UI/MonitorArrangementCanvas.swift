@@ -52,8 +52,9 @@ struct MonitorArrangementTile: View {
     }
 
     private var accessibilityName: String {
+        let name = displayLabel?.accessibilityName ?? fallbackName
         guard let identifierNumber else { return name }
-        return String(localized: "Display \(identifierNumber), \(name)")
+        return "Display \(identifierNumber), \(name)"
     }
 
     var body: some View {
@@ -100,25 +101,42 @@ struct MonitorArrangementTile: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(isMain ? String(localized: "\(accessibilityName), main display") : accessibilityName)
+        .accessibilityLabel(isMain ? "\(accessibilityName), main display" : accessibilityName)
     }
 }
 
 struct RoutingArrangementCanvas: View {
     struct Tile: Identifiable {
-        let id: Monitor.ID
+        let monitor: Monitor
         let column: Int
         let row: Int
         let displayLabel: MonitorDisplayLabel?
-        let fallbackName: String
-        let isMain: Bool
-        var identifierNumber: Int?
+        let identifierNumber: Int?
+
+        var id: Monitor.ID {
+            monitor.id
+        }
+
+        init(
+            monitor: Monitor,
+            column: Int,
+            row: Int,
+            displayLabel: MonitorDisplayLabel?,
+            identifierNumber: Int? = nil
+        ) {
+            self.monitor = monitor
+            self.column = column
+            self.row = row
+            self.displayLabel = displayLabel
+            self.identifierNumber = identifierNumber
+        }
     }
 
     let tiles: [Tile]
     let selected: Monitor.ID?
     let onSelect: (Monitor.ID) -> Void
     let onPlace: (Monitor.ID, Int, Int) -> Void
+    var alignment = MouseWarpAlignment.proportional
     var height: CGFloat = 200
 
     private let spacing: CGFloat = 8
@@ -126,6 +144,15 @@ struct RoutingArrangementCanvas: View {
 
     @State private var draggingID: Monitor.ID?
     @State private var dragTranslation: CGSize = .zero
+
+    private var tileAnchor: Alignment {
+        switch alignment {
+        case .start: .topLeading
+        case .end: .bottomTrailing
+        case .proportional,
+             .center: .center
+        }
+    }
 
     private var minColumn: Int {
         tiles.map(\.column).min() ?? 0
@@ -152,8 +179,11 @@ struct RoutingArrangementCanvas: View {
                 padding: padding,
                 spacing: spacing
             )
+            let sizes = MonitorArrangementGeometry.routingTileSizes(
+                for: tiles.map(\.monitor), alignment: alignment, cell: fit.cellSize
+            )
             ZStack(alignment: .topLeading) {
-                ForEach(tiles) { tile in
+                ForEach(Array(zip(tiles, sizes)), id: \.0.id) { tile, size in
                     let frame = MonitorArrangementGeometry.cellFrame(
                         column: tile.column - minColumn,
                         row: tile.row - minRow,
@@ -162,12 +192,18 @@ struct RoutingArrangementCanvas: View {
                     )
                     MonitorArrangementTile(
                         displayLabel: tile.displayLabel,
-                        fallbackName: tile.fallbackName,
-                        isMain: tile.isMain,
+                        fallbackName: tile.monitor.name,
+                        isMain: tile.monitor.isMain,
                         isSelected: tile.id == selected,
                         identifierNumber: tile.identifierNumber
                     )
-                    .frame(width: frame.width, height: frame.height)
+                    .frame(width: size.width, height: size.height)
+                    .frame(
+                        width: frame.width,
+                        height: frame.height,
+                        alignment: tileAnchor
+                    )
+                    .contentShape(Rectangle())
                     .offset(
                         x: frame.minX + (draggingID == tile.id ? dragTranslation.width : 0),
                         y: frame.minY + (draggingID == tile.id ? dragTranslation.height : 0)
@@ -178,6 +214,7 @@ struct RoutingArrangementCanvas: View {
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+            .environment(\.layoutDirection, .leftToRight)
         }
         .frame(height: height)
         .frame(maxWidth: .infinity)
@@ -225,21 +262,10 @@ struct RoutingAccessibleEditor: View {
         ForEach(rows) { row in
             LabeledContent(row.name) {
                 HStack(spacing: 6) {
-                    moveButton(row, .left, symbol: "arrow.left", label: String(localized: LocalizedStringResource(
-                        "monitor.moveDirection.left", defaultValue: "left",
-                        comment: "Physical monitor movement direction"
-                    )))
-                    moveButton(row, .up, symbol: "arrow.up", label: String(localized: LocalizedStringResource(
-                        "monitor.moveDirection.up", defaultValue: "up", comment: "Physical monitor movement direction"
-                    )))
-                    moveButton(row, .down, symbol: "arrow.down", label: String(localized: LocalizedStringResource(
-                        "monitor.moveDirection.down", defaultValue: "down",
-                        comment: "Physical monitor movement direction"
-                    )))
-                    moveButton(row, .right, symbol: "arrow.right", label: String(localized: LocalizedStringResource(
-                        "monitor.moveDirection.right", defaultValue: "right",
-                        comment: "Physical monitor movement direction"
-                    )))
+                    moveButton(row, .left, symbol: "arrow.left", label: "left")
+                    moveButton(row, .up, symbol: "arrow.up", label: "up")
+                    moveButton(row, .down, symbol: "arrow.down", label: "down")
+                    moveButton(row, .right, symbol: "arrow.right", label: "right")
                 }
                 .environment(\.layoutDirection, .leftToRight)
             }

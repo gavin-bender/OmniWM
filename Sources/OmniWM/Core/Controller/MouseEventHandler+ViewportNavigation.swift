@@ -38,7 +38,14 @@ extension MouseEventHandler {
                     vstate.preservesGestureOffset = true
                 }
             }
-            driver.beginGesture(in: wsId, isTrackpad: true, usesPointDeltas: usesPointDeltas, timestamp: timestamp)
+            if driver.beginGesture(in: wsId, isTrackpad: true, usesPointDeltas: usesPointDeltas, timestamp: timestamp) != nil,
+               engine.fullSpanViewportRestoreCount > 0,
+               engine.states[wsId]?.fullSpanViewportRestore != nil
+            {
+                controller.workspaceManager.withEngineMutationScope(in: wsId) {
+                    engine.discardFullSpanViewportRestore(in: wsId)
+                }
+            }
         }
 
         guard let gestureSessionID = driver.gestureSessionID(in: wsId) else {
@@ -47,7 +54,7 @@ extension MouseEventHandler {
         }
         state.viewportGestureSessionID = gestureSessionID
 
-        driver.updateGesture(
+        let moved = driver.updateGesture(
             in: wsId,
             delta: Double(delta),
             timestamp: timestamp,
@@ -55,6 +62,11 @@ extension MouseEventHandler {
             viewportWidth: Double(viewportSpan)
         )
         controller.layoutRefreshController.startScrollAnimation(for: wsId, forGesture: true)
+        if moved, state.viewportGestureSessionID == gestureSessionID,
+           !controller.niriLayoutHandler.applyTrackpadMovement(in: wsId, engine: engine, monitor: monitor)
+        {
+            driver.deferTrackpadLayout(in: wsId, sessionID: gestureSessionID)
+        }
     }
 
     func resolveScrollContext(at location: CGPoint) -> ScrollContext? {
@@ -108,11 +120,25 @@ extension MouseEventHandler {
         return engine.projectedActiveWindow(in: columns[activeColumnIndex])
     }
 
-    func focusViewportSelectionAfterGesture(_ window: NiriWindow) {
+    func focusViewportSelectionAfterGesture(
+        _ window: NiriWindow, in workspaceId: WorkspaceDescriptor.ID, orientation: Monitor.Orientation
+    ) {
         guard let controller else { return }
         guard !controller.hasFrontmostOwnedWindow else { return }
-        guard controller.workspaceManager.selectedManagedToken != window.token else { return }
-        controller.focusWindow(window.token, origin: .viewportSwipe)
+        let pending = controller.workspaceManager.pendingFocusedToken
+        if controller.workspaceManager.selectedManagedToken == window.token {
+            guard let pending, pending != window.token else { return }
+        } else if pending == window.token, controller.intentLedger.activeManagedRequest?.origin == .viewportGesture {
+            return
+        }
+        let animatesViewport = controller.workspaceManager.animationDriver.hasMotion(in: workspaceId)
+        controller.focusWindow(
+            window.token,
+            origin: .viewportGesture,
+            raisesWindow: !animatesViewport,
+            defersRetryRaise: animatesViewport,
+            gestureLandingOrientation: animatesViewport ? orientation : nil
+        )
     }
 
     func rememberViewportFocusAnchor(

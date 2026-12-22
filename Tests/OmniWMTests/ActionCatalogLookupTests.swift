@@ -21,6 +21,17 @@ final class ActionCatalogLookupTests: XCTestCase {
         }
     }
 
+    func testRenameWorkspaceIsPaletteOnlyCommand() throws {
+        let spec = try XCTUnwrap(ActionCatalog.spec(for: "renameWorkspace"))
+
+        XCTAssertEqual(spec.command, .renameWorkspace)
+        XCTAssertEqual(spec.title, "Rename Workspace")
+        XCTAssertEqual(spec.visibility, .unassignable)
+        XCTAssertNil(spec.ipcCommandName)
+        XCTAssertFalse(ActionCatalog.defaultHotkeyBindings().contains { $0.id == spec.id })
+        XCTAssertTrue(try XCTUnwrap(ActionCatalog.normalizedSearchTerms(for: spec.id)).contains("rename"))
+    }
+
     func testUncataloguedCommandsKeepDisplayFallbacks() {
         let commands: [(HotkeyCommand, LayoutCompatibility)] = [
             (.column(.moveToIndex(123)), .shared),
@@ -87,28 +98,6 @@ final class ActionCatalogLookupTests: XCTestCase {
 
         XCTAssertTrue(consumeTerms.contains("consume"))
         XCTAssertTrue(expelTerms.contains("expel"))
-    }
-
-    func testCanonicalSourceTitleIgnoresTranslatedCatalogValue() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let localizationDirectory = directory.appendingPathComponent("fr.lproj")
-        try FileManager.default.createDirectory(at: localizationDirectory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        try "\"command.focus.left\" = \"Focaliser gauche\";".write(
-            to: localizationDirectory.appendingPathComponent("Commands.strings"),
-            atomically: true,
-            encoding: .utf8
-        )
-        let resource = LocalizedStringResource(
-            "command.focus.left",
-            defaultValue: "Focus Left",
-            table: "Commands",
-            locale: Locale(identifier: "fr"),
-            bundle: .atURL(directory)
-        )
-
-        XCTAssertEqual(String(localized: resource), "Focaliser gauche")
-        XCTAssertEqual(ActionCatalog.canonicalSourceTitle(for: resource), "Focus Left")
     }
 
     func testSearchNormalizationHandlesNativeCaseAndCombiningMarks() {

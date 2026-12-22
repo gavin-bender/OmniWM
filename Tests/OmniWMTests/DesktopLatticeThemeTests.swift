@@ -22,7 +22,7 @@ final class DesktopLatticeThemeTests: XCTestCase {
         let aFile = try XCTUnwrap(a.outputs.first).path
         let bFile = try XCTUnwrap(b.outputs.first).path
         XCTAssertNotEqual(aFile, bFile)
-        var job = AppThemeJob(palette: paletteA, dark: false, appearanceChanged: false, targets: [a])
+        var job = AppThemeJob(palette: paletteA, dark: false, targets: [a])
         let conflict = scoped.run(job).results[a.id]
         XCTAssertEqual(conflict?.outcome, .conflict)
         XCTAssertEqual(conflict?.conflictPaths, [DesktopLatticeTheme.settingsPath])
@@ -46,9 +46,9 @@ final class DesktopLatticeThemeTests: XCTestCase {
         XCTAssertEqual((variants[1]["terminal"] as? [String: String])?.count, 16)
         XCTAssertEqual(sandbox.read(settingsPath), initial.replacingOccurrences(of: #""theme":"""#, with: "\"theme\":\"\(aID)\""))
 
-        let newAppearance = AppThemeJob(palette: paletteA, dark: true, appearanceChanged: true, targets: [a])
+        let newAppearance = AppThemeJob(palette: paletteA, dark: true, targets: [a])
         XCTAssertEqual(scoped.run(newAppearance).results[a.id]?.outcome, .unchanged)
-        let second = AppThemeJob(palette: paletteB, dark: true, appearanceChanged: false, targets: [b])
+        let second = AppThemeJob(palette: paletteB, dark: true, targets: [b])
         XCTAssertEqual(scoped.run(second).results[b.id]?.outcome, .updated)
         let bJSON = try decode(String(contentsOfFile: bFile, encoding: .utf8))
         let bID = try XCTUnwrap(bJSON["id"] as? String)
@@ -63,7 +63,7 @@ final class DesktopLatticeThemeTests: XCTestCase {
         let engine = sandbox.engine(AppThemeFakeEnvironment())
         let palette = AppThemeFixtures.palette
         let (target, scoped) = try DesktopLatticeTheme.plan(palette: palette, engine: engine)
-        var job = AppThemeJob(palette: palette, dark: false, appearanceChanged: false, targets: [target])
+        var job = AppThemeJob(palette: palette, dark: false, targets: [target])
         XCTAssertEqual(scoped.run(job).results[target.id]?.outcome, .updated)
         let custom = #"{"appearance":{"theme":"app.lattice.nord"}}"#
         try sandbox.write(custom, to: settingsPath)
@@ -84,7 +84,7 @@ final class DesktopLatticeThemeTests: XCTestCase {
         let palette = AppThemeFixtures.palette
         let (target, scoped) = try DesktopLatticeTheme.plan(palette: palette, engine: engine)
         let theme = try XCTUnwrap(target.outputs.first).path
-        let job = AppThemeJob(palette: palette, dark: false, appearanceChanged: false, targets: [target])
+        let job = AppThemeJob(palette: palette, dark: false, targets: [target])
         try sandbox.write(#"{"appearance":{"accent":"teal"}}"#, to: settingsPath)
         XCTAssertEqual(scoped.run(job).results[target.id]?.outcome, .conflict)
         for invalid in [
@@ -109,7 +109,7 @@ final class DesktopLatticeThemeTests: XCTestCase {
         try FileManager.default.createDirectory(at: selection.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(at: selection, withDestinationURL: sandbox.path(unrelated))
         let (target, scoped) = try DesktopLatticeTheme.plan(palette: palette, engine: engine)
-        let job = AppThemeJob(palette: palette, dark: false, appearanceChanged: false, targets: [target])
+        let job = AppThemeJob(palette: palette, dark: false, targets: [target])
         XCTAssertEqual(scoped.run(job).results[target.id]?.outcome, .failed)
         XCTAssertEqual(sandbox.read(unrelated), "{}")
     }

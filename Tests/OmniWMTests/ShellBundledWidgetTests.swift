@@ -26,8 +26,8 @@ final class ShellBundledWidgetTests: XCTestCase {
 
     private static let names = [
         "clock", "battery", "volume", "weather", "stats", "workspaces", "scratchpads", "omniwm", "system-stats",
-        "hidden-bar", "media", "calendar", "launcher", "active-window", "input-source", "wifi", "bluetooth",
-        "battery-wifi", "battery-details", "world-clock", "privacy", "control-center"
+        "hidden-bar", "media", "calendar", "launcher", "active-window", "input-source", "wifi", "wifi-networks",
+        "bluetooth", "battery-wifi", "battery-details", "world-clock", "privacy", "control-center"
     ]
 
     private static let essentials = [
@@ -183,6 +183,32 @@ final class ShellBundledWidgetTests: XCTestCase {
                 ShellWiFi(
                     power: true, connected: true, ssid: "Harbourfront", rssi: -58, band: "5 GHz", channel: 149,
                     security: "WPA3 Personal", location: "authorized"
+                ).write(into: &$0)
+            }),
+            ("wifiNetworks", value {
+                let id = { (ssid: String) in ShellWiFiNetwork.id(Data(ssid.utf8)) }
+                ShellWiFiNetworks(
+                    known: [ShellWiFiNetwork(
+                        id: id("Office"),
+                        ssid: "Office",
+                        rssi: -64,
+                        security: "WPA2 Personal",
+                        secured: true,
+                        known: true
+                    )],
+                    other: [
+                        ShellWiFiNetwork(id: id("Café"), ssid: "Café", rssi: -77, security: "Open"),
+                        ShellWiFiNetwork(
+                            id: id("Corp"),
+                            ssid: "Corp",
+                            rssi: -70,
+                            security: "WPA2 Enterprise",
+                            secured: true,
+                            enterprise: true
+                        )
+                    ],
+                    joining: id("Office"),
+                    failure: ShellWiFiFailure(id: id("Café"), message: "The operation couldn’t be completed.")
                 ).write(into: &$0)
             }),
             ("bluetooth", value { writer in
@@ -961,7 +987,7 @@ final class ShellBundledWidgetTests: XCTestCase {
                         let strings = nodes.map { text.string($0.text) }
                         XCTAssertTrue(strings.contains(symbol), "\(style) \(mode)")
                         XCTAssertEqual(
-                            strings.contains(ShellLocalizer.string(label, [])),
+                            strings.contains(label),
                             !vertical,
                             "\(style) \(mode)"
                         )
@@ -1180,6 +1206,64 @@ final class ShellBundledWidgetTests: XCTestCase {
         }
     }
 
+    func testBundledStyleReadersSkipWindowFocusUpdates() throws {
+        var bar = ShellBarData()
+        let inputs = try fullData { seed in
+            seed.style.hidesMenuBar = true
+            seed.workspaces = [workspaceWithFocusedWindow(true)]
+            bar = seed
+        }
+        let resizedHeight = bar.style.height + bar.style.height
+        let focusMoved = [workspaceWithFocusedWindow(false)]
+
+        for name in ["apple-menu", "clock", "control-center", "notifications", "volume", "wifi"] {
+            let widget = try ShellRenderedWidget(name)
+            for (key, bytes) in inputs {
+                XCTAssertEqual(bytes.withUnsafeBufferPointer {
+                    omni_instance_set_value(widget.instance, key, $0.baseAddress, $0.count)
+                }, OMNI_OK, name)
+            }
+            var initial = omni_render_stats()
+            XCTAssertEqual(omni_instance_render(
+                widget.instance, OMNI_VIEW_BAR, ShellRenderTestBudget.unlimited, &initial, nil, 0
+            ), OMNI_OK, name)
+
+            var changed = bar
+            changed.workspaces = focusMoved
+            let focus = stepBarUpdate(widget, changed, name: name)
+            XCTAssertEqual(focus.kind, OMNI_RENDER_IDLE, name)
+            XCTAssertTrue(focus.done, name)
+
+            changed.style.height = resizedHeight
+            let style = stepBarUpdate(widget, changed, name: name)
+            XCTAssertEqual(style.kind, OMNI_RENDER_ROOT, name)
+            XCTAssertEqual(style.unit_status, OMNI_OK, name)
+        }
+    }
+
+    private func stepBarUpdate(
+        _ widget: ShellRenderedWidget, _ bar: ShellBarData, name: String
+    ) -> omni_render_step_stats {
+        widget.set(ShellDataKey.bar.rawValue) { bar.write(to: &$0) }
+        XCTAssertEqual(omni_instance_begin_update(widget.instance, OMNI_VIEW_BAR, ShellDataKey.bar.bit, true), OMNI_OK)
+        defer { omni_instance_cancel_update(widget.instance, OMNI_VIEW_BAR) }
+        var step = omni_render_step_stats()
+        XCTAssertEqual(omni_instance_step_update(
+            widget.instance, OMNI_VIEW_BAR, ShellRenderTestBudget.unlimited, &step, nil, 0
+        ), OMNI_OK, name)
+        return step
+    }
+
+    private func workspaceWithFocusedWindow(_ focused: Bool) -> ShellBarWorkspace {
+        let window = ShellBarWindow(id: "window", title: "Window", focused: focused, hidden: false)
+        let windows = [window]
+        let item = ShellBarItem(
+            id: window.id, bundle: "", name: window.title, focused: focused,
+            count: windows.count, hidden: windows.count(where: \.hidden), windows: windows
+        )
+        return ShellBarWorkspace(id: "workspace", name: "Workspace", focused: true, windows: [item])
+    }
+
     func testBundledWidgetsRenderWithMissingDataAndIslandLayouts() throws {
         let full = try fullData()
         let essentials = full.filter { Self.essentials.contains($0.0) }
@@ -1251,8 +1335,10 @@ final class ShellBundledWidgetTests: XCTestCase {
                 let folder = widgets.appendingPathComponent(name)
                 let entry = folder.appendingPathComponent("init.luau")
                 guard FileManager.default.fileExists(atPath: entry.path) else {
-                    XCTAssertTrue(FileManager.default
-                        .fileExists(atPath: folder.appendingPathComponent("component.luau").path))
+                    XCTAssertTrue(
+                        FileManager.default
+                            .fileExists(atPath: folder.appendingPathComponent("component.luau").path)
+                    )
                     continue
                 }
                 let source = try String(contentsOf: entry, encoding: .utf8)
@@ -1374,8 +1460,12 @@ final class ShellBundledWidgetTests: XCTestCase {
     func testHiddenBarStripLeavesItsSurfaceToTheNativeDrawer() throws {
         let data = try fullData { $0.style.height = 32 }
         for style in [ShellDefaults.profile] + (try ShellStyleFixture.names()) {
-            try renderStyle(style, widget: "hidden-bar", data: data, inspect: { view, nodes, _ in
+            try renderStyle(style, widget: "hidden-bar", data: data, inspect: { view, nodes, text in
                 guard view == OMNI_VIEW_POPOUT else { return }
+                let actions = ["hidden-bar activate com.example.a#0", "hidden-bar activate com.example.b#0"]
+                let icons = nodes.filter { actions.contains(text.string($0.action)) }
+                XCTAssertEqual(icons.map { text.string($0.action) }, actions, style)
+                XCTAssertEqual(icons.map { text.string($0.secondary_action) }, actions, style)
                 let root = try XCTUnwrap(nodes.first, style)
                 XCTAssertEqual(root.fill, 0, style)
                 XCTAssertEqual(root.fill_role, 0, style)
@@ -1503,19 +1593,19 @@ final class ShellBundledWidgetTests: XCTestCase {
         let variants = [full, full.filter { (Self.essentials + ["hiddenBar"]).contains($0.0) }]
         let widgets = [
             "battery-wifi", "battery-details", "bluetooth", "calendar", "control-center", "hidden-bar-menu",
-            "input-source", "media", "stats", "system-stats", "volume", "weather", "world-clock", "wifi"
+            "input-source", "media", "stats", "system-stats", "volume", "weather", "world-clock", "wifi",
+            "wifi-networks"
         ]
         for widget in widgets {
-            for data in variants {
+            for (index, data) in variants.enumerated() {
                 try renderStyle("default", widget: widget, data: data, inspect: { view, nodes, _ in
                     guard view == OMNI_VIEW_POPOUT else { return }
                     let empty = nodes.isEmpty || nodes.count == 1 && nodes[0].width == 0 && nodes[0].height == 0
                     if empty {
                         XCTAssertTrue([
-                            "battery-wifi", "battery-details", "bluetooth", "calendar", "input-source", "weather",
-                            "wifi",
+                            "battery-wifi", "battery-details", "bluetooth", "calendar", "input-source", "weather", "wifi", "system-stats",
                             "world-clock"
-                        ].contains(widget), widget)
+                        ].contains(widget) || ["media", "wifi-networks"].contains(widget) && index == 1, widget)
                         for node in nodes {
                             XCTAssertEqual(node.text, 0, widget)
                             XCTAssertEqual(node.action, 0, widget)
@@ -1560,12 +1650,40 @@ final class ShellBundledWidgetTests: XCTestCase {
         }
     }
 
+    func testWiFiNetworksPopoutScrollsInsteadOfOutgrowingAShortDisplay() throws {
+        let networks = { (prefix: String, known: Bool) in
+            (1 ... 12).map { index in
+                ShellWiFiNetwork(
+                    id: ShellWiFiNetwork.id(Data("\(prefix) \(index)".utf8)), ssid: "\(prefix) \(index)",
+                    rssi: -40 - index, security: "WPA2 Personal", secured: true, known: known
+                )
+            }
+        }
+        let data = try fullData { $0.style.height = 32 }.map { key, bytes in
+            key == "wifiNetworks"
+                ? (key, value {
+                    ShellWiFiNetworks(known: networks("Known", true), other: networks("Other", false))
+                        .write(into: &$0)
+                })
+                : (key, bytes)
+        }
+        var rendered = false
+        try renderStyle("default", widget: "wifi-networks", data: data, inspect: { view, nodes, _ in
+            guard view == OMNI_VIEW_POPOUT else { return }
+            let root = try XCTUnwrap(nodes.first)
+            XCTAssertLessThanOrEqual(root.height, 700)
+            XCTAssertTrue(nodes.contains { UInt32($0.flags) & OMNI_NODE_SCROLL != 0 })
+            rendered = true
+        })
+        XCTAssertTrue(rendered)
+    }
+
     func testDefaultControlCenterTabsRenderWithFullAndMissingDataAndUnknownTabsShowOverview() throws {
         let full = try fullData { $0.style.height = 32 }
         let variants = [full, full.filter { Self.essentials.contains($0.0) }]
         let tabs = [
-            ("overview", "Control Center"), ("audio", "Audio"), ("media", "Media"), ("calendar", "Calendar"),
-            ("weather", "Weather"), ("system", "System"), ("apps", "Control Center"), ("unknown", "Control Center")
+            ("overview", "Control Center"), ("audio", "Audio"), ("displays", "Displays"), ("media", "Media"),
+            ("calendar", "Calendar"), ("weather", "Weather"), ("system", "System"), ("apps", "Control Center"), ("unknown", "Control Center")
         ]
         for (index, data) in variants.enumerated() {
             for (tab, title) in tabs {
@@ -1588,9 +1706,9 @@ final class ShellBundledWidgetTests: XCTestCase {
                     inspect: { view, nodes, text in
                         guard view == OMNI_VIEW_POPOUT else { return }
                         let heading = try XCTUnwrap(nodes.first { $0.text != 0 }, tab)
-                        XCTAssertEqual(text.string(heading.text), ShellLocalizer.string(title, []), tab)
+                        XCTAssertEqual(text.string(heading.text), title, tab)
                         let menuBarButton = try XCTUnwrap(nodes.first { text.string($0.action) == "menu-bar show" })
-                        XCTAssertEqual(text.string(menuBarButton.help), ShellLocalizer.string("Menu Bar Apps", []))
+                        XCTAssertEqual(text.string(menuBarButton.help), "Menu Bar Apps")
                         XCTAssertEqual(ShellAction(text.string(menuBarButton.action)), .wm(.showNativeMenuBar))
                         let root = try XCTUnwrap(nodes.first, tab)
                         XCTAssertEqual(
@@ -1611,7 +1729,7 @@ final class ShellBundledWidgetTests: XCTestCase {
             try renderStyle("default", widget: "control-center", data: base + logoData, inspect: { view, nodes, text in
                 guard view == OMNI_VIEW_POPOUT else { return }
                 let labels = nodes.map { text.string($0.text) }
-                let logo = labels.firstIndex(of: ShellLocalizer.string("Apple Logo Light", []))
+                let logo = labels.firstIndex(of: "Apple Logo Light")
                 let hasToggle = nodes.contains { text.string($0.action) == "logo-light toggle" }
                 XCTAssertEqual(hasToggle, enabled != nil)
                 guard let enabled else {
@@ -1619,10 +1737,10 @@ final class ShellBundledWidgetTests: XCTestCase {
                     return
                 }
                 let logoIndex = try XCTUnwrap(logo)
-                let darkMode = try XCTUnwrap(labels.firstIndex(of: ShellLocalizer.string("Dark Mode", [])))
+                let darkMode = try XCTUnwrap(labels.firstIndex(of: "Dark Mode"))
                 XCTAssertLessThan(darkMode, logoIndex)
                 let status = labels.dropFirst(logoIndex + 1).first { !$0.isEmpty }
-                XCTAssertEqual(status, ShellLocalizer.string(enabled ? "On" : "Off", []))
+                XCTAssertEqual(status, enabled ? "On" : "Off")
             })
         }
     }

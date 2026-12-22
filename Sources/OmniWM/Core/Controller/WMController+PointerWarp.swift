@@ -17,13 +17,36 @@ extension WMController {
         publishPointerEdgeTopology()
     }
 
+    func syncLiveDragPointerHold(active: Bool) {
+        guard !settings.pointer.enabled, hasStartedServices, shouldUseMouseWarp() else { return }
+        if active {
+            pointerEdgeBarrier.start()
+            publishPointerEdgeTopology()
+        } else {
+            pointerEdgeBarrier.stop()
+        }
+    }
+
+    var mouseWarpOwnsPointerEdgeTap: Bool {
+        settings.pointer.enabled && shouldUseMouseWarp()
+    }
+
+    func holdPointerForEdgeResize(_ hold: PointerEdgeBarrier.ResizeHold?) {
+        pointerEdgeBarrier.publishResizeHold(hold)
+        guard !mouseWarpOwnsPointerEdgeTap, hasStartedServices, !mouseEventHandler.isLiveColumnDragActive else {
+            return
+        }
+        if hold != nil {
+            pointerEdgeBarrier.start()
+            publishPointerEdgeTopology()
+        } else {
+            pointerEdgeBarrier.stop()
+        }
+    }
+
     func publishPointerEdgeTopology() {
         let monitors = workspaceManager.monitors
         var topology = PointerEdgeTopology()
-        topology.isEnabled = isEnabled && settings.pointer.enabled && monitors.count > 1
-            && !mouseEventHandler.isInputSuppressed
-        topology.monitors = monitors
-        topology.flipY = NSScreen.screens.first?.frame.maxY ?? 0
         if isEnabled, !mouseEventHandler.isInputSuppressed {
             topology.menuBarPushDisplays = workspaceBarManager.edgeMenuRevealDisplays
             if let hold = workspaceBarManager.menuBarHold {
@@ -37,16 +60,21 @@ extension WMController {
                 }
             }
         }
-        if hasStartedServices, topology.isEnabled || !topology.menuBarPushDisplays.isEmpty {
+        topology.isEnabled = isEnabled && !mouseEventHandler.isInputSuppressed
+            && (!topology.menuBarPushDisplays.isEmpty
+                || (monitors.count > 1 && (settings.pointer.enabled || pointerEdgeBarrier.isStarted)))
+        topology.warpsPointer = settings.pointer.enabled
+        if hasStartedServices, topology.isEnabled {
             pointerEdgeBarrier.start()
-        } else {
-            pointerEdgeBarrier.stop()
         }
+        topology.flipY = NSScreen.screens.first?.frame.maxY ?? 0
+        topology.monitors = monitors
         guard topology.isEnabled else {
             pointerEdgeBarrier.publish(topology)
             return
         }
         topology.margin = CGFloat(settings.pointer.margin)
+        topology.alignment = settings.pointer.crossingAlignment
         if settings.pointer.constrainToArrangement, settings.monitors.routingMode == .custom {
             topology.containment = MouseContainment(
                 layout: MonitorRouting.layout(for: monitors, in: settings.monitors.arrangements),
@@ -75,6 +103,31 @@ extension WMController {
     func screen(for monitorId: Monitor.ID) -> NSScreen? {
         guard let monitor = workspaceManager.monitor(byId: monitorId) else { return nil }
         return NSScreen.screens.first(where: { $0.displayId == monitor.displayId })
+    }
+
+    func retryDeferredNiriFocusWarp() {
+        guard let warp = deferredNiriFocusWarp else { return }
+        guard workspaceManager.nativeManagedFocusToken == warp.token,
+              workspaceManager.workspace(for: warp.token) == warp.workspaceId,
+              workspaceManager.monitorIdShowingWorkspace(warp.workspaceId) != nil
+        else {
+            deferredNiriFocusWarp = nil
+            return
+        }
+        guard !niriLayoutHandler.hasScrollAnimation(for: warp.workspaceId) else { return }
+        finishNiriFocusWarp(in: warp.workspaceId)
+    }
+
+    func finishNiriFocusWarp(in workspaceId: WorkspaceDescriptor.ID) {
+        guard moveMouseToFocusedWindowEnabled,
+              workspaceManager.pendingFocusedToken == nil,
+              let token = workspaceManager.nativeManagedFocusToken,
+              workspaceManager.workspace(for: token) == workspaceId
+        else { return }
+
+        deferredNiriFocusWarp = nil
+        guard isManagedWindowDisplayable(token), intentLedger.allowsMouseToFocusedWarp(for: token) else { return }
+        moveMouseToWindow(token, preferredFrame: preferredKeyboardFocusFrame(for: token))
     }
 
     func moveMouseToWindow(_ handle: WindowHandle, preferredFrame: CGRect? = nil) {

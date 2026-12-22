@@ -40,6 +40,15 @@ extension StateReducer {
                 )
                 _ = focusSession.rememberFocus(token, in: workspaceId, mode: mode)
                 plan.focusSession = focusSession
+            } else if windowExistedBeforeMutation,
+                      currentSnapshot.focusSession.pendingManagedFocus.token == token,
+                      let pendingWorkspace = currentSnapshot.focusSession.pendingManagedFocus.workspaceId,
+                      pendingWorkspace != workspaceId
+            {
+                plan.focusSession = reassigningFocusState(
+                    from: currentSnapshot.focusSession, token: token,
+                    sourceWorkspaceId: pendingWorkspace, workspaceId: workspaceId
+                )
             }
         default:
             break
@@ -192,7 +201,7 @@ extension StateReducer {
             case let .external(identity) where identity.pid.map(pids.contains) == true:
                 focusSession.nativeFocusOwner = .external(identity.downgradingToPIDOnly())
             case let .external(identity)
-                where identity.verifiedManagedParentToken.map({ pids.contains($0.pid) }) == true:
+                where identity.parentToken.map({ pids.contains($0.pid) }) == true:
                 focusSession.nativeFocusOwner = .external(identity.clearingVerifiedManagedParent())
             case .managed,
                  .external,

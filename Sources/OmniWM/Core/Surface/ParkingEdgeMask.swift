@@ -65,6 +65,8 @@ final class ParkingEdgeMaskManager {
 
 @MainActor
 final class ParkingEdgeMaskWindow: NSPanel {
+    static let windowLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) - 1)
+
     private enum HoverPhase {
         case outside
         case entered
@@ -116,7 +118,7 @@ final class ParkingEdgeMaskWindow: NSPanel {
         isOpaque = false
         // Keep a nonzero alpha for WindowServer hit testing at the screen edge.
         backgroundColor = NSColor.black.withAlphaComponent(1 / 255)
-        level = .statusBar
+        level = Self.windowLevel
         ignoresMouseEvents = false
         acceptsMouseMovedEvents = true
         hasShadow = false
@@ -161,6 +163,12 @@ final class ParkingEdgeMaskWindow: NSPanel {
     func apply(_ mask: DesiredParkingEdgeMask) {
         let previous = appliedMask
         appliedMask = mask
+        if previous?.drawsMask != mask.drawsMask {
+            let color: NSColor = mask.drawsMask ? .black : .clear
+            isOpaque = mask.drawsMask
+            backgroundColor = color
+            contentView?.layer?.backgroundColor = color.cgColor
+        }
         if previous?.frame != mask.frame || frame != mask.frame {
             endHover()
             setFrame(mask.frame, display: true)

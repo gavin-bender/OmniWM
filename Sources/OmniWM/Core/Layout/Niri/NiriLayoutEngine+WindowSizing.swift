@@ -22,53 +22,57 @@ extension NiriLayoutEngine {
         return usableHeight / totalWeight
     }
 
-    func setWindowSizingMode(
-        _ window: NiriWindow,
-        motion: MotionSnapshot,
-        mode: SizingMode,
-        state: inout ViewportState
-    ) {
-        let previousMode = window.sizingMode
-
-        if previousMode == mode {
-            return
-        }
-
-        if previousMode == .fullscreen, mode == .normal {
-            if let savedHeight = window.savedHeight {
-                window.height = savedHeight
-                window.savedHeight = nil
-            }
-
-            if let savedOffset = state.viewOffsetToRestore {
-                state.animateViewOffsetRestore(savedOffset, motion: motion)
-            }
-        }
-
-        if previousMode == .normal, mode == .fullscreen {
-            window.savedHeight = window.height
-            state.saveViewOffsetForFullscreen()
-            window.stopMoveAnimations()
-        }
-
-        window.sizingMode = mode
-    }
-
+    @discardableResult
     func toggleFullscreen(
         _ window: NiriWindow,
-        motion: MotionSnapshot,
+        context: borrowing NiriInteractionContext,
         state: inout ViewportState
-    ) {
+    ) -> Bool {
         assertSanctionedMutation()
-        let newMode: SizingMode = window.sizingMode == .fullscreen ? .normal : .fullscreen
-        setWindowSizingMode(window, motion: motion, mode: newMode, state: &state)
+        if window.sizingMode != .fullscreen {
+            if window.sizingMode == .normal {
+                window.savedHeight = window.height
+                state.fullscreenViewportRestore = NiriFullscreenViewportRestore(
+                    token: window.token, offset: state.viewOffset, geometry: context.sizingGeometry
+                )
+                window.stopMoveAnimations()
+            }
+            setSizingMode(.fullscreen, for: window)
+            return false
+        }
+
+        if let savedHeight = window.savedHeight {
+            window.height = savedHeight
+            window.savedHeight = nil
+        }
+
+        let restore = state.fullscreenViewportRestore
+        state.fullscreenViewportRestore = nil
+        let restoredViewport: Bool
+        if let restore, restore.token == window.token, restore.geometry == context.sizingGeometry {
+            state.animateViewOffsetRestore(restore.offset, motion: context.motion)
+            restoredViewport = true
+        } else {
+            restoredViewport = false
+        }
+        setSizingMode(.normal, for: window)
+        return restoredViewport
+    }
+
+    func setSizingMode(_ mode: SizingMode, for window: NiriWindow) {
+        let previous = window.sizingMode
+        window.sizingMode = mode
+        if let onFullscreenChange, (previous == .fullscreen) != (mode == .fullscreen) {
+            onFullscreenChange(window.token, previous == .fullscreen)
+        }
     }
 
     func toggleWindowPrimarySpan(
         _ window: NiriWindow,
         forwards: Bool,
         context: NiriInteractionContext,
-        state: inout ViewportState
+        state: inout ViewportState,
+        readySharedEdgeTokens: borrowing Set<WindowToken>? = nil
     ) {
         assertSanctionedMutation()
         guard let column = findColumn(containing: window, in: context.workspaceId) else { return }
@@ -76,7 +80,8 @@ extension NiriLayoutEngine {
             column,
             forwards: forwards,
             context: context,
-            state: &state
+            state: &state,
+            readySharedEdgeTokens: readySharedEdgeTokens
         )
     }
 
@@ -84,7 +89,8 @@ extension NiriLayoutEngine {
         _ window: NiriWindow,
         change: NiriSizeChange,
         context: NiriInteractionContext,
-        state: inout ViewportState
+        state: inout ViewportState,
+        readySharedEdgeTokens: borrowing Set<WindowToken>? = nil
     ) {
         assertSanctionedMutation()
         guard let column = findColumn(containing: window, in: context.workspaceId) else { return }
@@ -92,11 +98,12 @@ extension NiriLayoutEngine {
             column,
             change: change,
             context: context,
-            state: &state
+            state: &state,
+            readySharedEdgeTokens: readySharedEdgeTokens
         )
     }
 
-    private func availableWindowWidth(
+    func availableWindowWidth(
         in column: NiriContainer,
         projectedWindowCount: Int,
         workingFrame: CGRect

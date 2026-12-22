@@ -14,7 +14,8 @@ struct OmniWMApp: App {
         if CommandLine.arguments.dropFirst().elementsEqual(["--check-bundled-resources"]) {
             let resources = Bundle.omniWMResources
             guard resources.bundleURL.deletingLastPathComponent().path == Bundle.main.resourceURL?.path,
-                  resources.url(forResource: "ShellDefault", withExtension: nil) != nil
+                  resources.url(forResource: "ShellDefault", withExtension: nil) != nil,
+                  resources.url(forResource: "omniwm-config.d", withExtension: "luau") != nil
             else {
                 FileHandle.standardError.write(Data("OmniWM: packaged resources are missing\n".utf8))
                 exit(EXIT_FAILURE)
@@ -30,8 +31,8 @@ struct OmniWMApp: App {
                 exit(EXIT_FAILURE)
             }
         }
+        FormattingLocale.pinEnglish()
         AppRelaunch.awaitPredecessor()
-        AppLanguagePreference.applyConfiguredLanguage()
         let bootstrap = AppBootstrapState()
         _bootstrap = State(wrappedValue: bootstrap)
         AppDelegate.sharedBootstrap = bootstrap
@@ -39,7 +40,14 @@ struct OmniWMApp: App {
 
     var body: some Scene {
         Settings {
-            SettingsSceneRedirectView(bootstrap: bootstrap)
+            EmptyView()
+        }
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { bootstrap.showSettings() }
+                    .keyboardShortcut(",", modifiers: .command)
+                    .disabled(!bootstrap.isReady)
+            }
         }
     }
 }

@@ -91,9 +91,19 @@ final class SpringAnimation {
     private let initialVelocity: Double
     let startTime: TimeInterval
     let config: SpringConfig
-    private let displayRefreshRate: Double
+    private(set) var latestTickTime: TimeInterval
 
-    private var displacement: Double
+    enum Navigation {
+        case none
+        case forward
+        case reversal
+    }
+
+    let navigation: Navigation
+    private var brakesReversal: Bool {
+        navigation == .reversal
+    }
+
     private(set) var duration: TimeInterval
 
     init(
@@ -102,7 +112,8 @@ final class SpringAnimation {
         initialVelocity: Double = 0,
         startTime: TimeInterval,
         config: SpringConfig = .default,
-        displayRefreshRate: Double = 60.0
+        displayRefreshRate: Double = 60.0,
+        navigation: Navigation = .none
     ) {
         let finiteFrom = from.isFinite ? from : (to.isFinite ? to : 0)
         let finiteTarget = to.isFinite ? to : finiteFrom
@@ -116,13 +127,11 @@ final class SpringAnimation {
         self.from = finiteFrom
         target = finiteTarget
         self.startTime = startTime.isFinite ? startTime : 0
-        self.displayRefreshRate = displayRefreshRate.isFinite && displayRefreshRate > 0
-            ? displayRefreshRate
-            : 60
+        latestTickTime = self.startTime
         self.initialVelocity = initialVelocity.isFinite ? initialVelocity : 0
 
         self.config = config
-        displacement = finiteTarget - finiteFrom
+        self.navigation = navigation
         duration = inputsAreFinite && config.isFiniteAndConvergent
             ? Self.duration(
                 from: finiteFrom,
@@ -145,8 +154,13 @@ final class SpringAnimation {
             from: from,
             target: target,
             initialVelocity: initialVelocity,
-            config: config
+            config: config,
+            brakesReversal: brakesReversal
         )
+        return Self.bounded(value, from: from, target: target)
+    }
+
+    private static func bounded(_ value: Double, from: Double, target: Double) -> Double {
         guard value.isFinite else { return target }
         let range = (target - from) * 10.0
         let fromLimit = from - range
@@ -157,6 +171,10 @@ final class SpringAnimation {
         } else {
             return value.clamped(to: targetLimit ... fromLimit)
         }
+    }
+
+    func advanceTick(to time: TimeInterval) {
+        latestTickTime = max(latestTickTime, time)
     }
 
     func isComplete(at time: TimeInterval) -> Bool {
@@ -172,11 +190,8 @@ final class SpringAnimation {
         }
 
         let velocity = Self.velocity(
-            elapsed,
-            from: from,
-            target: displacement,
-            initialVelocity: initialVelocity,
-            config: config
+            after: elapsed, displacement: from - target, initialVelocity: initialVelocity,
+            config: config, brakesReversal: brakesReversal
         )
         return velocity.isFinite ? velocity : 0
     }
@@ -191,7 +206,6 @@ final class SpringAnimation {
         }
         from += delta
         target += delta
-        displacement = target - from
         duration = from.isFinite && target.isFinite && config.isFiniteAndConvergent
             ? Self.duration(
                 from: from,
@@ -217,7 +231,8 @@ final class SpringAnimation {
         from: Double,
         target: Double,
         initialVelocity: Double,
-        config: SpringConfig
+        config: SpringConfig,
+        brakesReversal: Bool = false
     ) -> Double {
         let (beta, omega0) = params(config)
         let x0 = from - target
@@ -225,7 +240,10 @@ final class SpringAnimation {
         let betaX0PlusV0 = beta * x0 + initialVelocity
 
         if abs(beta - omega0) <= Double(Float.ulpOfOne) {
-            return target + envelope * (x0 + betaX0PlusV0 * elapsed)
+            let position = target + envelope * (x0 + betaX0PlusV0 * elapsed)
+            guard brakesReversal else { return position }
+            let phase = beta * elapsed * envelope
+            return position - 0.5 * initialVelocity * elapsed * envelope * phase * phase
         } else if beta < omega0 {
             let omega1 = sqrt(omega0 * omega0 - beta * beta)
             return target + envelope * (
@@ -240,21 +258,22 @@ final class SpringAnimation {
     }
 
     private static func velocity(
-        _ elapsed: TimeInterval,
-        from: Double,
-        target displacement: Double,
+        after elapsed: TimeInterval,
+        displacement x0: Double,
         initialVelocity: Double,
-        config: SpringConfig
+        config: SpringConfig,
+        brakesReversal: Bool = false
     ) -> Double {
-        let to = from + displacement
         let (beta, omega0) = params(config)
-        let x0 = from - to
         let envelope = exp(-beta * elapsed)
         let betaX0PlusV0 = beta * x0 + initialVelocity
 
         if abs(beta - omega0) <= Double(Float.ulpOfOne) {
             let oscillation = x0 + betaX0PlusV0 * elapsed
-            return envelope * (betaX0PlusV0 - beta * oscillation)
+            let speed = envelope * (betaX0PlusV0 - beta * oscillation)
+            guard brakesReversal else { return speed }
+            let phase = beta * elapsed * envelope
+            return speed - 1.5 * initialVelocity * envelope * (1 - beta * elapsed) * phase * phase
         } else if beta < omega0 {
             let omega1 = sqrt(omega0 * omega0 - beta * beta)
             let velocityCoefficient = betaX0PlusV0 / omega1
@@ -355,5 +374,55 @@ final class SpringAnimation {
         }
 
         return max(0, x1)
+    }
+}
+
+extension SpringAnimation {
+    struct UnitDecay {
+        let startTime: TimeInterval
+        let duration: TimeInterval
+        private let initialVelocity: Double
+        private let config: SpringConfig
+
+        init(startTime: TimeInterval, config: SpringConfig, initialVelocity: Double = 0) {
+            self.startTime = startTime
+            self.config = config
+            self.initialVelocity = initialVelocity
+            duration = SpringAnimation.duration(
+                from: 1, target: 0, initialVelocity: initialVelocity, config: config
+            )
+        }
+
+        init(_ spring: SpringAnimation) {
+            startTime = spring.startTime
+            duration = spring.duration
+            initialVelocity = spring.initialVelocity
+            config = spring.config
+        }
+
+        func isComplete(at time: TimeInterval) -> Bool {
+            !time.isFinite || time >= startTime + duration
+        }
+
+        func velocity(at time: TimeInterval) -> Double {
+            guard !isComplete(at: time) else { return 0 }
+            let velocity = SpringAnimation.velocity(
+                after: max(0, time - startTime), displacement: 1, initialVelocity: initialVelocity, config: config
+            )
+            return velocity.isFinite ? velocity : 0
+        }
+
+        func value(at time: TimeInterval) -> CGFloat {
+            guard !isComplete(at: time) else { return 0 }
+            guard time > startTime else { return 1 }
+            let value = SpringAnimation.oscillate(
+                time - startTime, from: 1, target: 0, initialVelocity: initialVelocity, config: config
+            )
+            return SpringAnimation.bounded(value, from: 1, target: 0)
+        }
+
+        func remaining(at time: TimeInterval) -> CGFloat {
+            value(at: time).clamped(to: 0 ... 1)
+        }
     }
 }

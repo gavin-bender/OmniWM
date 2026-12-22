@@ -75,14 +75,13 @@ extension WMController {
     }
 
     @discardableResult
-    private func commitWorkspaceFocusCandidate(
+    func commitWorkspaceFocusCandidate(
         _ token: WindowToken,
         in workspaceId: WorkspaceDescriptor.ID,
-        focusDwindleCandidate: Bool = false
+        focusDwindleCandidate: Bool = false,
+        layout: ActiveLayoutKind? = nil
     ) -> Bool {
-        let monitorId = workspaceManager.monitorId(for: workspaceId)
-
-        switch workspaceManager.activeLayoutKind(for: workspaceId) {
+        switch layout ?? workspaceManager.activeLayoutKind(for: workspaceId) {
         case .niri:
             if let engine = niriEngine,
                let node = engine.findNode(for: token, in: workspaceId)
@@ -90,8 +89,7 @@ extension WMController {
                 _ = workspaceManager.commitWorkspaceSelection(
                     nodeId: node.id,
                     focusedToken: token,
-                    in: workspaceId,
-                    onMonitor: monitorId
+                    in: workspaceId
                 )
                 return false
             }
@@ -102,13 +100,13 @@ extension WMController {
                 _ = workspaceManager.commitWorkspaceSelection(
                     nodeId: nil,
                     focusedToken: token,
-                    in: workspaceId,
-                    onMonitor: monitorId
+                    in: workspaceId
                 )
                 let activation = dwindleLayoutHandler.activateWindow(
                     token,
                     in: workspaceId,
-                    focusAfterLayout: focusDwindleCandidate
+                    focusAfterLayout: focusDwindleCandidate,
+                    isFocusRestoration: focusDwindleCandidate
                 )
                 return focusDwindleCandidate && activation != .missing
             }
@@ -151,7 +149,7 @@ extension WMController {
                     focusDwindleCandidate: true
                 )
                 if !routedDwindleFocus {
-                    focusWindow(preferredRecoveryToken)
+                    focusWindow(preferredRecoveryToken, isFocusRestoration: true)
                 }
                 return
             }
@@ -178,7 +176,7 @@ extension WMController {
             focusDwindleCandidate: true
         )
         if !routedDwindleFocus {
-            focusWindow(nextFocusToken)
+            focusWindow(nextFocusToken, isFocusRestoration: true)
         }
     }
 }

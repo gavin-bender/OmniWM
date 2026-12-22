@@ -5,6 +5,7 @@ import AppKit
 import Carbon
 import Observation
 @testable import OmniWM
+import OmniWMAutomation
 import OmniWMIPC
 import OmniWMScriptHost
 import XCTest
@@ -85,13 +86,21 @@ final class ShellWidgetOutboxTests: XCTestCase {
         original.withUnsafeBytes {
             outbox.publish(name: "widget", generation: 1, key: key, sequence: 1, output: $0)
         }
-        outbox.request(name: "widget", generation: 1, requests: [.init(bar: key.bar, text: "first")])
+        outbox.request(
+            name: "widget",
+            generation: 1,
+            requests: [.init(source: .init(instance: key.instance), text: "first")]
+        )
         await fulfillment(of: [first], timeout: failureBound)
         for sequence in 2 ... 4 {
             wire(stringCount: 1, epoch: 2).withUnsafeBytes {
                 outbox.publish(name: "widget", generation: 1, key: key, sequence: sequence, output: $0)
             }
-            outbox.request(name: "widget", generation: 1, requests: [.init(bar: key.bar, text: "later")])
+            outbox.request(
+                name: "widget",
+                generation: 1,
+                requests: [.init(source: .init(instance: key.instance), text: "later")]
+            )
         }
         await fulfillment(of: [second], timeout: failureBound)
         XCTAssertEqual(sink.batches.count, 2)
@@ -104,6 +113,46 @@ final class ShellWidgetOutboxTests: XCTestCase {
         XCTAssertEqual(current.trees[key]?.sequence, 4)
         XCTAssertEqual(current.stringCount, 3)
         XCTAssertEqual(current.requests.map(\.text), ["later", "later", "later"])
+    }
+
+    func testServiceEffectsKeepTheirOrderAndDiscardOnlyCancelledDesktopRequests() async throws {
+        let name = "widget"
+        let generation = 1
+        let principal = ShellWidgetPrincipal(role: .bar, name: name, source: "fixture")
+        let network = ShellNetworkApproval(key: .init(principal: principal, hosts: ["example.com"]), purpose: nil)
+        let provider = ShellProviderApproval(principal: principal, command: ["helper"], sha256: "fixture")
+        let owner = ShellServiceOwner(generation: ShellInvocation.next(), owner: 0, epoch: 0)
+        func submission() -> ShellDesktopSubmission {
+            ShellDesktopSubmission(
+                request: .init(id: .init(owner: owner, request: ShellInvocation.next()), action: .clipboardRead),
+                component: nil, origin: nil, clicked: false, consent: nil
+            )
+        }
+        let first = submission()
+        let cancelled = submission()
+        let second = submission()
+        let delivered = expectation(description: "combined delivery")
+        let sink = Sink()
+        let outbox = ShellWidgetOutbox { batch in
+            sink.batches.append(batch)
+            delivered.fulfill()
+        }
+        outbox.desktop(name: name, generation: generation, request: first)
+        outbox.beginInvoke(name: name, generation: generation)
+        outbox.desktop(name: name, generation: generation, request: cancelled)
+        outbox.networkApproval(name: name, generation: generation, approval: network)
+        outbox.providerApproval(name: name, generation: generation, approval: provider)
+        outbox.cancelDesktop(name: name, generation: generation, id: cancelled.request.id)
+        outbox.desktop(name: name, generation: generation, request: second)
+        outbox.finishInvoke(
+            name: name, generation: generation, key: ShellTreeKey(bar: ShellBarKey(monitor: .fallback), view: .bar),
+            invocationID: ShellInvocation.next(), failed: false
+        )
+        await fulfillment(of: [delivered], timeout: failureBound)
+        let effects = try XCTUnwrap(sink.batches.first?[name]?.serviceEffects)
+        XCTAssertEqual(effects.desktop.map(\.request.id), [first.request.id, second.request.id])
+        XCTAssertEqual(effects.network, [network])
+        XCTAssertEqual(effects.providers, [provider])
     }
 
     func testEpochChangeReplacesTreesAndStringsWhilePreservingSideEffects() async throws {
@@ -121,7 +170,11 @@ final class ShellWidgetOutboxTests: XCTestCase {
                 outbox.publish(name: "widget", generation: 1, key: key, sequence: 1, output: $0)
             }
         }
-        outbox.request(name: "widget", generation: 1, requests: [.init(bar: bar, text: "pending")])
+        outbox.request(
+            name: "widget",
+            generation: 1,
+            requests: [.init(source: .init(instance: .bar(bar)), text: "pending")]
+        )
         outbox.demand(name: "widget", generation: 1, background: 3)
         outbox.reload(name: "widget", generation: 1)
         outbox.fail(name: "widget", generation: 1, failure: .init(kind: .runtime, message: "first"), deps: 4)
@@ -167,9 +220,11 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         try FileManager.default.createDirectory(at: widget, withIntermediateDirectories: true)
         try Data("function render(ctx) return ui.text{ text = \"hello\" } end".utf8)
             .write(to: widget.appendingPathComponent("init.luau"))
-        try Data("profiles.default.leading = []\nprofiles.default.center = []\nprofiles.default.trailing = [\"test\"]\n"
-            .utf8)
-            .write(to: config.appendingPathComponent("shell/shell.toml"))
+        try Data(
+            "return { profiles = { default = { leading = {}, center = {}, trailing = { \"test\" } } } }\n"
+                .utf8
+        )
+        .write(to: config.appendingPathComponent("shell/shell.luau"))
         controller = WMController(settings: settings)
     }
 
@@ -217,6 +272,38 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         manager.cleanup()
     }
 
+    func testIPCToggleRejectsABarOnlyWidgetWithoutOpeningAPopout() async throws {
+        executionTimeAllowance = failureBound
+        let display = try XCTUnwrap(Monitor.current().first { $0.displayId == CGMainDisplayID() })
+        let manager = makeManager()
+        let desired = barSurface(on: display)
+        manager.apply([desired])
+        await waitForShellWidgets(manager, on: display, count: 1, loaded: "test")
+        let primary = try XCTUnwrap(manager.barsByMonitor[display.id]?.primary)
+        let frame = display.visibleFrame.divided(atDistance: desired.snapshot.barHeight, from: .maxYEdge).slice
+        primary.panel.setFrame(frame, display: false)
+        primary.hostingView.layoutSubtreeIfNeeded()
+        let host = try XCTUnwrap(manager.shellHost)
+        let widget = try XCTUnwrap(host.widgets["test"])
+        let anchor = try XCTUnwrap(widget.instances[ShellBarKey(monitor: display.id)]?.surface?.screenAnchor)
+        XCTAssertTrue(display.frame.contains(anchor.frame.center))
+        XCTAssertFalse(widget.declaration.hasPopout)
+        XCTAssertNil(widget.lastFailure)
+
+        let bar = controller.workspaceBarManager
+        bar.shellHost = host
+        bar.lastBars = manager.lastBars
+        defer { bar.shellHost = nil }
+        let response = await IPCApplicationBridge.shellResponse(
+            for: .toggle(widget: widget.name), id: widget.name, controller: controller
+        )
+
+        XCTAssertEqual(response.code, .notFound)
+        XCTAssertNil(host.popout)
+        XCTAssertNil(widget.lastFailure)
+        XCTAssertEqual(host.slots(for: display.id).map(\.id), [widget.name])
+    }
+
     func testTheHostWatchesTheFontsFolderOfEveryLayer() async throws {
         executionTimeAllowance = failureBound
         let manager = makeManager()
@@ -259,8 +346,8 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         let shell = ShellWidgetHost.shellDirectory(in: controller.settings.settingsFileURL.deletingLastPathComponent())
         try FileManager.default.removeItem(at: shell)
         try FileManager.default.createDirectory(at: shell, withIntermediateDirectories: true)
-        try Data("profiles.default.workspaceBar.position = \"overlappingMenuBar\"\n".utf8)
-            .write(to: shell.appendingPathComponent("shell.toml"))
+        try Data("return { profiles = { default = { workspaceBar = { position = \"overlappingMenuBar\" } } } }\n".utf8)
+            .write(to: shell.appendingPathComponent("shell.luau"))
         let workspace = try XCTUnwrap(controller.workspaceManager.workspaceId(for: "1", createIfMissing: true))
         let token = WindowToken(pid: NSRunningApplication.current.processIdentifier, windowId: 92_305)
         _ = WindowAdmissionTestSupport.track(token, in: workspace, controller: controller)
@@ -400,9 +487,11 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         function render(ctx) return ui.text{ text = "d" } end
         function popout(ctx) return ui.box{ w = 50, h = 30 } end
         """.utf8).write(to: drawer.appendingPathComponent("init.luau"))
-        try Data("profiles.default.trailing = [\"test\", \"drawer\"]\n".utf8)
-            .write(to: drawer.deletingLastPathComponent().deletingLastPathComponent()
-                .appendingPathComponent("shell.toml"))
+        try Data("return { profiles = { default = { trailing = { \"test\", \"drawer\" } } } }\n".utf8)
+            .write(
+                to: drawer.deletingLastPathComponent().deletingLastPathComponent()
+                    .appendingPathComponent("shell.luau")
+            )
         controller.settings.workspaceBar.autoHide = true
         var pointer = display.frame.center
         controller.currentMouseLocation = { pointer }
@@ -456,10 +545,17 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         function popout(ctx) return ui.box{ w = 260, h = 30 } end
         """.utf8).write(to: drawer.appendingPathComponent("init.luau"))
         try Data(
-            "profiles.default.leading = []\nprofiles.default.center = []\nprofiles.default.trailing = [\"test\"]\nprofiles.default.hiddenBarWidget = \"drawer\"\n"
-                .utf8
+            """
+            return {
+                profiles = {
+                    default = { leading = {}, center = {}, trailing = { "test" }, hiddenBarWidget = "drawer" },
+                },
+            }
+
+            """
+            .utf8
         )
-        .write(to: shell.appendingPathComponent("shell.toml"))
+        .write(to: shell.appendingPathComponent("shell.luau"))
         let manager = makeManager()
         defer { manager.cleanup() }
         let bar = barSurface(on: display)
@@ -539,11 +635,12 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         function popout(ctx) return ui.box{ w = 260, h = 30 } end
         """.utf8).write(to: drawer.appendingPathComponent("init.luau"))
         try Data("""
-        profiles.default.leading = []
-        profiles.default.center = []
-        profiles.default.trailing = ["test"]
-        profiles.default.hiddenBarWidget = "drawer"
-        """.utf8).write(to: shell.appendingPathComponent("shell.toml"))
+        return {
+            profiles = {
+                default = { leading = {}, center = {}, trailing = { "test" }, hiddenBarWidget = "drawer" },
+            },
+        }
+        """.utf8).write(to: shell.appendingPathComponent("shell.luau"))
         let manager = makeManager()
         defer { manager.cleanup() }
         manager.apply([barSurface(on: display)])
@@ -581,8 +678,8 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
                     returned.fulfill()
                     return nil
                 },
-                release: { disposition in
-                    XCTAssertEqual(disposition, .conceal)
+                release: { [weak session] in
+                    XCTAssertNil(session?.bundleID)
                     releases += 1
                 },
                 onOpen: { _ in XCTFail("Closed acquisition must not publish") }
@@ -653,10 +750,17 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         function popout(ctx) return ui.box{ w = 260, h = 30 } end
         """.utf8).write(to: drawer.appendingPathComponent("init.luau"))
         try Data(
-            "profiles.default.leading = []\nprofiles.default.center = []\nprofiles.default.trailing = [\"test\"]\nprofiles.default.hiddenBarWidget = \"drawer\"\n"
-                .utf8
+            """
+            return {
+                profiles = {
+                    default = { leading = {}, center = {}, trailing = { "test" }, hiddenBarWidget = "drawer" },
+                },
+            }
+
+            """
+            .utf8
         )
-        .write(to: shell.appendingPathComponent("shell.toml"))
+        .write(to: shell.appendingPathComponent("shell.luau"))
         controller.settings.workspaceBar.enabled = false
         controller.settings.hiddenBar.enabled = true
         let manager = makeManager()
@@ -700,15 +804,8 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
 
     func testHoverDrawersOpenWhenThePointerReachesTheirScreenEdge() async throws {
         executionTimeAllowance = failureBound
-        let monitors = controller.workspaceManager.monitors
-        guard let main = monitors.first(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw MissingTestPrerequisite("drawers need the main display")
-        }
-        let point = CGPoint(x: main.frame.maxX - 0.5, y: main.frame.midY)
-        let edge = ShellDrawerConfig(id: "probe", edge: .right, widgets: [], hover: true)
-        guard ShellEdgeHover.touches(point, edge, main.frame, monitors.map(\.frame)) else {
-            throw MissingTestPrerequisite("the main display's right edge adjoins another display")
-        }
+        let monitor = try XCTUnwrap(controller.workspaceManager.monitors.max(by: { $0.frame.maxX < $1.frame.maxX }))
+        let point = CGPoint(x: monitor.frame.maxX - 0.5, y: monitor.frame.midY)
         let shell = controller.settings.settingsFileURL.deletingLastPathComponent().appendingPathComponent("shell")
         let widget = shell.appendingPathComponent("widgets/test", isDirectory: true)
         try Data("""
@@ -716,24 +813,28 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         function popout(ctx) return ui.box{ w = 50, h = 30 } end
         """.utf8).write(to: widget.appendingPathComponent("init.luau"))
         try Data("""
-        profiles.default.leading = []
-        profiles.default.center = []
-        profiles.default.trailing = ["test"]
-        [profiles.default.drawer.controls]
-        widgets = ["test"]
-        hover = true
-        """.utf8).write(to: shell.appendingPathComponent("shell.toml"))
+        return {
+            profiles = {
+                default = {
+                    leading = {},
+                    center = {},
+                    trailing = { "test" },
+                    drawer = { controls = { widgets = { "test" }, hover = true } },
+                },
+            },
+        }
+        """.utf8).write(to: shell.appendingPathComponent("shell.luau"))
         let manager = makeManager()
         defer { manager.cleanup() }
-        manager.apply([barSurface(on: main)])
-        await waitForShellWidgets(manager, on: main, count: 1)
+        manager.apply([barSurface(on: monitor)])
+        await waitForShellWidgets(manager, on: monitor, count: 1)
         XCTAssertTrue(manager.needsShellEdgeMouseMoves)
 
-        manager.handleAutoHideMouseMoved(at: CGPoint(x: main.frame.midX, y: main.frame.midY))
+        manager.handleAutoHideMouseMoved(at: CGPoint(x: monitor.frame.midX, y: monitor.frame.midY))
         XCTAssertNil(manager.shellHost?.drawer)
         manager.handleAutoHideMouseMoved(at: point)
         XCTAssertEqual(manager.shellHost?.drawer?.id, "controls")
-        XCTAssertEqual(manager.shellHost?.drawer?.monitor, main.id)
+        XCTAssertEqual(manager.shellHost?.drawer?.monitor, monitor.id)
     }
 
     func testFlushDashboardDrawersStayOpenUntilThePointerLeavesThem() async throws {
@@ -749,18 +850,27 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         function popout(ctx) return ui.box{ w = 300, h = 120, fill = "surface" } end
         """.utf8).write(to: widget.appendingPathComponent("init.luau"))
         try Data("""
-        profiles.default.leading = []
-        profiles.default.center = []
-        profiles.default.trailing = ["test"]
-        [profiles.default.drawer.dashboard]
-        edge = "top"
-        widgets = ["test"]
-        hover = true
-        reach = 10
-        width = 400
-        close = "leave"
-        chrome = false
-        """.utf8).write(to: shell.appendingPathComponent("shell.toml"))
+        return {
+            profiles = {
+                default = {
+                    leading = {},
+                    center = {},
+                    trailing = { "test" },
+                    drawer = {
+                        dashboard = {
+                            edge = "top",
+                            widgets = { "test" },
+                            hover = true,
+                            reach = 10,
+                            width = 400,
+                            close = "leave",
+                            chrome = false,
+                        },
+                    },
+                },
+            },
+        }
+        """.utf8).write(to: shell.appendingPathComponent("shell.luau"))
         let manager = makeManager()
         defer { manager.cleanup() }
         manager.apply([barSurface(on: main)])
@@ -812,10 +922,17 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         function popout(ctx) return ui.box{ w = 50, h = 30 } end
         """.utf8).write(to: stats.appendingPathComponent("init.luau"))
         try Data(
-            "profiles.default.leading = []\nprofiles.default.center = []\nprofiles.default.trailing = [\"test\", \"stats\"]\nprofiles.default.systemStatsWidget = \"stats\"\n"
-                .utf8
+            """
+            return {
+                profiles = {
+                    default = { leading = {}, center = {}, trailing = { "test", "stats" }, systemStatsWidget = "stats" },
+                },
+            }
+
+            """
+            .utf8
         )
-        .write(to: shell.appendingPathComponent("shell.toml"))
+        .write(to: shell.appendingPathComponent("shell.luau"))
         let manager = makeManager()
         defer { manager.cleanup() }
         manager.apply([barSurface(on: display)])
@@ -830,8 +947,10 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         XCTAssertEqual(host.systemStatsWidget, "stats")
         XCTAssertTrue(host.shows("stats", on: display.id))
         XCTAssertFalse(host.shows("stats", on: other.id))
-        let anchor = try XCTUnwrap(host.widgets["stats"]?.instances[ShellBarKey(monitor: display.id)]?.surface?
-            .screenAnchor)
+        let anchor = try XCTUnwrap(
+            host.widgets["stats"]?.instances[ShellBarKey(monitor: display.id)]?.surface?
+                .screenAnchor
+        )
         XCTAssertTrue(screen.frame.contains(CGPoint(x: anchor.frame.midX, y: anchor.frame.midY)))
 
         XCTAssertFalse(manager.toggleShellSystemStats(preferring: [other]))
@@ -864,10 +983,17 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         function popout(ctx) return ui.box{ w = 50, h = 30 } end
         """.utf8).write(to: stats.appendingPathComponent("init.luau"))
         try Data(
-            "profiles.default.leading = []\nprofiles.default.center = []\nprofiles.default.trailing = [\"test\"]\nprofiles.default.systemStatsWidget = \"stats\"\n"
-                .utf8
+            """
+            return {
+                profiles = {
+                    default = { leading = {}, center = {}, trailing = { "test" }, systemStatsWidget = "stats" },
+                },
+            }
+
+            """
+            .utf8
         )
-        .write(to: shell.appendingPathComponent("shell.toml"))
+        .write(to: shell.appendingPathComponent("shell.luau"))
         let manager = makeManager()
         defer { manager.cleanup() }
         manager.apply([barSurface(on: display)])
@@ -876,7 +1002,7 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         settled.assertForOverFulfill = false
         let loadFailureDeadline: TimeInterval = 10
         func statsState() -> String? {
-            host.widgetReport.widgets.first { $0.name == "stats" }?.state
+            host.widgetReport.widgets.first { $0.name == "stats" }?.state.rawValue
         }
         let published = host.onWidgetsChange
         host.onWidgetsChange = {
@@ -898,6 +1024,96 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         XCTAssertNil(host.popout)
     }
 
+    func testAShellToggleClickedInTheBarOpensThePanelBesideTheClick() async throws {
+        executionTimeAllowance = failureBound
+        guard let screen = NSScreen.screens.first(where: { $0.displayId == CGMainDisplayID() }) else {
+            throw MissingTestPrerequisite("popouts need the main display")
+        }
+        let display = Monitor(
+            id: .init(displayId: CGMainDisplayID()),
+            displayId: CGMainDisplayID(),
+            frame: screen.frame,
+            visibleFrame: screen.visibleFrame,
+            hasNotch: false,
+            name: "Main"
+        )
+        let shell = controller.settings.settingsFileURL.deletingLastPathComponent().appendingPathComponent("shell")
+        let panel = shell.appendingPathComponent("widgets/panel", isDirectory: true)
+        try FileManager.default.createDirectory(at: panel, withIntermediateDirectories: true)
+        try Data("""
+        function render(ctx) return ui.box{ w = 80, h = 10 } end
+        function popout(ctx) return ui.box{ w = 50, h = 30 } end
+        """.utf8).write(to: panel.appendingPathComponent("init.luau"))
+        let buttonSide: CGFloat = 10
+        let clicker = shell.appendingPathComponent("widgets/clicker", isDirectory: true)
+        try FileManager.default.createDirectory(at: clicker, withIntermediateDirectories: true)
+        try Data("""
+        function render(ctx) return ui.box{ w = \(buttonSide), h = \(buttonSide), onClick = "shell toggle panel" } end
+        function popout(ctx) return render(ctx) end
+        """.utf8).write(to: clicker.appendingPathComponent("init.luau"))
+        try Data("return { profiles = { default = { trailing = { \"clicker\", \"panel\" } } } }\n".utf8)
+            .write(to: shell.appendingPathComponent("shell.luau"))
+        let manager = makeManager()
+        defer { manager.cleanup() }
+        let desired = barSurface(on: display)
+        manager.apply([desired])
+        await waitForShellWidgets(manager, on: display, count: 2, loaded: "panel")
+        await waitForShellWidgets(manager, on: display, count: 2, loaded: "clicker")
+        let primary = try XCTUnwrap(manager.barsByMonitor[display.id]).primary
+        let barWidth = display.visibleFrame.width / 2
+        let barHeight = desired.snapshot.barHeight
+        primary.panel.setFrame(
+            CGRect(
+                x: display.visibleFrame.midX - barWidth / 2, y: display.visibleFrame.maxY - barHeight,
+                width: barWidth, height: barHeight
+            ),
+            display: false
+        )
+        primary.hostingView.layoutSubtreeIfNeeded()
+        let host = try XCTUnwrap(manager.shellHost)
+        let clicked = try XCTUnwrap(host.widgets["clicker"])
+        let bar = ShellBarKey(monitor: display.id)
+        let surface = try XCTUnwrap(clicked.instances[bar]?.surface)
+        let target = try XCTUnwrap(host.widgets["panel"]?.instances[bar]?.surface)
+        let center = CGPoint(x: buttonSide / 2, y: buttonSide / 2)
+        let handle = surface.element(at: center) { $0.action != 0 }
+        XCTAssertNotEqual(handle, .none)
+        let button = surface.anchor(of: handle).frame
+        XCTAssertFalse(try XCTUnwrap(target.screenAnchor).frame.contains(button.center))
+        func click(_ surface: ShellWidgetSurface) {
+            surface.press(at: center)
+            surface.release(at: center)
+        }
+
+        click(surface)
+        let shown = try XCTUnwrap(host.popout)
+        XCTAssertEqual(shown.widget, "panel")
+        XCTAssertEqual(shown.opener, bar)
+        await waitForApply(to: [shown.surface]) { shown.panel.isVisible }
+        let pixel = 1 / screen.backingScaleFactor
+        XCTAssertEqual(shown.panel.frame.midX, button.midX, accuracy: pixel)
+        let delta = -barWidth / 4
+        primary.panel.setFrame(primary.panel.frame.offsetBy(dx: delta, dy: 0), display: false)
+        shown.refreshAnchor()
+        let moved = button.offsetBy(dx: delta, dy: 0)
+        XCTAssertEqual(shown.panel.frame.midX, moved.midX, accuracy: pixel)
+        XCTAssertTrue(shown.currentAnchor.frame.contains(moved.center))
+        XCTAssertFalse(shown.currentAnchor.frame.contains(button.center))
+        click(surface)
+        XCTAssertNil(host.popout)
+
+        XCTAssertTrue(host.toggle("clicker", on: display.id))
+        let parent = try XCTUnwrap(host.popout)
+        await waitForApply(to: [parent.surface]) { parent.panel.isVisible }
+        click(parent.surface)
+        let child = try XCTUnwrap(host.popout)
+        XCTAssertEqual(child.widget, "panel")
+        XCTAssertEqual(child.currentAnchor.frame, try XCTUnwrap(target.screenAnchor).frame)
+        XCTAssertNil(child.opener)
+        host.closePopout()
+        XCTAssertNil(clicked.lastFailure)
+    }
+
     private func makeManager() -> WorkspaceBarManager {
         let manager = WorkspaceBarManager(
             configDirectory: controller.settings.settingsFileURL.deletingLastPathComponent(),
@@ -914,14 +1130,18 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         executionTimeAllowance = failureBound
         let shell = ShellWidgetHost.shellDirectory(in: controller.settings.settingsFileURL.deletingLastPathComponent())
         try Data("""
-        profiles.default.leading = []
-        profiles.default.center = []
-        profiles.default.trailing = []
-        [profiles.default.workspaceBar]
-        height = 31
-        [profiles.default.hiddenBar]
-        enabled = false
-        """.utf8).write(to: shell.appendingPathComponent("shell.toml"))
+        return {
+            profiles = {
+                default = {
+                    leading = {},
+                    center = {},
+                    trailing = {},
+                    workspaceBar = { height = 31 },
+                    hiddenBar = { enabled = false },
+                },
+            },
+        }
+        """.utf8).write(to: shell.appendingPathComponent("shell.luau"))
         controller.settings.hiddenBar.enabled = true
         let manager = makeManager()
         defer { manager.cleanup() }
@@ -938,6 +1158,32 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         XCTAssertNil(controller.settings.workspaceBar.profileOverride)
         XCTAssertNil(controller.settings.hiddenBar.profileOverride)
         XCTAssertTrue(controller.settings.effectiveHiddenBarEnabled)
+    }
+
+    func testAProfileThatPutsTheBarOverTheMenuBarRequestsAutoHideOnTheFirstApply() async throws {
+        executionTimeAllowance = failureBound
+        let shell = ShellWidgetHost.shellDirectory(in: controller.settings.settingsFileURL.deletingLastPathComponent())
+        try Data("""
+        return {
+            profiles = {
+                default = {
+                    leading = {},
+                    center = {},
+                    trailing = {},
+                    workspaceBar = { fullWidth = true, position = "overlappingMenuBar" },
+                },
+            },
+        }
+        """.utf8).write(to: shell.appendingPathComponent("shell.luau"))
+        controller.settings.workspaceBar.fullWidth = false
+        let manager = makeManager()
+        defer { manager.cleanup() }
+        XCTAssertFalse(WorkspaceBarManager.hidesMenuBar(controller.settings.workspaceBar.resolved(for: monitor)))
+
+        manager.apply([barSurface()])
+
+        XCTAssertTrue(WorkspaceBarManager.hidesMenuBar(controller.settings.workspaceBar.resolved(for: monitor)))
+        XCTAssertTrue(manager.menuBarHiddenByShellBars)
     }
 
     func testHiddenBarGlyphsBecomeBitmapsThatOutliveOnePublish() throws {
@@ -959,7 +1205,7 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
                 image: image,
                 size: CGSize(width: 16, height: 16)
             )])
-            return manager.shellHiddenBarBitmaps.first
+            return manager.shellHiddenBarBitmaps.live.first
         }
         let first = try XCTUnwrap(publish(image()))
         XCTAssertNotNil(host.resources.bitmap(first))
@@ -1002,6 +1248,52 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         XCTAssertEqual(instance?.primary.slice, .active)
     }
 
+    func testBothIslandsOfASplitBarUnderADarkMenuBarDrawDark() async throws {
+        let previous = NSApplication.shared.appearance
+        NSApplication.shared.appearance = NSAppearance(named: .aqua)
+        defer { NSApplication.shared.appearance = previous }
+        executionTimeAllowance = failureBound
+        let shell = ShellWidgetHost.shellDirectory(in: controller.settings.settingsFileURL.deletingLastPathComponent())
+        XCTAssertTrue(try ShellProfiles.setValue(
+            "overlappingMenuBar", at: ShellProfiles.key("workspaceBar", of: "default") + ["position"], in: shell
+        ))
+        XCTAssertTrue(try ShellProfiles.setValue(
+            false, at: ShellProfiles.key("workspaceBar", of: "default") + ["fullWidth"], in: shell
+        ))
+        controller.settings.workspaceBar.notchMode = .splitActiveLeft
+        let manager = makeManager()
+        defer { manager.cleanup() }
+        manager.menuBarIsDark = true
+        let focused = WorkspaceBarItem(
+            id: WorkspaceDescriptor.ID(),
+            name: "1",
+            rawName: "1",
+            isFocused: true,
+            tiledWindows: [],
+            floatingWindows: []
+        )
+
+        manager.apply([barSurface(items: [focused])])
+        await waitForShellWidgets(manager)
+        let instance = try XCTUnwrap(manager.barsByMonitor[monitor.id])
+        let secondary = try XCTUnwrap(instance.secondary)
+        XCTAssertEqual(instance.primary.panel.appearance?.name, .darkAqua)
+        XCTAssertEqual(secondary.panel.appearance?.name, .darkAqua)
+        XCTAssertEqual(secondary.hostingView.appearance?.name, .darkAqua)
+        let host = try XCTUnwrap(manager.shellHost)
+        let islands = [WorkspaceBarIslandSlice.active, .secondary]
+        func palette(_ island: WorkspaceBarIslandSlice) -> ShellPalette {
+            host.palette(for: ShellBarKey(monitor: monitor.id, island: island))
+        }
+        XCTAssertTrue(islands.allSatisfy { palette($0) === host.resources.darkPalette })
+
+        manager.menuBarIsDark = false
+        manager.refreshMenuBarAppearance()
+        XCTAssertEqual(instance.primary.panel.appearance?.name, .aqua)
+        XCTAssertEqual(secondary.panel.appearance?.name, .aqua)
+        XCTAssertTrue(islands.allSatisfy { palette($0) === host.resources.palette })
+    }
+
     private func waitForShellWidgets(_ manager: WorkspaceBarManager) async {
         await waitForShellWidgets(manager, on: monitor, count: 1)
     }
@@ -1012,12 +1304,14 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         count: Int,
         loaded widget: String? = nil
     ) async {
-        let widgets = { manager.barsByMonitor[monitor.id]?.model.snapshot.shellWidgets.count }
+        let widgets = { manager.barsByMonitor[monitor.id]?.model.snapshot.shellWidgets ?? [] }
         await waitForBarModel(
-            of: manager, on: monitor, "\(count) shell widgets on \(monitor.name), have \(String(describing: widgets()))"
+            of: manager, on: monitor, "\(count) shell widgets on \(monitor.name), have \(widgets().map(\.id))"
         ) {
-            if let widget, manager.shellHost?.widgets[widget]?.package == nil { return false }
-            return (widgets() ?? 0) >= count
+            let slots = widgets()
+            guard slots.count >= count else { return false }
+            guard let widget else { return true }
+            return manager.shellHost?.widgets[widget]?.package != nil && slots.contains { $0.id == widget }
         }
     }
 
@@ -1120,7 +1414,7 @@ final class ShellWidgetClickTests: XCTestCase {
         notifications: ShellNotificationsController? = nil
     ) throws -> Harness {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let contents = ["shell.toml": "profiles.default.trailing = [\"\(widget)\"]\n"]
+        let contents = ["shell.luau": "return { profiles = { default = { trailing = { \"\(widget)\" } } } }\n"]
             .merging(files, uniquingKeysWith: { $1 })
             .merging(["widgets/\(widget)/init.luau": source], uniquingKeysWith: { $1 })
         for (path, contents) in contents {
@@ -1166,6 +1460,184 @@ final class ShellWidgetClickTests: XCTestCase {
         surface.release(at: point)
     }
 
+    func testAVisibleContainersOnlyChangeLeavesBarReadersUnrendered() async throws {
+        let unit: CGFloat = 10
+        let renamedBadges = "renamed"
+        let harness = try harness("""
+        local renders = 0
+        function render(ctx)
+            renders += 1
+            local renamed = if ctx.data.bar.badges == "\(renamedBadges)" then 1 else 0
+            return ui.box{ w = \(unit) * renders + renamed, h = \(unit) }
+        end
+        """)
+        defer { harness.close() }
+        let host = harness.host
+        await harness.layoutChanges.wait { harness.slot?.size.width == unit }
+
+        harness.sink.bars[Harness.bar]?.visibleContainers = IPCVisibleContainerCounts.range.upperBound
+        host.updateBars()
+        harness.sink.bars[Harness.bar]?.badges = renamedBadges
+        host.updateBars()
+        await harness.layoutChanges.wait {
+            harness.slot.map { $0.size.width.truncatingRemainder(dividingBy: unit) == 1 } == true
+        }
+        XCTAssertEqual(harness.slot?.size.width, unit * 2 + 1)
+    }
+
+    func testLayoutWindowDemandAndMarkerFollowTheWidgetRead() async throws {
+        let awaitingWidth: CGFloat = 18
+        let readyWidth = awaitingWidth * 2
+        let harness = try harness("""
+        function render(ctx)
+            local ready = ctx.data.vars.useLayout and ctx.data.barWindowLayout
+            return ui.box{ w = if ready then \(readyWidth) else \(awaitingWidth), h = \(awaitingWidth) }
+        end
+        """)
+        defer { harness.close() }
+        let host = harness.host
+        let (changes, changed) = boundedChanges()
+        host.onBarWindowLayoutDemandChange = { _ in changed.yield() }
+
+        await harness.layoutChanges.wait { harness.slot?.size.width == awaitingWidth }
+        XCTAssertFalse(host.demandsBarWindowLayout)
+
+        harness.sink.vars["useLayout"] = "yes"
+        host.updateVars()
+        await changes.wait("a marker-only reader requested layout window targets") { host.demandsBarWindowLayout }
+        XCTAssertEqual(harness.slot?.size.width, awaitingWidth)
+
+        harness.sink.bars[Harness.bar]?.layoutWindowTargets = true
+        host.updateBars()
+        await harness.layoutChanges.wait("the marker-only reader receives the updated layout") {
+            harness.slot?.size.width == readyWidth
+        }
+
+        harness.sink.bars[Harness.bar]?.layoutWindowTargets = false
+        host.updateBars()
+        await harness.layoutChanges.wait("the marker-only reader receives the cleared marker") {
+            harness.slot?.size.width == awaitingWidth
+        }
+        XCTAssertTrue(host.demandsBarWindowLayout)
+
+        harness.sink.vars.removeAll()
+        host.updateVars()
+        await changes.wait("the last reader releases layout window targets") { !host.demandsBarWindowLayout }
+    }
+
+    func testVisibleContainersDemandAndValueFollowTheDocumentedWidget() async throws {
+        let counts = IPCVisibleContainerCounts.range
+        let harness = try harness(
+            ShellContextDataExample.visibleContainersWidget(),
+            bars: [Harness.bar: ShellBarData(visibleContainers: counts.upperBound)]
+        )
+        defer { harness.close() }
+        let host = harness.host
+        let (changes, changed) = boundedChanges()
+        host.onVisibleContainersDemandChange = { _ in changed.yield() }
+        await changes.wait("the documented widget requests the visible containers") { host.demandsVisibleContainers }
+        await harness.layoutChanges.wait("the documented widget takes its slot") { harness.slot != nil }
+        let surface = try harness.barSurface()
+
+        func labels() -> [String] {
+            var found: [String] = []
+            _ = surface.layout.core.elements { content in
+                if content.text != 0, let label = surface.text?.string(content.text) { found.append(label) }
+                return false
+            }
+            return found
+        }
+
+        for count in counts.reversed() {
+            harness.sink.bars[Harness.bar]?.visibleContainers = count
+            host.updateBars()
+            let label = ShellContextDataExample.visibleContainersLabel(count)
+            await waitForApply(to: [surface]) { labels() == [label] }
+        }
+
+        harness.sink.bars[Harness.bar]?.visibleContainers = nil
+        host.updateBars()
+        await waitForApply(to: [surface]) { labels().isEmpty }
+        XCTAssertTrue(host.demandsVisibleContainers)
+
+        host.stop()
+        XCTAssertFalse(host.demandsVisibleContainers)
+    }
+
+    func testADeliveryWalksTheWidgetsOnceAndCountsOnlyShownStatusItems() async throws {
+        let source = """
+        function render(ctx)
+            local items = ctx.data.statusItems and ctx.data.statusItems.items or {}
+            return ui.text{ text = tostring(#items) }
+        end
+        """
+        let harness = try harness(source, files: [
+            "shell.luau": """
+            return {
+                profiles = {
+                    default = {
+                        trailing = { "test" },
+                        drawer = { ["items"] = { edge = "right", widgets = { "drawered" } } },
+                    },
+                },
+            }
+            """,
+            "widgets/drawered/init.luau": source
+        ])
+        defer { harness.close() }
+        let host = harness.host
+        let (changes, changed) = boundedChanges()
+        host.onStatusItemsDemandChange = { _ in changed.yield() }
+        await changes.wait("the bar widget asks for status items") { host.shownStatusItems == ["test"] }
+        XCTAssertEqual(host.widgets["drawered"]?.instances.isEmpty, true)
+        XCTAssertFalse(host.publishDemand())
+        XCTAssertEqual(host.shownStatusItems, ["test"])
+
+        host.setBar(on: Harness.bar.monitor, hidden: true)
+        XCTAssertEqual(host.shownStatusItems, [])
+        XCTAssertFalse(host.publishDemand())
+        XCTAssertEqual(host.shownStatusItems, [])
+        host.setBar(on: Harness.bar.monitor, hidden: false)
+        XCTAssertEqual(host.shownStatusItems, ["test"])
+
+        host.setLocked(true)
+        XCTAssertFalse(host.publishDemand())
+        XCTAssertEqual(host.shownStatusItems, [])
+        host.setLocked(false)
+        XCTAssertEqual(host.shownStatusItems, ["test"])
+    }
+
+    func testStatusItemDemandFollowsOnlyAShownUnpausedSurface() async throws {
+        let harness = try harness("""
+        function render(ctx)
+            local items = ctx.data.statusItems and ctx.data.statusItems.items or {}
+            return ui.text{ text = tostring(#items) }
+        end
+        """)
+        defer { harness.close() }
+        let host = harness.host
+        var demands: [Set<String>] = []
+        let (changes, changed) = boundedChanges()
+        host.onStatusItemsDemandChange = {
+            demands.append($0)
+            changed.yield()
+        }
+        await changes.wait("the widget asks for status items") { !host.shownStatusItems.isEmpty }
+        let shown = host.shownStatusItems
+        host.setLocked(true)
+        XCTAssertEqual(host.shownStatusItems, [])
+        host.setDisplaysAsleep(true)
+        host.setLocked(false)
+        XCTAssertEqual(host.shownStatusItems, [])
+        host.setDisplaysAsleep(false)
+        XCTAssertEqual(host.shownStatusItems, shown)
+        host.setBar(on: Harness.bar.monitor, hidden: true)
+        XCTAssertEqual(host.shownStatusItems, [])
+        host.setBar(on: Harness.bar.monitor, hidden: false)
+        XCTAssertEqual(host.shownStatusItems, shown)
+        XCTAssertEqual(demands, [shown, [], shown, [], shown])
+    }
+
     func testFinishedNotificationBatchSurvivesHostPopoutAndDrawerReopening() async throws {
         executionTimeAllowance = failureBound
         guard let screen = NSScreen.screens.first(where: { $0.displayId == CGMainDisplayID() }) else {
@@ -1206,13 +1678,17 @@ final class ShellWidgetClickTests: XCTestCase {
                 text = batch and (batch.state .. ":" .. tostring(batch.completed) .. "/" .. tostring(batch.total)) or "none" }
         end
         """, widget: "notifications", bars: [ShellBarKey(monitor: main): ShellBarData()], files: [
-            "shell.toml": """
-            profiles.default.leading = []
-            profiles.default.center = []
-            profiles.default.trailing = ["notifications"]
-            [profiles.default.drawer.notification-history]
-            edge = "right"
-            widgets = ["notifications"]
+            "shell.luau": """
+            return {
+                profiles = {
+                    default = {
+                        leading = {},
+                        center = {},
+                        trailing = { "notifications" },
+                        drawer = { ["notification-history"] = { edge = "right", widgets = { "notifications" } } },
+                    },
+                },
+            }
             """
         ], notifications: notifications)
         defer { harness.close() }
@@ -1316,6 +1792,10 @@ final class ShellWidgetClickTests: XCTestCase {
         while harness.slot?.size.width != 10 {
             try await layoutChanges.change()
         }
+        let displaySleep = DisplaySleepObservation { [weak host = harness.host] asleep in
+            host?.setDisplaysAsleep(asleep)
+        }
+        defer { withExtendedLifetime(displaySleep) {} }
         let center = NSWorkspace.shared.notificationCenter
         XCTAssertFalse(harness.host.isPaused)
         center.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
@@ -1347,20 +1827,20 @@ final class ShellWidgetClickTests: XCTestCase {
         harness.host.onWidgetsChange = { changed.yield() }
         var reports = changes.makeAsyncIterator()
         XCTAssertEqual(harness.host.widgetReport.problems, [])
-        let config = harness.root.appendingPathComponent("shell/shell.toml")
+        let config = harness.root.appendingPathComponent("shell/shell.luau")
 
-        try Data("trailling = []\n".utf8).write(to: config)
+        try Data("return { trailling = {} }\n".utf8).write(to: config)
         while harness.host.widgetReport.problems.isEmpty {
             try await reports.change()
         }
-        XCTAssertEqual(harness.host.widgetReport.problems, ["shell.toml has unknown key trailling"])
+        XCTAssertEqual(harness.host.widgetReport.problems, ["shell.luau has unknown key trailling"])
 
-        try Data("trailing = [\n".utf8).write(to: config)
-        while harness.host.widgetReport.problems == ["shell.toml has unknown key trailling"] {
+        try Data("return {trailing = {\n".utf8).write(to: config)
+        while harness.host.widgetReport.problems == ["shell.luau has unknown key trailling"] {
             try await reports.change()
         }
         XCTAssertEqual(harness.host.widgetReport.problems.count, 1)
-        XCTAssertTrue(harness.host.widgetReport.problems.first?.hasPrefix("shell/shell.toml: ") == true)
+        XCTAssertTrue(harness.host.widgetReport.problems.first?.hasPrefix("shell/shell.luau: ") == true)
     }
 
     func testWidgetsThatIgnoreTitlesDoNotAskForThem() async throws {
@@ -1391,7 +1871,7 @@ final class ShellWidgetClickTests: XCTestCase {
         let surface = try harness.barSurface()
         XCTAssertFalse(surface.hasAction(at: CGPoint(x: 45, y: 5)))
         click(surface, at: CGPoint(x: 5, y: 5))
-        XCTAssertEqual(harness.sink.commands, [.command(.workspace(.switchTo(workspaceNumber: 2)))])
+        XCTAssertEqual(harness.sink.commands, [.command(.init(.workspace(.switchTo(workspaceNumber: 2))))])
 
         click(surface, at: CGPoint(x: 25, y: 5))
         try await layoutChanges.change()
@@ -1418,7 +1898,7 @@ final class ShellWidgetClickTests: XCTestCase {
 
         surface.press(at: string, button: .right)
         surface.release(at: string, event: ShellEvent(button: .right))
-        XCTAssertEqual(harness.sink.commands, [.command(.workspace(.switchTo(workspaceNumber: 3)))])
+        XCTAssertEqual(harness.sink.commands, [.command(.init(.workspace(.switchTo(workspaceNumber: 3))))])
 
         surface.press(at: string, button: .middle)
         surface.release(at: string, event: ShellEvent(button: .middle))
@@ -1478,8 +1958,6 @@ final class ShellWidgetClickTests: XCTestCase {
 
     func testHelpShowsATooltipAfterTheDelay() async throws {
         executionTimeAllowance = failureBound
-        UserDefaults.standard.set(1, forKey: "NSInitialToolTipDelay")
-        defer { UserDefaults.standard.removeObject(forKey: "NSInitialToolTipDelay") }
         let harness =
             try harness("function render(ctx) return ui.box{ w = 20, h = 10, help = \"Focus workspace\" } end")
         defer { harness.close() }
@@ -1497,6 +1975,149 @@ final class ShellWidgetClickTests: XCTestCase {
         XCTAssertEqual(harness.host.tooltip.text, "Focus workspace")
         surface.hover(at: nil)
         XCTAssertNil(harness.host.tooltip.text)
+    }
+
+    func testAShownTooltipFollowsItsHelpAcrossRenders() async throws {
+        executionTimeAllowance = failureBound
+        let harness = try harness("""
+        function render(ctx)
+            local level = ctx.state.level or 0
+            return ui.box{ w = 20, h = 10, help = if level < 10 then "Volume " .. level else nil,
+                onScroll = function(ctx, event) ctx.state.level = (ctx.state.level or 0) + event.dy end }
+        end
+        """)
+        defer { harness.close() }
+        var layoutChanges = harness.layoutChanges.makeAsyncIterator()
+        try await layoutChanges.change()
+        let surface = try harness.barSurface()
+        let (tooltips, tooltipChanged) = boundedChanges()
+        let showTooltip = surface.onTooltip
+        surface.onTooltip = {
+            showTooltip?($0)
+            tooltipChanged.yield()
+        }
+        surface.hover(at: CGPoint(x: 5, y: 5))
+        await tooltips.wait { harness.host.tooltip.text != nil }
+        XCTAssertEqual(harness.host.tooltip.text, "Volume 0")
+        var event = ShellEvent(button: .none)
+        event.dy = 5
+        XCTAssertTrue(surface.scroll(at: CGPoint(x: 5, y: 5), event: event))
+        await tooltips.wait { harness.host.tooltip.text == "Volume 5" }
+        XCTAssertEqual(harness.host.tooltip.text, "Volume 5")
+        XCTAssertTrue(surface.scroll(at: CGPoint(x: 5, y: 5), event: event))
+        await tooltips.wait { harness.host.tooltip.text == nil }
+        XCTAssertNil(harness.host.tooltip.text)
+    }
+
+    func testHelpThatEndsDuringTheTooltipDelayKeepsTheTooltipHidden() throws {
+        let widget = try ShellRenderedWidget(name: "volume", source: """
+        function render(ctx)
+            local level = ctx.state.level or 0
+            return ui.box{ w = 20 + level, h = 10, help = if level == 1 then nil else "Volume " .. level,
+                onScroll = function(ctx, event) ctx.state.level = (ctx.state.level or 0) + event.dy end }
+        end
+        """)
+        widget.render(ShellBarData())
+        let surface = widget.surface
+        let point = CGPoint(x: 5, y: 5)
+        var visible: String?
+        surface.onTooltip = { visible = $0?.text }
+        func scroll() throws {
+            var event = ShellEvent(button: .none)
+            event.dy = 1
+            XCTAssertTrue(surface.scroll(at: point, event: event))
+            let click = try XCTUnwrap(widget.events.last)
+            widget.invoke(click.action, event: click.event)
+            widget.render(ShellBarData())
+        }
+        surface.hover(at: point)
+        let timer = try XCTUnwrap(surface.tooltipTimer)
+        try scroll()
+        XCTAssertTrue(timer.isCancelled)
+        timer.perform()
+        XCTAssertNil(visible)
+        try scroll()
+        XCTAssertNil(visible)
+        XCTAssertNil(surface.tooltipTimer)
+    }
+
+    func testEmptyHelpDuringTheDelayDoesNotBypassTheNextHover() async throws {
+        executionTimeAllowance = failureBound
+        let widget = try ShellRenderedWidget(name: "help", source: """
+        function render(ctx)
+            return ui.box{ w = 20, h = 10, help = ctx.data.label }
+        end
+        """)
+        func render(_ label: String) {
+            widget.set("label") { $0.string(label) }
+            widget.render(ShellBarData())
+        }
+        let surface = widget.surface
+        let (changes, changed) = boundedChanges()
+        var events: [String?] = []
+        surface.onTooltip = { event in
+            events.append(event?.text)
+            changed.yield()
+        }
+        render("First")
+        surface.hover(at: CGPoint(x: 5, y: 5))
+        XCTAssertNotNil(surface.tooltipTimer)
+        render("")
+        await changes.wait { !events.isEmpty }
+        XCTAssertNil(surface.shownTooltip)
+        render("Second")
+        XCTAssertEqual(events, [nil])
+        XCTAssertNil(surface.shownTooltip)
+    }
+
+    func testTooltipFollowsRelayoutUnderAStillPointer() async throws {
+        executionTimeAllowance = failureBound
+        let widget = try ShellRenderedWidget(name: "help", source: """
+        function render(ctx)
+            local a = ui.box{ key = "a", w = 10, h = 10, help = "First" }
+            local b = ui.box{ key = "b", w = 10, h = 10, help = "Second" }
+            if ctx.data.swap then return ui.row{ b, a } end
+            return ui.row{ a, b }
+        end
+        """)
+        let surface = widget.surface
+        let (changes, changed) = boundedChanges()
+        var events: [String?] = []
+        surface.onTooltip = { event in
+            events.append(event?.text)
+            changed.yield()
+        }
+        widget.render(ShellBarData())
+        surface.hover(at: CGPoint(x: 5, y: 5))
+        await changes.wait { !events.isEmpty }
+        XCTAssertEqual(events, ["First"])
+        widget.set("swap") { $0.bool(true) }
+        widget.render(ShellBarData())
+        XCTAssertEqual(events, ["First", nil])
+        _ = try XCTUnwrap(surface.tooltipTimer)
+        await changes.wait { surface.shownTooltip != nil }
+        XCTAssertEqual(events, ["First", nil, "Second"])
+    }
+
+    func testHidingASurfaceHidesItsTooltip() async throws {
+        executionTimeAllowance = failureBound
+        let harness =
+            try harness("function render(ctx) return ui.box{ w = 20, h = 10, help = \"Focus workspace\" } end")
+        defer { harness.close() }
+        var layoutChanges = harness.layoutChanges.makeAsyncIterator()
+        try await layoutChanges.change()
+        let surface = try harness.barSurface()
+        let (tooltips, tooltipChanged) = boundedChanges()
+        let showTooltip = surface.onTooltip
+        surface.onTooltip = {
+            showTooltip?($0)
+            tooltipChanged.yield()
+        }
+        surface.hover(at: CGPoint(x: 5, y: 5))
+        await tooltips.wait { harness.host.tooltip.text != nil }
+        surface.setVisible(false)
+        XCTAssertNil(harness.host.tooltip.text)
+        XCTAssertNil(surface.shownTooltip)
     }
 
     func testSlidersReportBeganChangedAndEndedValues() async throws {
@@ -1550,7 +2171,60 @@ final class ShellWidgetClickTests: XCTestCase {
             content: CGPoint(x: 0, y: 30)
         ))
         click(surface, at: CGPoint(x: 5, y: 5))
-        XCTAssertEqual(harness.sink.commands, [.command(.workspace(.switchTo(workspaceNumber: 2)))])
+        XCTAssertEqual(harness.sink.commands, [.command(.init(.workspace(.switchTo(workspaceNumber: 2))))])
+    }
+
+    func testClosingPopoutAndDrawerCancelsActiveSliderOnce() async throws {
+        executionTimeAllowance = failureBound
+        let screen = try XCTUnwrap(NSScreen.screens.first { $0.displayId == CGMainDisplayID() })
+        let main = Monitor.ID(displayId: try XCTUnwrap(screen.displayId))
+        let harness = try harness("""
+        function render(ctx)
+            return ui.box{ w = 30 + (ctx.state.cancellations or 0), h = 16, onClick = ui.popout }
+        end
+        function popout(ctx)
+            return ui.slider{ w = 116, h = 16, value = 0.5, onChange = function(owner, event)
+                if event.phase == "cancelled" then
+                    owner.state.cancellations = (owner.state.cancellations or 0) + 1
+                end
+            end }
+        end
+        """, bars: [ShellBarKey(monitor: main): ShellBarData()], files: [
+            "shell.luau": """
+            return {
+                profiles = {
+                    default = {
+                        trailing = { "test" },
+                        drawer = { ["test-controls"] = { edge = "right", widgets = { "test" } } },
+                    },
+                },
+            }
+            """
+        ])
+        defer { harness.close() }
+        func width() -> CGFloat? {
+            harness.host.slots(for: main).first { $0.id == "test" }?.size.width
+        }
+        func pressSlider(in surface: ShellWidgetSurface) async throws {
+            await waitForApply(to: [surface]) {
+                !surface.layout.core.elements { $0.action & OMNI_ACTION_HANDLER != 0 }.isEmpty
+            }
+            let slider = try XCTUnwrap(surface.layout.core.elements { $0.action & OMNI_ACTION_HANDLER != 0 }.first)
+            let frame = CGRect(surface.layout.core.absoluteFrame(of: slider))
+            surface.press(at: CGPoint(x: frame.midX, y: frame.midY))
+        }
+        await harness.layoutChanges.wait { width() == 30 }
+        XCTAssertTrue(harness.host.togglePopout(of: "test", on: main))
+        try await pressSlider(in: XCTUnwrap(harness.host.popout?.surface))
+        harness.host.closePopout(animated: false)
+        await harness.layoutChanges.wait { width() == 31 }
+        XCTAssertNil(harness.host.popout)
+
+        XCTAssertTrue(harness.host.toggleDrawer("test-controls", on: main))
+        try await pressSlider(in: XCTUnwrap(harness.host.drawer?.sections.first?.surface))
+        harness.host.closeDrawer(animated: false)
+        await harness.layoutChanges.wait { width() == 32 }
+        XCTAssertNil(harness.host.drawer)
     }
 
     func testMaterialsDrawABlurredBackdropUnderTheirTint() async throws {
@@ -1615,7 +2289,7 @@ final class ShellWidgetClickTests: XCTestCase {
         let harness = try harness(
             "function render(ctx) return ui.box{ w = require(\"../lib/size\"), h = 10 } end",
             files: [
-                "shell.toml": "profile = \"look\"\nprofiles.look.trailing = [\"test\"]\n",
+                "shell.luau": "return { profile = \"look\", profiles = { look = { trailing = { \"test\" } } } }\n",
                 "look/lib/size.luau": "return 12"
             ]
         )
@@ -1668,7 +2342,7 @@ final class ShellWidgetClickTests: XCTestCase {
         let harness = try harness(
             "function render(ctx) return ui.box{ w = require(\"../lib/size\"), h = 10 } end",
             files: [
-                "shell.toml": "profile = \"look\"\nprofiles.look.trailing = [\"test\"]\n",
+                "shell.luau": "return { profile = \"look\", profiles = { look = { trailing = { \"test\" } } } }\n",
                 "look/lib/size.luau": "return \(profileWidth)"
             ]
         )
@@ -1714,7 +2388,7 @@ final class ShellWidgetClickTests: XCTestCase {
             let harness = try harness(
                 "function render(ctx) return ui.box{ w = require(\"../lib/size\"), h = 10 } end",
                 files: [
-                    "shell.toml": "profile = \"look\"\nprofiles.look.trailing = [\"test\"]\n",
+                    "shell.luau": "return { profile = \"look\", profiles = { look = { trailing = { \"test\" } } } }\n",
                     "look/lib/size.luau": "return \(profileWidth)"
                 ]
             )
@@ -1950,8 +2624,8 @@ final class ShellWidgetClickTests: XCTestCase {
             at: root.appendingPathComponent("shell", isDirectory: true),
             withIntermediateDirectories: true
         )
-        try Data("profiles.default.trailing = [\"test\"]\n".utf8)
-            .write(to: root.appendingPathComponent("shell/shell.toml"))
+        try Data("return { profiles = { default = { trailing = { \"test\" } } } }\n".utf8)
+            .write(to: root.appendingPathComponent("shell/shell.luau"))
         let workspace = ShellBarWorkspace(id: "1", name: "1", focused: true, windows: [])
         let sink = Sink()
         sink.bars = [Harness.bar: ShellBarData(monitor: "Main", workspaces: [workspace, workspace])]
@@ -2044,6 +2718,9 @@ final class ShellWidgetClickTests: XCTestCase {
         while harness.slot?.failure?.message.hasPrefix("Stopped after repeated errors") != true {
             try await layoutChanges.change()
         }
+        let stopped = try XCTUnwrap(harness.host.widgetReport.widgets.first { $0.name == "test" })
+        XCTAssertEqual(stopped.state, .failed)
+        XCTAssertEqual(stopped.error, harness.slot?.failure?.message)
         XCTAssertEqual(harness.host.dataDemand, 0)
     }
 
@@ -2094,7 +2771,7 @@ final class ShellWidgetClickTests: XCTestCase {
         defer { harness.close() }
         var published: [String?] = []
         harness.host.onWidgetsChange = { [host = harness.host] in
-            published.append(host.widgetReport.widgets.first { $0.name == "test" }?.state)
+            published.append(host.widgetReport.widgets.first { $0.name == "test" }?.state.rawValue)
         }
         var layoutChanges = harness.layoutChanges.makeAsyncIterator()
         while harness.slot?.failure == nil {
@@ -2114,8 +2791,8 @@ final class ShellWidgetClickTests: XCTestCase {
         executionTimeAllowance = failureBound
         let harness = try harness("function render(ctx) return ui.box{ w = 10, h = 10 } end")
         defer { harness.close() }
-        try Data("profiles.default.trailing = [\"test\", \"clock\"]\n".utf8)
-            .write(to: harness.root.appendingPathComponent("shell/shell.toml"))
+        try Data("return { profiles = { default = { trailing = { \"test\", \"clock\" } } } }\n".utf8)
+            .write(to: harness.root.appendingPathComponent("shell/shell.luau"))
         XCTAssertEqual(try ShellStyleFixture.prepare(into: harness.root.appendingPathComponent("shell")), [])
         harness.host.rescan()
         var layoutChanges = harness.layoutChanges.makeAsyncIterator()
@@ -2162,18 +2839,18 @@ final class ShellWidgetClickTests: XCTestCase {
                 try FileManager.default.createDirectory(
                     at: source.deletingLastPathComponent(), withIntermediateDirectories: true
                 )
-                try Data("local look = require(\"../lib/look\")\nfunction render(ctx) return look.bar(ctx, {}) end"
-                    .utf8)
-                    .write(to: source)
+                try Data(
+                    "local look = require(\"../lib/look\")\nfunction render(ctx) return look.bar(ctx, {}) end"
+                        .utf8
+                )
+                .write(to: source)
             }
             try Data("""
-            profiles.default.leading = []
-            profiles.default.center = []
-            profiles.default.trailing = ["test", "clock"]
-            """.utf8).write(to: shell.appendingPathComponent("shell.toml"))
+            return { profiles = { default = { leading = {}, center = {}, trailing = { "test", "clock" } } } }
+            """.utf8).write(to: shell.appendingPathComponent("shell.luau"))
             harness.host.rescan()
             var changes = harness.layoutChanges.makeAsyncIterator()
-            while harness.host.widgetReport.widgets.first(where: { $0.name == "clock" })?.state != "fallback" {
+            while harness.host.widgetReport.widgets.first(where: { $0.name == "clock" })?.state != .fallback {
                 try await changes.change()
             }
             let state = try XCTUnwrap(harness.host.widgets["clock"], context)
@@ -2201,7 +2878,7 @@ final class ShellWidgetClickTests: XCTestCase {
             let harness = try harness(
                 "function render(ctx) return ui.box{ w = 10, h = 10 } end",
                 files: [
-                    "shell.toml": "profiles.default.trailing = [\"test\", \"\(name)\"]\n",
+                    "shell.luau": "return { profiles = { default = { trailing = { \"test\", \"\(name)\" } } } }\n",
                     "widgets/\(name)/init.luau": "function render(ctx) return ui.box{ w = 33, h = 10 }",
                     "lib/menu-button.luau": "error('broken user menu library')",
                     "lib/keyboard-mode.luau": "error('broken user keyboard library')"
@@ -2226,6 +2903,107 @@ final class ShellWidgetClickTests: XCTestCase {
                 slot()?.size.width == 33 && slot()?.failure == nil
             }
         }
+    }
+
+    func testASplitBarToggleClosesWhenTheOpeningSliceIsRemoved() async throws {
+        executionTimeAllowance = failureBound
+        let screen = try XCTUnwrap(NSScreen.screens.first { $0.displayId == CGMainDisplayID() })
+        let main = Monitor.ID(displayId: CGMainDisplayID())
+        let buttonSide: CGFloat = 16
+        let button = CGPoint(x: buttonSide / 2, y: buttonSide / 2)
+        let secondary = ShellBarKey(monitor: main, island: .secondary)
+        var secondaryData = ShellBarData()
+        secondaryData.island = secondary.island
+        let harness = try harness("""
+        function render(ctx) return ui.box{ w = \(buttonSide), h = \(buttonSide), onClick = "shell toggle panel" } end
+        """, bars: [secondary: secondaryData, ShellBarKey(monitor: main, island: .active): ShellBarData()], files: [
+            "shell.luau": #"return { profiles = { default = { leading = { "panel" }, trailing = { "test" } } } }"#,
+            "widgets/panel/init.luau": """
+            function render(ctx) return ui.box{ w = 80, h = 10 } end
+            function popout(ctx) return ui.box{ w = 50, h = 30 } end
+            """
+        ])
+        defer { harness.close() }
+        let host = harness.host
+        await harness.layoutChanges.wait("both bar slices") {
+            host.widgets["panel"]?.package != nil && host.widgets["test"]?.package != nil
+        }
+        let view = try XCTUnwrap(host.surfaceView(widget: "test", key: secondary, scale: screen.backingScaleFactor))
+        let bar = NSPanel(
+            contentRect: CGRect(
+                origin: screen.visibleFrame.center,
+                size: CGSize(width: buttonSide, height: buttonSide)
+            ),
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
+        )
+        bar.isReleasedWhenClosed = false
+        bar.contentView = view
+        defer { bar.close() }
+        let source = try XCTUnwrap(host.widgets["test"]?.instances[secondary]?.surface)
+        await waitForApply(to: [source]) { source.hasAction(at: button) }
+        click(source, at: button)
+        let shown = try XCTUnwrap(host.popout)
+        XCTAssertEqual(shown.opener, secondary)
+        XCTAssertEqual(shown.key.island, .active)
+        XCTAssertEqual(shown.currentAnchor.frame, source.anchor(of: source.layout.core.rootHandle).frame)
+        host.removeSurfaces(for: main, island: secondary.island)
+        XCTAssertNil(host.popout)
+    }
+
+    func testIslandOpenedPopoutClosesWhenItsIslandWindowIsReplacedOrClosed() async throws {
+        executionTimeAllowance = failureBound
+        let screen = try XCTUnwrap(NSScreen.screens.first { $0.displayId == CGMainDisplayID() })
+        let main = Monitor.ID(displayId: CGMainDisplayID())
+        let buttonSide: CGFloat = 16
+        let button = CGPoint(x: buttonSide / 2, y: buttonSide / 2)
+        let direct = CGPoint(x: button.x + buttonSide, y: button.y)
+        let panel = "function popout(ctx) return ui.box{ w = 50, h = 30 } end"
+        let harness = try harness("""
+        function render(ctx)
+            return ui.row{
+                ui.box{ w = \(buttonSide), h = \(buttonSide), onClick = "shell toggle panel" },
+                ui.box{ w = \(buttonSide), h = \(buttonSide), onClick = ui.popout }
+            }
+        end
+        \(panel)
+        """, bars: [ShellBarKey(monitor: main): ShellBarData()], files: [
+            "shell.luau": "return { profiles = { default = { trailing = { \"test\", \"panel\" } } } }",
+            "widgets/panel/init.luau": "function render(ctx) return ui.box{ w = 80, h = 10 } end\n" + panel
+        ])
+        defer { harness.close() }
+        let host = harness.host
+        await harness.layoutChanges.wait("island root and popout") {
+            host.widgets["panel"]?.package != nil && host.widgets["test"]?.package != nil
+        }
+        let key = ShellBarKey(monitor: main, placement: .island)
+        host.config.island = ShellIslandConfig(root: "test", displays: .all)
+        func island(scale: CGFloat) throws -> ShellIsland {
+            let monitor = Monitor(
+                id: main, displayId: main.displayId, frame: screen.frame, visibleFrame: screen.visibleFrame,
+                hasNotch: false, backingScale: scale, name: screen.localizedName
+            )
+            host.updateIslands([DesiredIslandSurface(monitor: monitor, fullscreen: false)], level: .mainMenu)
+            return try XCTUnwrap(host.islandWindows[main])
+        }
+        let original = try island(scale: screen.backingScaleFactor)
+        await waitForApply(to: [original.surface]) { original.surface.hasAction(at: button) }
+        click(original.surface, at: button)
+        XCTAssertEqual(try XCTUnwrap(host.popout).opener, key)
+        let replacement = try island(scale: screen.backingScaleFactor == 1 ? 2 : 1)
+        XCTAssertFalse(replacement === original)
+        XCTAssertNil(host.popout)
+        await waitForApply(to: [replacement.surface]) { replacement.surface.hasAction(at: direct) }
+        click(replacement.surface, at: direct)
+        XCTAssertEqual(try XCTUnwrap(host.popout).key, key)
+        host.closeIslands()
+        XCTAssertNil(host.popout)
+
+        let reopened = try island(scale: screen.backingScaleFactor)
+        await waitForApply(to: [reopened.surface]) { reopened.surface.hasAction(at: button) }
+        click(reopened.surface, at: button)
+        XCTAssertEqual(try XCTUnwrap(host.popout).opener, key)
+        host.closeIslands()
+        XCTAssertNil(host.popout)
     }
 
     func testRemovingAnIslandDropsOnlyItsSurfaces() async throws {
@@ -2363,26 +3141,25 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testProfileColorsReachNativeAndNamedPalettesAndReset() throws {
+        let green = SettingsColor(red: 0, green: 1, blue: 0, alpha: 1)
+        let device = NSColor(deviceRed: green.red, green: green.green, blue: green.blue, alpha: green.alpha).cgColor
+        let sRGB = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let components = try XCTUnwrap(device.converted(to: sRGB, intent: .defaultIntent, options: nil)?.components)
+        let expected = SIMD4(Float(components[0]), Float(components[1]), Float(components[2]), Float(components[3]))
         for theme in ["native", "look"] {
             let harness = try harness("function render(ctx) return ui.box{ w = 10, h = 10 } end", files: [
-                "shell.toml": "profiles.default.trailing = [\"test\"]\nprofiles.default.theme = \"\(theme)\"\n",
-                "themes/look.toml": "[light]\naccent = \"#0000FF\"\n[dark]\naccent = \"#0000FF\"\n"
+                "shell.luau": "return { profiles = { default = { trailing = { \"test\" }, theme = \"\(theme)\" } } }\n",
+                "themes/look.luau": "return { light = { accent = \"#0000FF\" }, dark = { accent = \"#0000FF\" } }\n"
             ])
             defer { harness.close() }
             let directory = harness.root.appendingPathComponent("shell", isDirectory: true)
             let accent = ShellRole.accent.rawValue
             let original = harness.resources.palette.shaderColors[accent]
-            XCTAssertTrue(try ShellProfiles.setValue(
-                SettingsColor(red: 0, green: 1, blue: 0, alpha: 1),
-                at: ["profiles", "default", "workspaceBar", "accentColor"], in: directory
-            ))
+            let accentColorKey = ["profiles", "default", "workspaceBar", "accentColor"]
+            XCTAssertTrue(try ShellProfiles.setValue(green, at: accentColorKey, in: directory))
             harness.host.reloadConfig()
-            XCTAssertGreaterThan(harness.resources.palette.shaderColors[accent].y, 0.9)
-            XCTAssertLessThan(harness.resources.palette.shaderColors[accent].x, 0.2)
-            XCTAssertTrue(try ShellProfiles.reset(
-                ["profiles", "default", "workspaceBar", "accentColor"],
-                in: directory
-            ))
+            XCTAssertEqual(harness.resources.palette.shaderColors[accent], expected)
+            XCTAssertTrue(try ShellProfiles.setNodes([(accentColorKey, nil)], in: directory))
             harness.host.reloadConfig()
             XCTAssertEqual(harness.resources.palette.shaderColors[accent], original)
         }
@@ -2670,7 +3447,7 @@ final class ShellWidgetClickTests: XCTestCase {
         surface.press(at: CGPoint(x: 2, y: 5))
         XCTAssertFalse(surface.endDrag(at: .zero))
         surface.release(at: CGPoint(x: 2, y: 5))
-        XCTAssertEqual(harness.sink.commands, [.command(.workspace(.switchTo(workspaceNumber: 2)))])
+        XCTAssertEqual(harness.sink.commands, [.command(.init(.workspace(.switchTo(workspaceNumber: 2))))])
 
         let targets = harness.host.dropTargets(on: Harness.monitor)
         XCTAssertEqual(Set(targets.map(\.target)), ["window ow_a", "workspace 1"])
@@ -2750,10 +3527,10 @@ final class ShellWidgetClickTests: XCTestCase {
         )
         defer { harness.close() }
         try Data("""
-        profiles.default.leading = ["workspaces", "test"]
-        profiles.default.center = []
-        profiles.default.trailing = []
-        """.utf8).write(to: harness.root.appendingPathComponent("shell/shell.toml"))
+        return {
+            profiles = { default = { leading = { "workspaces", "test" }, center = {}, trailing = {} } },
+        }
+        """.utf8).write(to: harness.root.appendingPathComponent("shell/shell.luau"))
         XCTAssertEqual(try ShellStyleFixture.prepare(into: harness.root.appendingPathComponent("shell")), [])
         harness.host.rescan()
         var layoutChanges = harness.layoutChanges.makeAsyncIterator()
@@ -2800,8 +3577,11 @@ final class ShellWidgetClickTests: XCTestCase {
         spanIslands = true
         function render(ctx) return ui.box{ w = ctx.data.bar.island == "active" and 5 or 9, h = 10 } end
         """.utf8).write(to: side.appendingPathComponent("init.luau"))
-        try Data("profiles.default.leading = [\"workspaces\", \"test\"]\nprofiles.default.trailing = [\"side\"]\n".utf8)
-            .write(to: harness.root.appendingPathComponent("shell/shell.toml"))
+        try Data(
+            "return { profiles = { default = { leading = { \"workspaces\", \"test\" }, trailing = { \"side\" } } } }\n"
+                .utf8
+        )
+        .write(to: harness.root.appendingPathComponent("shell/shell.luau"))
         XCTAssertEqual(try ShellStyleFixture.prepare(into: harness.root.appendingPathComponent("shell")), [])
         harness.host.rescan()
         let placed = { (island: WorkspaceBarIslandSlice) in
@@ -2830,8 +3610,11 @@ final class ShellWidgetClickTests: XCTestCase {
         XCTAssertEqual(targets(.active), ["workspace 1", "window ow_a"])
         XCTAssertEqual(targets(.secondary), ["workspace 2", "window ow_b"])
 
-        try Data("profiles.default.leading = [\"workspaces\"]\nprofiles.default.trailing = [\"side\", \"test\"]\n".utf8)
-            .write(to: harness.root.appendingPathComponent("shell/shell.toml"))
+        try Data(
+            "return { profiles = { default = { leading = { \"workspaces\" }, trailing = { \"side\", \"test\" } } } }\n"
+                .utf8
+        )
+        .write(to: harness.root.appendingPathComponent("shell/shell.luau"))
         harness.host.rescan()
         while !placed(.secondary).contains("test 7") {
             try await layoutChanges.change()
@@ -2876,8 +3659,8 @@ final class ShellWidgetClickTests: XCTestCase {
         )] {
             try write("function render(ctx) return ui.box{ w = \(width), h = 10 } end", "\(path)/init.luau")
         }
-        try write("trailing = [\"clock\", \"test\"]\n", "look/shell.toml")
-        try write("profile = \"look\"\n", "shell.toml")
+        try write("return { trailing = { \"clock\", \"test\" } }\n", "look/shell.luau")
+        try write("return { profile = \"look\" }\n", "shell.luau")
         harness.host.rescan()
         let widths = {
             Dictionary(uniqueKeysWithValues: harness.host.slots(for: Harness.monitor).map {
@@ -2889,7 +3672,10 @@ final class ShellWidgetClickTests: XCTestCase {
             try await layoutChanges.change()
         }
 
-        try write("profile = \"default\"\nprofiles.default.trailing = [\"clock\", \"test\"]\n", "shell.toml")
+        try write(
+            "return { profile = \"default\", profiles = { default = { trailing = { \"clock\", \"test\" } } } }\n",
+            "shell.luau"
+        )
         harness.host.rescan()
         while widths() != ["test": 10, "clock": 17] {
             try await layoutChanges.change()
@@ -2944,6 +3730,8 @@ final class ShellWidgetClickTests: XCTestCase {
         try await layoutChanges.change()
         let surface = try harness.barSurface()
         XCTAssertEqual(ShellAction("shell menu"), .wm(.statusMenu))
+        XCTAssertEqual(ShellAction(" shell\tmenu "), .wm(.statusMenu))
+        XCTAssertNil(ShellAction("shell menu extra"))
 
         surface.press(at: CGPoint(x: 5, y: 5), button: .right)
         surface.release(at: CGPoint(x: 5, y: 5), event: ShellEvent(button: .right, modifiers: .option))
@@ -3086,7 +3874,7 @@ final class ShellWidgetClickTests: XCTestCase {
         click(5, .shift)
         XCTAssertEqual(harness.sink.commands, [.moveFocusedWindow(target: "workspace 2")])
         click(5, [])
-        XCTAssertEqual(harness.sink.commands.last, .command(.workspace(.switchTo(workspaceNumber: 2))))
+        XCTAssertEqual(harness.sink.commands.last, .command(.init(.workspace(.switchTo(workspaceNumber: 2)))))
 
         click(15, .option)
         XCTAssertNil(harness.host.popout)
@@ -3247,7 +4035,7 @@ final class ShellWidgetClickTests: XCTestCase {
         function render(ctx) return ui.box{ w = 10, h = 10 } end
         function popout(ctx) return ui.box{ w = 20, h = 20 } end
         """, bars: [ShellBarKey(monitor: main): ShellBarData()], files: [
-            "look/shell.toml": "trailing = [\"test\"]\n"
+            "look/shell.luau": "return { trailing = { \"test\" } }\n"
         ])
         defer { harness.close() }
         var changes = harness.layoutChanges.makeAsyncIterator()
@@ -3294,7 +4082,7 @@ final class ShellWidgetClickTests: XCTestCase {
         while harness.slot?.failure == nil {
             try await layoutChanges.change()
         }
-        XCTAssertEqual(harness.sink.commands, [.command(.workspace(.switchTo(workspaceNumber: 3)))])
+        XCTAssertEqual(harness.sink.commands, [.command(.init(.workspace(.switchTo(workspaceNumber: 3))))])
         XCTAssertEqual(harness.sink.origins.first?.widget, "test")
         XCTAssertEqual(harness.sink.origins.first?.command, "switch-workspace 3")
         XCTAssertEqual(
@@ -3420,8 +4208,8 @@ final class ShellWidgetClickTests: XCTestCase {
         var layoutChanges = harness.layoutChanges.makeAsyncIterator()
         try await layoutChanges.change()
         let clockWidth = { harness.host.slots(for: Harness.monitor).first { $0.id == "clock" }?.size.width ?? 0 }
-        try Data("profiles.default.trailing = [\"test\", \"clock\"]\n".utf8)
-            .write(to: harness.root.appendingPathComponent("shell/shell.toml"))
+        try Data("return { profiles = { default = { trailing = { \"test\", \"clock\" } } } }\n".utf8)
+            .write(to: harness.root.appendingPathComponent("shell/shell.luau"))
         XCTAssertEqual(try ShellStyleFixture.prepare(into: harness.root.appendingPathComponent("shell")), [])
         harness.host.rescan()
         while clockWidth() == 0 {
@@ -3506,7 +4294,7 @@ final class ShellWidgetClickTests: XCTestCase {
         XCTAssertEqual(harness.host.dataDemand & gpu, 0)
     }
 
-    func testWidgetsReadTheirSettingsFromShellToml() async throws {
+    func testWidgetsReadTheirSettingsFromShellLuau() async throws {
         executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx)
@@ -3515,15 +4303,21 @@ final class ShellWidgetClickTests: XCTestCase {
         end
         """)
         defer { harness.close() }
-        let config = harness.root.appendingPathComponent("shell/shell.toml")
+        let config = harness.root.appendingPathComponent("shell/shell.luau")
         var layoutChanges = harness.layoutChanges.makeAsyncIterator()
         while harness.slot?.size.width != 10 {
             try await layoutChanges.change()
         }
         let steps: [(String, CGFloat)] = [
-            ("profiles.default.trailing = [\"test\"]\n[profiles.default.widgets.test]\nsize = 30\n", 30),
-            ("profiles.default.trailing = [\"test\"]\n[profiles.default.widgets.test]\nsize = 40\n", 40),
-            ("profiles.default.trailing = [\"test\"]\n", 10)
+            (
+                "return { profiles = { default = { trailing = { \"test\" }, widgets = { test = { size = 30 } } } } }\n",
+                30
+            ),
+            (
+                "return { profiles = { default = { trailing = { \"test\" }, widgets = { test = { size = 40 } } } } }\n",
+                40
+            ),
+            ("return { profiles = { default = { trailing = { \"test\" } } } }\n", 10)
         ]
         for (contents, width) in steps {
             try Data(contents.utf8).write(to: config)
@@ -3535,7 +4329,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testRequestsParseCommandsAndWindowActions() {
-        XCTAssertEqual(ShellRequest("switch-workspace 2"), .command(.workspace(.switchTo(workspaceNumber: 2))))
+        XCTAssertEqual(ShellRequest("switch-workspace 2"), .command(.init(.workspace(.switchTo(workspaceNumber: 2)))))
         XCTAssertEqual(ShellRequest("window focus ow_abc"), .window(IPCWindowRequest(name: .focus, windowId: "ow_abc")))
         XCTAssertNil(ShellRequest("window focus"))
         XCTAssertNil(ShellRequest("window explode ow_abc"))
@@ -3546,7 +4340,10 @@ final class ShellWidgetClickTests: XCTestCase {
         XCTAssertEqual(ShellAction("volume down"), .volume(.change(percent: -6.25)))
         XCTAssertEqual(ShellAction("volume mute"), .volume(.toggleMute))
         XCTAssertEqual(ShellAction("volume set 40"), .volume(.set(percent: 40)))
-        XCTAssertEqual(ShellAction("switch-workspace 2"), .wm(.command(.workspace(.switchTo(workspaceNumber: 2)))))
+        XCTAssertEqual(
+            ShellAction("switch-workspace 2"),
+            .wm(.command(.init(.workspace(.switchTo(workspaceNumber: 2)))))
+        )
         XCTAssertNil(ShellAction("volume"))
         XCTAssertNil(ShellAction("volume set loud"))
         XCTAssertNil(ShellAction("volume set nan"))
@@ -3577,7 +4374,7 @@ final class ShellWidgetClickTests: XCTestCase {
             }
         end
         """, files: [
-            "shell.toml": "profiles.default.trailing = [\"test\", \"target\"]\n",
+            "shell.luau": "return { profiles = { default = { trailing = { \"test\", \"target\" } } } }\n",
             "widgets/target/init.luau": """
             function render(ctx) return ui.box{ w = ctx.state.width or 5, h = 10 } end
             function trigger(ctx, event)
@@ -3662,13 +4459,17 @@ final class ShellWidgetClickTests: XCTestCase {
         function popout(ctx) return ui.box{ w = 80, h = 30 } end
         """.utf8).write(to: second.appendingPathComponent("init.luau"))
         try Data("""
-        profiles.default.leading = []
-        profiles.default.center = []
-        profiles.default.trailing = ["test", "second"]
-        [profiles.default.drawer.controls]
-        edge = "right"
-        widgets = ["test", "second"]
-        """.utf8).write(to: shell.appendingPathComponent("shell.toml"))
+        return {
+            profiles = {
+                default = {
+                    leading = {},
+                    center = {},
+                    trailing = { "test", "second" },
+                    drawer = { controls = { edge = "right", widgets = { "test", "second" } } },
+                },
+            },
+        }
+        """.utf8).write(to: shell.appendingPathComponent("shell.luau"))
         harness.host.rescan()
         var layoutChanges = harness.layoutChanges.makeAsyncIterator()
         while harness.host.slots(for: main).count < 2 {
@@ -3682,9 +4483,10 @@ final class ShellWidgetClickTests: XCTestCase {
         await waitForApply(to: drawer.sections.map(\.surface)) {
             drawer.panel.isVisible && drawer.sections.allSatisfy { $0.surface.size.height > 0 }
         }
-        XCTAssertEqual(drawer.panel.frame.size, CGSize(width: 80 + 24, height: 12 + 20 + 12 + 30 + 12))
+        let expectedSize = CGSize(width: 80 + 24, height: 12 + 20 + 12 + 30 + 12)
+        XCTAssertEqual(drawer.panel.frame.size, expectedSize)
         XCTAssertEqual(drawer.panel.frame.maxX, screen.visibleFrame.maxX - 8)
-        XCTAssertEqual(drawer.panel.frame.midY, screen.visibleFrame.midY)
+        XCTAssertEqual(drawer.panel.frame.minY, (screen.visibleFrame.midY - expectedSize.height / 2).rounded())
         XCTAssertEqual(drawer.sections.map(\.surface.view.frame.minY), [12, 44])
         XCTAssertEqual(drawer.sections.map(\.surface.view.frame.minX), [22, 12])
 
@@ -3858,11 +4660,12 @@ final class ShellWidgetClickTests: XCTestCase {
         function popout(ctx) return ui.box{ w = 10, h = 10 } end
         """.utf8).write(to: drawn.appendingPathComponent("init.luau"))
         try Data("""
-        profiles.default.trailing = ["test"]
-        [profiles.default.drawer.side]
-        edge = "right"
-        widgets = ["drawn"]
-        """.utf8).write(to: shell.appendingPathComponent("shell.toml"))
+        return {
+            profiles = {
+                default = { trailing = { "test" }, drawer = { side = { edge = "right", widgets = { "drawn" } } } },
+            },
+        }
+        """.utf8).write(to: shell.appendingPathComponent("shell.luau"))
         harness.host.rescan()
 
         XCTAssertNotNil(harness.host.surfaceView(widget: "test", key: Harness.bar, scale: 2))
@@ -3885,8 +4688,8 @@ final class ShellWidgetClickTests: XCTestCase {
             withDestinationURL: target
         )
         XCTAssertEqual(try ShellBarLayout.load(shellDirectory: shell).get().addable.map(\.name), ["linked"])
-        try Data("profiles.default.trailing = [\"linked\", \"test\"]\n".utf8)
-            .write(to: shell.appendingPathComponent("shell.toml"))
+        try Data("return { profiles = { default = { trailing = { \"linked\", \"test\" } } } }\n".utf8)
+            .write(to: shell.appendingPathComponent("shell.luau"))
         harness.host.rescan()
 
         XCTAssertNotNil(harness.host.surfaceView(widget: "linked", key: Harness.bar, scale: 2))
@@ -3909,10 +4712,12 @@ final class ShellWidgetClickTests: XCTestCase {
 
         let shell = harness.root.appendingPathComponent("shell")
         try Data("""
-        profiles.default.trailing = ["test", "plain"]
-        [profiles.default.drawer.controls]
-        widgets = ["test"]
-        """.utf8).write(to: shell.appendingPathComponent("shell.toml"))
+        return {
+            profiles = {
+                default = { trailing = { "test", "plain" }, drawer = { controls = { widgets = { "test" } } } },
+            },
+        }
+        """.utf8).write(to: shell.appendingPathComponent("shell.luau"))
         let before = changes
         harness.host.rescan()
         XCTAssertEqual(harness.host.toggleNames, ["controls", "test"])
@@ -3973,7 +4778,7 @@ final class ShellWidgetClickTests: XCTestCase {
             if event.name == "toggle" then ctx.state.width = #event.value end
         end
         """, bars: [ShellBarKey(monitor: main): ShellBarData()], files: [
-            "shell.toml": "profiles.default.trailing = [\"test\", \"pop\"]\n",
+            "shell.luau": "return { profiles = { default = { trailing = { \"test\", \"pop\" } } } }\n",
             "widgets/pop/init.luau": """
             function render(ctx) return ui.box{ w = 5, h = 10 } end
             function popout(ctx) return ui.box{ w = 50, h = 30 } end
@@ -3985,11 +4790,14 @@ final class ShellWidgetClickTests: XCTestCase {
             try await layoutChanges.change()
         }
         XCTAssertEqual(harness.host.toggleNames, ["pop"])
+        XCTAssertTrue(harness.host.toggle("pop", on: main))
+        let popout = try XCTUnwrap(harness.host.popout)
+        XCTAssertFalse(harness.host.toggle("test", on: main))
+        XCTAssertIdentical(harness.host.popout, popout)
+
         harness.host.config.island = ShellIslandConfig(root: "test")
         harness.host.config.island?.displays = .all
         XCTAssertEqual(harness.host.toggleNames, ["pop", "test"])
-        XCTAssertTrue(harness.host.toggle("pop", on: main))
-        let popout = try XCTUnwrap(harness.host.popout)
         XCTAssertFalse(harness.host.toggle("test", on: main))
         XCTAssertIdentical(harness.host.popout, popout)
         harness.host.desiredIslands = [DesiredIslandSurface(monitor: Monitor(
@@ -4008,12 +4816,13 @@ final class ShellWidgetClickTests: XCTestCase {
         executionTimeAllowance = failureBound
         let harness = try harness("function render(ctx) return ui.box{ w = 5, h = 10 } end")
         defer { harness.close() }
+        XCTAssertEqual(harness.host.widgetReport.widgets.first { $0.name == "test" }?.state, .loading)
         var changes = 0
         harness.host.onWidgetsChange = { changes += 1 }
         var layoutChanges = harness.layoutChanges.makeAsyncIterator()
         try await layoutChanges.change()
         let loaded = try XCTUnwrap(harness.host.widgetReport.widgets.first { $0.name == "test" })
-        XCTAssertEqual(loaded.state, "loaded")
+        XCTAssertEqual(loaded.state, .loaded)
         XCTAssertEqual(loaded.placements, ["trailing"])
         XCTAssertNil(loaded.error)
         XCTAssertTrue(loaded.source.hasSuffix("shell/widgets/test/init.luau"))
@@ -4023,7 +4832,7 @@ final class ShellWidgetClickTests: XCTestCase {
         try Data("function render(ctx) return ui.box{ w = = 5 } end".utf8)
             .write(to: harness.root.appendingPathComponent("shell/widgets/test/init.luau"))
         harness.host.rescan()
-        while harness.host.widgetReport.widgets.first(where: { $0.name == "test" })?.state != "failed" {
+        while harness.host.widgetReport.widgets.first(where: { $0.name == "test" })?.state != .failed {
             try await layoutChanges.change()
         }
         XCTAssertNotNil(harness.host.widgetReport.widgets.first { $0.name == "test" }?.error)
@@ -4472,7 +5281,7 @@ final class ShellWidgetClickTests: XCTestCase {
             keyCode: UInt16(kVK_Return)
         ))
         popout.surface.view.keyDown(with: enter)
-        XCTAssertEqual(harness.sink.commands, [.command(.workspace(.switchTo(workspaceNumber: 3)))])
+        XCTAssertEqual(harness.sink.commands, [.command(.init(.workspace(.switchTo(workspaceNumber: 3))))])
         XCTAssertNil(harness.host.popout)
     }
 
@@ -4685,7 +5494,7 @@ final class ShellWidgetClickTests: XCTestCase {
         XCTAssertTrue(popout.panel.isVisible)
 
         click(popout.surface, at: CGPoint(x: 25, y: 15))
-        XCTAssertEqual(harness.sink.commands, [.command(.workspace(.switchTo(workspaceNumber: 3)))])
+        XCTAssertEqual(harness.sink.commands, [.command(.init(.workspace(.switchTo(workspaceNumber: 3))))])
         XCTAssertNil(harness.host.popout)
         XCTAssertFalse(popout.panel.isVisible)
 
@@ -4777,12 +5586,17 @@ extension ShellWidgetClickTests {
         defer { harness.close() }
         let shell = harness.root.appendingPathComponent("shell")
         try Data("""
-        profiles.default.leading = []
-        profiles.default.center = []
-        profiles.default.trailing = ["test"]
-        [profiles.default.drawer.controls]
-        widgets = ["test"]
-        """.utf8).write(to: shell.appendingPathComponent("shell.toml"))
+        return {
+            profiles = {
+                default = {
+                    leading = {},
+                    center = {},
+                    trailing = { "test" },
+                    drawer = { controls = { widgets = { "test" } } },
+                },
+            },
+        }
+        """.utf8).write(to: shell.appendingPathComponent("shell.luau"))
         harness.host.rescan()
         var layoutChanges = harness.layoutChanges.makeAsyncIterator()
         while harness.host.slots(for: main).isEmpty {
@@ -4886,13 +5700,13 @@ extension ShellWidgetClickTests {
         while harness.host.slots(for: monitor).isEmpty {
             try await layoutChanges.change()
         }
-        let toml = harness.root.appendingPathComponent("shell/shell.toml")
-        try Data("profiles.default.trailing = []\n".utf8).write(to: toml)
+        let configURL = harness.root.appendingPathComponent("shell/shell.luau")
+        try Data("return { profiles = { default = { trailing = {} } } }\n".utf8).write(to: configURL)
         harness.host.rescan()
         XCTAssertTrue(harness.host.slots(for: monitor).isEmpty)
         XCTAssertEqual(harness.host.widgetReport.widgets.first?.placements, [])
 
-        try Data("profiles.default.trailing = [\"test\"]\n".utf8).write(to: toml)
+        try Data("return { profiles = { default = { trailing = { \"test\" } } } }\n".utf8).write(to: configURL)
         harness.host.rescan()
         while harness.host.slots(for: monitor).isEmpty {
             try await layoutChanges.change()
@@ -4911,10 +5725,15 @@ extension ShellWidgetClickTests {
                 .write(to: folder.appendingPathComponent("init.luau"))
         }
         try Data(
-            "profiles.default.leading = [\"one\"]\nprofiles.default.center = [\"test\"]\nprofiles.default.trailing = [\"two\"]\n"
-                .utf8
+            """
+            return {
+                profiles = { default = { leading = { "one" }, center = { "test" }, trailing = { "two" } } },
+            }
+
+            """
+            .utf8
         )
-        .write(to: shell.appendingPathComponent("shell.toml"))
+        .write(to: shell.appendingPathComponent("shell.luau"))
         harness.host.rescan()
         let monitor = Harness.bar.monitor
         var layoutChanges = harness.layoutChanges.makeAsyncIterator()
@@ -4923,5 +5742,25 @@ extension ShellWidgetClickTests {
         }
         XCTAssertEqual(harness.host.slots(for: monitor).map(\.id), ["one", "test", "two"])
         XCTAssertEqual(harness.host.slots(for: monitor).map(\.lane), [.leading, .center, .trailing])
+    }
+
+    func testBarSurfacesFollowTheFocusedWorkspace() throws {
+        func bar(focused: String) -> ShellBarData {
+            var bar = ShellBarData()
+            bar.workspaces = ["a", "b"].map { ShellBarWorkspace(id: $0, name: $0, focused: $0 == focused, windows: []) }
+            return bar
+        }
+        let harness = try harness(
+            "function render(ctx) return ui.box{ w = 10, h = 10 } end",
+            bars: [Harness.bar: bar(focused: "b")]
+        )
+        defer { harness.close() }
+        harness.host.updateBars()
+        let surface = try harness.barSurface()
+        XCTAssertEqual(surface.followedTarget, "workspace b")
+
+        harness.sink.bars = [Harness.bar: bar(focused: "a")]
+        harness.host.updateBars()
+        XCTAssertEqual(surface.followedTarget, "workspace a")
     }
 }

@@ -6,7 +6,6 @@ import Foundation
 
 @MainActor
 protocol AppUpdateCoordinating: AnyObject {
-    func startAutomaticChecks()
     func checkForUpdatesManually()
 }
 
@@ -39,17 +38,16 @@ struct ReleaseVersion: Comparable, Equatable {
     let components: [Int]
     let normalizedString: String
 
-    init?(_ rawValue: String) {
+    static func displayString(_ rawValue: String) -> String {
         let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-
-        let withoutPrefix: String
         if let first = trimmed.first, first == "v" || first == "V" {
-            withoutPrefix = String(trimmed.dropFirst())
-        } else {
-            withoutPrefix = trimmed
+            return String(trimmed.dropFirst())
         }
+        return trimmed
+    }
 
+    init?(_ rawValue: String) {
+        let withoutPrefix = Self.displayString(rawValue)
         guard !withoutPrefix.contains("-"), !withoutPrefix.contains("+") else {
             return nil
         }
@@ -188,7 +186,7 @@ final class UpdateCoordinator: AppUpdateCoordinating {
             alert.alertStyle = .informational
             alert.messageText = title
             alert.informativeText = message
-            alert.addButton(withTitle: String(localized: "OK"))
+            alert.addButton(withTitle: "OK")
             NSApplication.shared.activate(ignoringOtherApps: true)
             _ = alert.runModal()
         },
@@ -214,18 +212,24 @@ final class UpdateCoordinator: AppUpdateCoordinating {
         self.installer = installer
     }
 
-    func startAutomaticChecks() {
-        guard !automaticChecksStarted else { return }
+    @discardableResult
+    func startAutomaticChecks(
+        alongside check: @escaping @MainActor (RuntimeStateStore) async -> Void
+    ) -> Task<Void, Never>? {
+        guard !automaticChecksStarted else { return nil }
         automaticChecksStarted = true
+        let runtimeState = runtimeState
 
-        Task { @MainActor [weak self] in
+        return Task { @MainActor [weak self] in
+            async let other: Void = check(runtimeState)
             await self?.performCheck(source: .automatic)
+            await other
         }
     }
 
     func checkForUpdatesManually() {
         if let knownRelease = currentKnownAvailableRelease() {
-            showUpdatePopup(for: knownRelease, source: .manual)
+            showUpdatePopup(for: knownRelease)
             return
         }
 
@@ -244,8 +248,8 @@ final class UpdateCoordinator: AppUpdateCoordinating {
         else {
             if source == .manual {
                 infoAlertPresenter(
-                    String(localized: "Could Not Check for Updates"),
-                    String(localized: "OmniWM could not determine its current version.")
+                    "Could Not Check for Updates",
+                    "OmniWM could not determine its current version."
                 )
             }
             return
@@ -267,7 +271,7 @@ final class UpdateCoordinator: AppUpdateCoordinating {
             }
 
             infoAlertPresenter(
-                String(localized: "Could Not Check for Updates"),
+                "Could Not Check for Updates",
                 error.localizedDescription
             )
         }
@@ -282,10 +286,8 @@ final class UpdateCoordinator: AppUpdateCoordinating {
             knownAvailableRelease = nil
             if source == .manual {
                 infoAlertPresenter(
-                    String(localized: "You're Up to Date"),
-                    String(
-                        localized: "OmniWM \(currentVersion) is already the latest available release."
-                    )
+                    "You're Up to Date",
+                    "OmniWM \(currentVersion) is already the latest available release."
                 )
             }
             return
@@ -299,18 +301,14 @@ final class UpdateCoordinator: AppUpdateCoordinating {
             return
         }
 
-        showUpdatePopup(for: release, source: source)
+        showUpdatePopup(for: release)
     }
 
-    private func showUpdatePopup(
-        for release: GitHubRelease,
-        source: AutomaticCheckSource
-    ) {
+    private func showUpdatePopup(for release: GitHubRelease) {
         let currentVersion = currentVersionProvider() ?? "Unknown"
-        let latestVersion = release.version?.normalizedString ?? release.tagName
         let publishedDateText = release.publishedAt.map(Self.formattedDate)
         let releaseNotes = release.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? String(localized: "No release notes were provided for this release.")
+            ? "No release notes were provided for this release."
             : release.body
 
         var installUpdate: (() -> Void)?
@@ -321,13 +319,13 @@ final class UpdateCoordinator: AppUpdateCoordinating {
         }
 
         windowController.onWindowClosedWithoutAction = { [weak self] in
-            self?.handleNotNow(for: release, source: source)
+            self?.cancelInstall()
         }
         windowController.show(
             configuration: UpdatePopupConfiguration(
                 releaseTitle: release.releaseTitle,
-                currentVersion: currentVersion,
-                latestVersion: latestVersion,
+                currentVersion: ReleaseVersion.displayString(currentVersion),
+                latestVersion: ReleaseVersion.displayString(release.tagName),
                 publishedDateText: publishedDateText,
                 releaseNotes: releaseNotes,
                 openReleasePage: { [weak self] in
@@ -341,7 +339,8 @@ final class UpdateCoordinator: AppUpdateCoordinating {
                     self?.handleSkipThisVersion(for: release)
                 },
                 notNow: { [weak self] in
-                    self?.handleNotNowAndClose(for: release, source: source)
+                    self?.cancelInstall()
+                    self?.windowController.close(markingActionHandled: true)
                 },
                 installUpdate: installUpdate
             )
@@ -364,8 +363,8 @@ final class UpdateCoordinator: AppUpdateCoordinating {
                 guard !Task.isCancelled else { return }
                 windowController.close(markingActionHandled: true)
                 let title = installer.isInstalled(release)
-                    ? String(localized: "Could Not Relaunch OmniWM")
-                    : String(localized: "Could Not Install Update")
+                    ? "Could Not Relaunch OmniWM"
+                    : "Could Not Install Update"
                 infoAlertPresenter(title, error.localizedDescription)
             }
         }
@@ -386,23 +385,6 @@ final class UpdateCoordinator: AppUpdateCoordinating {
         cancelInstall()
         runtimeState.updaterSkippedReleaseTag = release.skipKey
         windowController.close(markingActionHandled: true)
-    }
-
-    private func handleNotNowAndClose(
-        for release: GitHubRelease,
-        source: AutomaticCheckSource
-    ) {
-        handleNotNow(for: release, source: source)
-        windowController.close(markingActionHandled: true)
-    }
-
-    private func handleNotNow(
-        for release: GitHubRelease,
-        source: AutomaticCheckSource
-    ) {
-        cancelInstall()
-        guard source == .automatic else { return }
-        runtimeState.updaterSkippedReleaseTag = release.skipKey
     }
 
     private func shouldPerformAutomaticCheck() -> Bool {
@@ -454,11 +436,11 @@ enum UpdateCoordinatorError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidTag:
-            return String(localized: "GitHub returned an update tag OmniWM could not parse.")
+            return "GitHub returned an update tag OmniWM could not parse."
         case .invalidResponse:
-            return String(localized: "GitHub returned an invalid response.")
+            return "GitHub returned an invalid response."
         case let .badStatus(statusCode):
-            return String(localized: "GitHub returned HTTP \(statusCode) while checking for updates.")
+            return "GitHub returned HTTP \(statusCode) while checking for updates."
         }
     }
 }

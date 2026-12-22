@@ -24,7 +24,8 @@ extension WorkspaceSwipePresentation {
         focusOrigin: ManagedFocusOrigin = .keyboardOrProgrammatic,
         focusedWindow: WindowHandle? = nil, queuedInput: Flight.Input? = nil
     ) -> Bool {
-        guard let controller, canAnimateSwitch(to: targetId, on: monitorId),
+        guard let refreshController, let controller = refreshController.controller,
+              canAnimateSwitch(to: targetId, on: monitorId),
               let monitor = controller.workspaceManager.monitor(byId: monitorId)
         else { return false }
         let existing = flights[monitorId]
@@ -56,7 +57,9 @@ extension WorkspaceSwipePresentation {
         }
         let isNext = explicitIsNext ?? isAfter(targetId, sourceId, on: monitorId)
         let preparation = Preparation(
-            monitor: monitor, frame: monitor.visibleFrame, source: source,
+            monitor: monitor,
+            frame: controller.workspaceSwipeFrame(for: monitor, scale: refreshController.backingScale(for: monitor)),
+            source: source,
             previous: isNext ? nil : destination, next: isNext ? destination : nil
         )
         if let preview, let predecessor,
@@ -64,13 +67,10 @@ extension WorkspaceSwipePresentation {
         {
             return handled
         }
-        let now = mediaTimeProvider()
         let flight = Flight(
             preparation: preparation, destination: destination,
-            axis: controller.workspaceManager.descriptor(for: sourceId)
-                .flatMap { controller.mouseEventHandler.workspaceSwipeAxis(for: $0, on: monitor) }
-                ?? controller.settings.gestures.workspaceSwipeAxis,
-            cumulative: 0, isNext: isNext, timestamp: now, recognitionMovement: nil, captureFree: live,
+            axis: slideAxis(from: sourceId, on: monitor, controller: controller),
+            cumulative: live ? 0 : 1, isNext: isNext, timestamp: mediaTimeProvider(), recognitionMovement: nil, captureFree: live,
             focusOrigin: focusOrigin == .pointerSelection ? .pointerWorkspaceSlide : .workspaceSlide,
             focusedWindow: focusedWindow
         )
@@ -87,7 +87,16 @@ extension WorkspaceSwipePresentation {
             trace("keyboard-fallback-preview-unavailable")
             return false
         }
-        return launch(flight, after: predecessor, at: now)
+        return launch(flight, after: predecessor)
+    }
+
+    private func slideAxis(
+        from sourceId: WorkspaceDescriptor.ID, on monitor: Monitor, controller: WMController
+    ) -> WorkspaceSwipeAxis {
+        controller.settings.workspaceSlideDirection.fixedAxis
+            ?? controller.workspaceManager.descriptor(for: sourceId)
+            .flatMap { controller.mouseEventHandler.workspaceSwipeAxis(for: $0, on: monitor) }
+            ?? controller.settings.gestures.workspaceSwipeAxis
     }
 
     private func canAnimateSwitch(to targetId: WorkspaceDescriptor.ID, on monitorId: Monitor.ID) -> Bool {
@@ -104,24 +113,22 @@ extension WorkspaceSwipePresentation {
             source: preparation.source.items, destination: flight.destination.items,
             monitor: preparation.monitor, workingFrame: preparation.frame
         )
-        return preview.begin(
-            source: preparation.source.items, destination: flight.destination.items,
-            monitor: preparation.monitor, workingFrame: preparation.frame,
-            sourceImmersive: preparation.source.immersive, destinationImmersive: flight.destination.immersive
-        )
+        return show(preview, for: flight)
     }
 
-    private func launch(_ flight: Flight, after predecessor: Flight?, at now: TimeInterval) -> Bool {
+    private func launch(_ flight: Flight, after predecessor: Flight?) -> Bool {
         guard let controller else { return false }
         install(flight, after: predecessor, tracksGesture: false)
+        let now = mediaTimeProvider()
         flight.motion.animateToDestination(startTime: now, motion: controller.motionPolicy.snapshot())
         flight.phase = .settling
         guard activateDisplayLink(for: flight) else {
             cancel(flight, reason: "display-link-unavailable")
             return false
         }
-        controller.surfaceReconciler.reconcileNow()
+        controller.surfaceReconciler.reconcileWorkspacePresentationNow()
         present(flight, at: now)
+        CATransaction.flush()
         commit(flight)
         guard isCurrent(flight), flight.committing else { return false }
         prefetchChainTargets(after: flight)
@@ -130,8 +137,8 @@ extension WorkspaceSwipePresentation {
 
     func finishKeyboardMotion(_ flight: Flight) {
         flight.motionFinished = true
-        if let reason = flight.deferredFinishReason {
-            cancel(flight, reason: reason)
+        if let confirmed = flight.deferredHandoffConfirmation {
+            finishHandoff(flight, confirmed: confirmed)
         } else {
             refreshController?.stopDisplayLinkIfIdle(for: flight.preparation.monitor.displayId)
         }

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
 import Foundation
+import OmniWMAutomation
 
 public struct IPCRuleValidationReport: Equatable, Sendable {
     public let bundleIdError: String?
@@ -9,6 +10,7 @@ public struct IPCRuleValidationReport: Equatable, Sendable {
     public let identifierError: String?
     public let titleMatcherError: String?
     public let initialContainerPrimarySpanError: String?
+    public let workspaceAssignmentError: String?
     public let scratchpadError: String?
     public let effectError: String?
     public let minSizeError: String?
@@ -19,6 +21,7 @@ public struct IPCRuleValidationReport: Equatable, Sendable {
         identifierError: String? = nil,
         titleMatcherError: String? = nil,
         initialContainerPrimarySpanError: String? = nil,
+        workspaceAssignmentError: String? = nil,
         scratchpadError: String? = nil,
         effectError: String? = nil,
         minSizeError: String? = nil
@@ -28,6 +31,7 @@ public struct IPCRuleValidationReport: Equatable, Sendable {
         self.identifierError = identifierError
         self.titleMatcherError = titleMatcherError
         self.initialContainerPrimarySpanError = initialContainerPrimarySpanError
+        self.workspaceAssignmentError = workspaceAssignmentError
         self.scratchpadError = scratchpadError
         self.effectError = effectError
         self.minSizeError = minSizeError
@@ -40,6 +44,7 @@ public struct IPCRuleValidationReport: Equatable, Sendable {
             identifierError,
             titleMatcherError,
             initialContainerPrimarySpanError,
+            workspaceAssignmentError,
             scratchpadError,
             effectError,
             minSizeError
@@ -82,10 +87,12 @@ public enum IPCRuleValidator {
             || rule.initialContainerPrimarySpan.map { initialContainerPrimarySpanError(for: $0) == nil } == true
             || rule.minWidth != nil
             || rule.minHeight != nil
+            || rule.borderPlacement != nil
+            || rule.exemptFromInactiveDimming == true
             || (rule.scratchpad != nil && scratchpadError(for: rule) == nil)
         return hasEffect
             ? nil
-            : "Set a layout, workspace, scratchpad, initial container primary span, or minimum size — this rule has no effect"
+            : "Set a layout, workspace, scratchpad, initial container primary span, minimum size, border placement, or a Dim Inactive Windows exemption — this rule has no effect"
     }
 
     public static func scratchpadError(for rule: IPCRuleDefinition) -> String? {
@@ -98,6 +105,13 @@ public enum IPCRuleValidator {
         }
         if rule.layout == .tile {
             return "Scratchpad windows float, so the layout can't be Tile"
+        }
+        return nil
+    }
+
+    private static func workspaceAssignmentError(for rule: IPCRuleDefinition) -> String? {
+        if rule.assignToWorkspaceForAllWindows == true, !nonEmpty(rule.assignToWorkspace) {
+            return "Set a workspace to assign every new matching window"
         }
         return nil
     }
@@ -138,15 +152,19 @@ public enum IPCRuleValidator {
         }
     }
 
-    public static func validate(_ rule: IPCRuleDefinition) -> IPCRuleValidationReport {
+    public static func validate(
+        _ rule: IPCRuleDefinition,
+        hasShortcutPassThrough: Bool = false
+    ) -> IPCRuleValidationReport {
         IPCRuleValidationReport(
             bundleIdError: bundleIdError(for: rule.bundleId),
             invalidRegexMessage: invalidRegexMessage(for: rule.titleRegex),
             identifierError: identifierError(for: rule),
             titleMatcherError: titleMatcherError(for: rule),
             initialContainerPrimarySpanError: initialContainerPrimarySpanError(for: rule.initialContainerPrimarySpan),
+            workspaceAssignmentError: workspaceAssignmentError(for: rule),
             scratchpadError: scratchpadError(for: rule),
-            effectError: effectError(for: rule),
+            effectError: hasShortcutPassThrough ? nil : effectError(for: rule),
             minSizeError: minSizeError(for: rule)
         )
     }

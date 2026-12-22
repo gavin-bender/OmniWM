@@ -89,11 +89,7 @@ final class WindowSwitcherController {
         case let .begin(reverse, initialScope):
             begin(reverse: reverse, initialScope: initialScope)
         case let .cycle(reverse):
-            guard isVisible else { return }
-            let previous = selection.selected
-            reconcileItems()
-            if selection.selected == previous { selection.cycle(reverse: reverse) }
-            render()
+            cycle(reverse: reverse)
         case .cycleScope:
             guard isVisible else { return }
             scope = scope.next(offeringVisibleWorkspaces: visibleScopeAddsWorkspaces)
@@ -120,16 +116,71 @@ final class WindowSwitcherController {
         }
     }
 
+    func shutdown() {
+        dismiss()
+        capture?.releaseCache(reason: .shutdown)
+        panel.close()
+        stages?.close()
+    }
+
+    func dismiss() {
+        finish(animated: false)
+    }
+
+    private func finish(animated: Bool, activate: @escaping () -> Void = {}) {
+        hold?.cancel()
+        hold = nil
+        removalRefresh?.cancel()
+        removalRefresh = nil
+        if !animated {
+            stages?.hide()
+            dismissalMonitor.stop()
+        }
+        controller?.hotkeys.cancelWindowSwitcherSession(generation: generation)
+        capture?.clear()
+        if controller?.settings.windowSwitcher.enabled != true || controller?.isLockScreenActive == true {
+            capture?.releaseCache()
+        }
+        items.removeAll()
+        previews.removeAll()
+        previewHandles.removeAll()
+        selection = WindowSwitcherSelection()
+        guard isVisible else { return }
+        isVisible = false
+        controller?.focusPolicyEngine.endLease(owner: .windowSwitcher)
+        if let stages, animated {
+            dismissalMonitor.updatePanels([])
+            stages.exit { [weak self] restored in
+                self?.dismissalMonitor.stop()
+                if restored { activate() }
+            }
+        } else {
+            dismissalMonitor.stop()
+            if stages == nil { panel.hide() }
+            activate()
+        }
+    }
+}
+
+extension WindowSwitcherController {
     private func begin(reverse: Bool, initialScope: WindowSwitcherScope?) {
         guard let controller, controller.settings.windowSwitcher.enabled,
-              !controller.isLockScreenActive,
-              !controller.isOverviewOpen(), !controller.commandPaletteController.isVisible,
+              !controller.isLockScreenActive, !controller.isOverviewOpen(),
+              !controller.commandPaletteController.isVisible,
               let monitor = controller.monitorForInteraction()
         else {
             dismiss()
             return
         }
-        workspaceId = controller.activeWorkspace()?.id
+        prepareSelection(reverse: reverse, initialScope: initialScope, controller: controller, monitor: monitor)
+        show(controller: controller)
+    }
+
+    @discardableResult
+    private func prepareSelection(
+        reverse: Bool, initialScope: WindowSwitcherScope?, controller: WMController, monitor: Monitor
+    ) -> WindowToken? {
+        workspaceId = controller.workspaceManager.activeWorkspaceOrFirst(on: monitor.id)?.id
         visibleWorkspaceIds = controller.workspaceManager.visibleWorkspaceIds()
         scope = initialScope ?? controller.settings.windowSwitcher.scope
         parallelGrids = controller.settings.windowSwitcher.parallelGrids
@@ -144,6 +195,10 @@ final class WindowSwitcherController {
             tokens: scopedItems().map { $0.handle.id }, current: current, reverse: reverse,
             recent: listedRecency(manager: controller.workspaceManager)
         )
+        return current
+    }
+
+    private func show(controller: WMController) {
         isVisible = true
         controller.focusPolicyEngine.beginLease(owner: .windowSwitcher, reason: "window_switcher", duration: nil)
         if stages != nil {
@@ -166,7 +221,7 @@ final class WindowSwitcherController {
 
     private func buildItems(controller: WMController) -> [WindowSwitcherItem] {
         return controller.workspaceManager.allEntries().compactMap { entry -> WindowSwitcherItem? in
-            guard !entry.observedState.isNativeWithdrawn,
+            guard !entry.observedState.isNativeWithdrawn || entry.observedState.isMinimized,
                   entry.target.hostedMetadata?.role.isSheet != true,
                   let handle = controller.workspaceManager.handle(for: entry.token),
                   let workspace = controller.workspaceManager.descriptor(for: entry.workspaceId)
@@ -177,8 +232,8 @@ final class WindowSwitcherController {
             let title = presentation.title ?? ""
             return WindowSwitcherItem(
                 handle: handle,
-                title: title.isEmpty ? (presentation.name ?? String(localized: "Window")) : title,
-                appName: presentation.name ?? String(localized: "Unknown"),
+                title: title.isEmpty ? (presentation.name ?? "Window") : title,
+                appName: presentation.name ?? "Unknown",
                 icon: presentation.icon,
                 workspaceName: controller.settings.workspaces.displayName(for: workspace.name),
                 isMinimized: entry.observedState.isMinimized
@@ -199,7 +254,7 @@ final class WindowSwitcherController {
         }
         .flatMap { workspace in
             orderedEntries(in: workspace.id, manager: manager).compactMap { entry -> WindowSwitcherItem? in
-                guard !entry.observedState.isNativeWithdrawn,
+                guard !entry.observedState.isNativeWithdrawn || entry.observedState.isMinimized,
                       var item = byToken[entry.token],
                       manager.handle(for: entry.token) === item.handle
                 else { return nil }
@@ -211,7 +266,7 @@ final class WindowSwitcherController {
                     if metadata.role == .main,
                        controller.shellAppWindowManager.activeSheet(for: entry.token) != nil
                     {
-                        item.title += " — " + String(localized: "Dialog open")
+                        item.title += " — " + "Dialog open"
                     }
                 }
                 return item
@@ -272,6 +327,17 @@ final class WindowSwitcherController {
 
     private func reconcileItems() {
         selection.reconcile(tokens: scopedItems().map { $0.handle.id })
+    }
+
+    @discardableResult
+    private func cycle(reverse: Bool) -> ExternalCommandResult {
+        guard isVisible else { return .noChange }
+        let previous = selection.selected
+        reconcileItems()
+        if selection.selected == previous { selection.cycle(reverse: reverse) }
+        render()
+        guard selection.selected != nil else { return .notFound }
+        return selection.selected == previous ? .noChange : .executed
     }
 
     private func render() {
@@ -401,7 +467,7 @@ final class WindowSwitcherController {
 
     private func commit(focusOrigin: ManagedFocusOrigin) {
         guard isVisible else { return }
-        let target = scopedItems().first { $0.handle.id == selection.selected }?.handle
+        let target = selectedHandle()
         finish(animated: true) { [weak self] in
             guard let self, let target, let controller, !controller.isLockScreenActive,
                   controller.workspaceManager.handle(for: target.id) === target else { return }
@@ -409,60 +475,19 @@ final class WindowSwitcherController {
         }
     }
 
-    private func activate(_ target: WindowHandle, focusOrigin: ManagedFocusOrigin) {
-        guard let controller else { return }
-        if !controller.windowActionHandler.focusWindowFromBar(handle: target, focusOrigin: focusOrigin) {
-            NSSound.beep()
-        }
+    private func selectedHandle() -> WindowHandle? {
+        scopedItems().first { $0.handle.id == selection.selected }?.handle
     }
 
-    func shutdown() {
-        dismiss()
-        capture?.releaseCache(reason: .shutdown)
-        panel.close()
-        stages?.close()
+    @discardableResult
+    private func activate(_ target: WindowHandle, focusOrigin: ManagedFocusOrigin) -> ExternalCommandResult {
+        guard let controller else { return .ignoredDisabled }
+        if controller.windowActionHandler
+            .focusWindowFromBar(handle: target, focusOrigin: focusOrigin) { return .executed }
+        NSSound.beep()
+        return .windowActionFailed
     }
 
-    func dismiss() {
-        finish(animated: false)
-    }
-
-    private func finish(animated: Bool, activate: @escaping () -> Void = {}) {
-        hold?.cancel()
-        hold = nil
-        removalRefresh?.cancel()
-        removalRefresh = nil
-        if !animated {
-            stages?.hide()
-            dismissalMonitor.stop()
-        }
-        controller?.hotkeys.cancelWindowSwitcherSession(generation: generation)
-        capture?.clear()
-        if controller?.settings.windowSwitcher.enabled != true || controller?.isLockScreenActive == true {
-            capture?.releaseCache()
-        }
-        items.removeAll()
-        previews.removeAll()
-        previewHandles.removeAll()
-        selection = WindowSwitcherSelection()
-        guard isVisible else { return }
-        isVisible = false
-        controller?.focusPolicyEngine.endLease(owner: .windowSwitcher)
-        if let stages, animated {
-            dismissalMonitor.updatePanels([])
-            stages.exit { [weak self] restored in
-                self?.dismissalMonitor.stop()
-                if restored { activate() }
-            }
-        } else {
-            dismissalMonitor.stop()
-            if stages == nil { panel.hide() }
-            activate()
-        }
-    }
-}
-
-extension WindowSwitcherController {
     private var visibleScopeAddsWorkspaces: Bool {
         if let workspaceId, visibleWorkspaceIds.contains(workspaceId) {
             return visibleWorkspaceIds.count > 1
@@ -470,16 +495,33 @@ extension WindowSwitcherController {
         return !visibleWorkspaceIds.isEmpty
     }
 
-    func advanceFromAutomation(reverse: Bool, scope: WindowSwitcherScope?) {
-        guard !isVisible else {
-            handle(.cycle(reverse: reverse))
-            return
-        }
-        guard let hotkeys = controller?.hotkeys else { return }
+    func advanceFromAutomation(reverse: Bool, scope: WindowSwitcherScope?) -> ExternalCommandResult {
+        guard let controller, controller.settings.windowSwitcher.enabled, !controller.isLockScreenActive
+        else { return .ignoredDisabled }
+        guard !controller.commandPaletteController.isVisible else { return .noChange }
+        if isVisible { return cycle(reverse: reverse) }
+        guard let monitor = controller.monitorForInteraction() else { return .notFound }
+
         let held = modifierFlags().intersection(WindowSwitcherInput.releaseModifiers)
-        let sessionGeneration = held.isEmpty ? nil : armExternalSession(hotkeys, held)
-        handle(.begin(reverse: reverse, scope: scope), generation: sessionGeneration)
-        let releasedBeforeTapArmed = !modifierFlags().contains(held)
-        if sessionGeneration == nil || releasedBeforeTapArmed { handle(.commit) }
+        let current = prepareSelection(reverse: reverse, initialScope: scope, controller: controller, monitor: monitor)
+        if !held.isEmpty, modifierFlags().contains(held),
+           let sessionGeneration = armExternalSession(controller.hotkeys, held)
+        {
+            generation = sessionGeneration
+            if modifierFlags().contains(held) {
+                show(controller: controller)
+                return .executed
+            }
+        }
+
+        let target = selectedHandle()
+        dismiss()
+        guard let target else { return .notFound }
+        if target.id == current, controller.workspaceManager.nativeManagedFocusToken == target.id,
+           controller.workspaceManager.pendingFocusedToken == nil
+        {
+            return .noChange
+        }
+        return activate(target, focusOrigin: .keyboardOrProgrammatic)
     }
 }

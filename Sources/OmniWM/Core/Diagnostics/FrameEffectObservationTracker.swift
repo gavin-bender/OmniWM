@@ -10,16 +10,14 @@ final class FrameEffectObservationTracker: @unchecked Sendable {
     static let shared = FrameEffectObservationTracker()
 
     private let state: OSAllocatedUnfairLock<FrameObservationState>
-    private let queryWindowBounds: @MainActor @Sendable (UInt32) async throws -> SkyLight.WindowBoundsSample?
+    private let queryWindowBounds: (@MainActor @Sendable (UInt32) async throws -> SkyLight.WindowBoundsSample?)?
     @MainActor private var timeoutTask: Task<Void, Never>?
 
     init(
         capacity: Int = 512,
         timeoutNs: UInt64 = 1_000_000_000,
         maxMismatchCount: UInt8 = 3,
-        queryWindowBounds: @escaping @MainActor @Sendable (UInt32) async throws -> SkyLight.WindowBoundsSample? = {
-            try await SkyLight.shared.queryWindowBoundsDeferred(windowIds: [$0])
-        }
+        queryWindowBounds: (@MainActor @Sendable (UInt32) async throws -> SkyLight.WindowBoundsSample?)? = nil
     ) {
         self.queryWindowBounds = queryWindowBounds
         state = OSAllocatedUnfairLock(initialState: FrameObservationState(
@@ -160,35 +158,61 @@ final class FrameEffectObservationTracker: @unchecked Sendable {
         shared.scheduleObservation(windowId: windowId, token: token)
     }
 
+    @MainActor private var queuedObservations: [(windowId: Int, token: UInt64)] = []
+    @MainActor private var observationPassScheduled = false
+
     @MainActor
     func observeWindowServerFrame(windowId: Int, token: UInt64) async {
-        switch prepareObservation(windowId: windowId, token: token) {
-        case .none:
-            return
-        case let .reschedule(nextToken):
-            scheduleObservation(windowId: windowId, token: nextToken)
-            return
-        case .sample:
-            break
+        await observeWindowServerFrames([(windowId, token)])
+    }
+
+    @MainActor
+    private func observeWindowServerFrames(_ queued: [(windowId: Int, token: UInt64)]) async {
+        var sampled: [(windowId: Int, token: UInt64)] = []
+        for (windowId, token) in queued {
+            switch prepareObservation(windowId: windowId, token: token) {
+            case .none:
+                continue
+            case let .reschedule(nextToken):
+                scheduleObservation(windowId: windowId, token: nextToken)
+            case .sample:
+                sampled.append((windowId, token))
+            }
         }
-        let id = UInt32(exactly: windowId)
-        let sample: SkyLight.WindowBoundsSample? = if let id { try? await queryWindowBounds(id) } else { nil }
-        let observed = id.flatMap { sample?.bounds[$0] }.map { ScreenCoordinateSpace.toAppKit(rect: $0) }
-        let nextToken = completeObservation(
-            windowId: windowId,
-            token: token,
-            observed: observed,
-            sampledNs: sample?.sampledNs ?? DispatchTime.now().uptimeNanoseconds
-        )
-        if let nextToken {
-            scheduleObservation(windowId: windowId, token: nextToken)
+        guard !sampled.isEmpty else { return }
+        let ids = Set(sampled.compactMap { UInt32(exactly: $0.windowId) })
+        let sample: SkyLight.WindowBoundsSample?
+        if let queryWindowBounds, let id = ids.first, ids.count == 1 {
+            sample = try? await queryWindowBounds(id)
+        } else {
+            sample = try? await SkyLight.shared.queryWindowBoundsDeferred(windowIds: ids)
+        }
+        let sampledNs = sample?.sampledNs ?? DispatchTime.now().uptimeNanoseconds
+        for (windowId, token) in sampled {
+            let nextToken = completeObservation(
+                windowId: windowId,
+                token: token,
+                observed: UInt32(exactly: windowId).flatMap { sample?.bounds[$0] }.map { ScreenCoordinateSpace.toAppKit(rect: $0) },
+                sampledNs: sampledNs
+            )
+            if let nextToken {
+                scheduleObservation(windowId: windowId, token: nextToken)
+            }
         }
     }
 
     private func scheduleObservation(windowId: Int, token: UInt64) {
         Task { @MainActor in
+            queuedObservations.append((windowId, token))
+            guard !observationPassScheduled else { return }
+            observationPassScheduled = true
             await Task.yield()
-            await observeWindowServerFrame(windowId: windowId, token: token)
+            while !queuedObservations.isEmpty {
+                let queued = queuedObservations
+                queuedObservations = []
+                await observeWindowServerFrames(queued)
+            }
+            observationPassScheduled = false
         }
     }
 

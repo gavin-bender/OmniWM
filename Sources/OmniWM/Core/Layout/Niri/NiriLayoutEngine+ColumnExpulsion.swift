@@ -24,8 +24,8 @@ extension NiriLayoutEngine {
         let snapshot = prepareColumnMutation(context: context)
         let now = animationClock?.now() ?? CACurrentMediaTime()
         let cols = columns(in: context.workspaceId)
-        let sourceSample = sampleTransferredWindow(
-            window, in: (sourceColumn, sourceColumnIdx), columns: cols, state: state,
+        let sourceSample = sampleColumnPosition(
+            in: (sourceColumn, sourceColumnIdx), columns: cols, state: state,
             sampling: ColumnRenderSampling(geometry: snapshot.geometry, time: now, context: context)
         )
         let replacementSelectionId = visibleWindows.dropFirst().first?.id
@@ -46,7 +46,7 @@ extension NiriLayoutEngine {
 
         let currentGeometry = completeColumnMutation(from: snapshot, context: context)
         animateExpelledWindow(
-            window, into: newColumn,
+            window, from: sourceColumn, into: newColumn,
             sample: WindowTransferAnimationSample(
                 source: sourceSample, geometry: currentGeometry, time: now, context: context
             ), state: state
@@ -66,7 +66,30 @@ extension NiriLayoutEngine {
         state: inout ViewportState
     ) -> Bool {
         guard direction == .left || direction == .right else { return false }
+        return expelWindow(window, into: direction == .right ? .after : .before, context: context, state: &state)
+    }
 
+    func expelWindow(
+        _ window: NiriWindow,
+        toProjectedPosition position: Int,
+        context: NiriInteractionContext,
+        state: inout ViewportState
+    ) -> Bool {
+        expelWindow(window, into: .position(position), context: context, state: &state)
+    }
+
+    private enum ExpelSlot {
+        case before
+        case after
+        case position(Int)
+    }
+
+    private func expelWindow(
+        _ window: NiriWindow,
+        into slot: ExpelSlot,
+        context: NiriInteractionContext,
+        state: inout ViewportState
+    ) -> Bool {
         guard let currentColumn = findColumn(containing: window, in: context.workspaceId),
               let root = root(for: context.workspaceId),
               let currentColIdx = columnIndex(of: currentColumn, in: context.workspaceId)
@@ -76,26 +99,33 @@ extension NiriLayoutEngine {
 
         let snapshot = prepareColumnMutation(context: context)
         let previousProjectedAnchor = projectedViewportAnchor(
-            state: state,
-            geometry: snapshot.geometry,
-            in: context.workspaceId
+            state: state, geometry: snapshot.geometry, in: context.workspaceId
         )
         let now = animationClock?.now() ?? CACurrentMediaTime()
         let cols = columns(in: context.workspaceId)
 
-        let sourceSample = sampleTransferredWindow(
-            window, in: (currentColumn, currentColIdx), columns: cols, state: state,
+        let sourceSample = sampleColumnPosition(
+            in: (currentColumn, currentColIdx), columns: cols, state: state,
             sampling: ColumnRenderSampling(geometry: snapshot.geometry, time: now, context: context)
         )
 
+        let selectedColumn = state.selectedNodeId.flatMap { findNode(by: $0, in: context.workspaceId) }
+            .flatMap { $0 === window ? nil : column(of: $0) }
         let wasTabbed = currentColumn.displayMode == .tabbed
-        let newColumn = expelIntoNewColumn(window, from: currentColumn, root: root, direction: direction)
+        let newColumn = expelIntoNewColumn(
+            window, from: currentColumn, root: root, slot: slot, workspaceId: context.workspaceId
+        )
+        state.fullscreenViewportRestore = nil
+        if let selectedColumn, let index = columnIndex(of: selectedColumn, in: context.workspaceId) {
+            state.activeColumnIndex = index
+            state.activatePrevColumnOnRemoval = nil
+        }
 
         animateInsertedColumn(newColumn, snapshot: snapshot, context: context, state: state)
 
         let currentGeometry = completeColumnMutation(from: snapshot, context: context)
         animateExpelledWindow(
-            window, into: newColumn,
+            window, from: currentColumn, into: newColumn,
             sample: WindowTransferAnimationSample(
                 source: sourceSample, geometry: currentGeometry, time: now, context: context
             ), state: state
@@ -108,12 +138,14 @@ extension NiriLayoutEngine {
 
         cleanupEmptyColumn(currentColumn, in: context.workspaceId, state: &state)
 
-        ensureSelectionVisible(
-            node: window,
-            context: context,
-            state: &state,
-            previousProjectedAnchor: previousProjectedAnchor
-        )
+        if selectedColumn == nil {
+            ensureSelectionVisible(
+                node: window,
+                context: context,
+                state: &state,
+                previousProjectedAnchor: previousProjectedAnchor
+            )
+        }
 
         return true
     }
@@ -122,20 +154,24 @@ extension NiriLayoutEngine {
         _ window: NiriWindow,
         from currentColumn: NiriContainer,
         root: NiriRoot,
-        direction: Direction
+        slot: ExpelSlot,
+        workspaceId: WorkspaceDescriptor.ID
     ) -> NiriContainer {
         currentColumn.adjustActiveTileIdxForRemoval(of: window)
 
         let newColumn = NiriContainer()
         copyContainerSizingState(from: currentColumn, to: newColumn)
 
-        if direction == .right {
-            root.insertAfter(newColumn, reference: currentColumn)
-        } else {
+        window.detach()
+        switch slot {
+        case .before:
             root.insertBefore(newColumn, reference: currentColumn)
+        case .after:
+            root.insertAfter(newColumn, reference: currentColumn)
+        case let .position(position):
+            insertColumn(newColumn, at: .position(position), in: workspaceId)
         }
 
-        window.detach()
         newColumn.appendChild(window)
         resetMovedWindowColumnLocalSizing(window)
         window.isHiddenInTabbedMode = false

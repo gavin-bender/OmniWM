@@ -47,14 +47,14 @@ local function pageID(ctx)
 end
 
 local function failure(result)
-    if result.error == "notion_saved_token_unavailable" then return omniwm.l10n("Couldn’t read the saved connection. Save your token in Notion settings.") end
-    if result.error == "notion_keychain_locked" then return omniwm.l10n("Reconnect your saved token in Notion settings.") end
-    if result.error == "notion_token_unavailable" then return omniwm.l10n("Save your connection token in widget settings.") end
-    if result.status == 401 then return omniwm.l10n("The Notion token was rejected.") end
-    if result.status == 403 or result.status == 404 then return omniwm.l10n("Check page sharing and connection permissions.") end
-    if result.status == 429 then return omniwm.l10n("Notion is busy. Try again shortly.") end
-    if result.error and result.error:match("^network_") then return omniwm.l10n("Allow api.notion.com in Network & Permissions.") end
-    return omniwm.l10n("Couldn’t sync with Notion. Try refreshing.")
+    if result.error == "notion_saved_token_unavailable" then return "Couldn’t read the saved connection. Save your token in Notion settings." end
+    if result.error == "notion_keychain_locked" then return "Reconnect your saved token in Notion settings." end
+    if result.error == "notion_token_unavailable" then return "Save your connection token in widget settings." end
+    if result.status == 401 then return "The Notion token was rejected." end
+    if result.status == 403 or result.status == 404 then return "Check page sharing and connection permissions." end
+    if result.status == 429 then return "Notion is busy. Try again shortly." end
+    if result.error and result.error:match("^network_") then return "Allow api.notion.com in Network & Permissions." end
+    return "Couldn’t sync with Notion. Try refreshing."
 end
 
 local function send(id, method, path, body, complete, onError)
@@ -74,7 +74,7 @@ local function send(id, method, path, body, complete, onError)
     request = handle
     if not handle then
         if err and err:match("^network_") then destination = "permissions" end
-        problem = err or omniwm.l10n("Refresh unavailable.")
+        problem = err or "Refresh unavailable."
     end
 end
 
@@ -123,7 +123,7 @@ local function readCalendar(id, databaseID, viewID)
     local function readSource(sourceID, view)
         send(id, "GET", "data_sources/" .. sourceID, nil, function(schema)
             local props = schema.properties
-            if type(props) ~= "table" then problem = omniwm.l10n("Invalid Notion response."); return end
+            if type(props) ~= "table" then problem = "Invalid Notion response."; return end
             local date = field(props, "date", "date")
             local config = view.configuration
             if type(config) == "table" and config.date_property_id then
@@ -134,7 +134,7 @@ local function readCalendar(id, databaseID, viewID)
             local title = field(props, "title", "name")
             local progress = field(props, "status", "status") or field(props, "checkbox", "done")
             if not (date and title and progress) then
-                problem, destination = omniwm.l10n("Calendar tasks need a date and a Status or checkbox property."), "notion"
+                problem, destination = "Calendar tasks need a date and a Status or checkbox property.", "notion"
                 return
             end
             local kind = props[progress].type
@@ -148,7 +148,7 @@ local function readCalendar(id, databaseID, viewID)
                     elseif group.name == "To-do" then openID = group.option_ids[1] end
                 end
                 if not doneID or not openID then
-                    problem, destination = omniwm.l10n("Check the Notion Status groups for this calendar."), "notion"
+                    problem, destination = "Check the Notion Status groups for this calendar.", "notion"
                     return
                 end
             end
@@ -167,7 +167,7 @@ local function readCalendar(id, databaseID, viewID)
             local function read(cursor)
                 query.start_cursor = cursor
                 send(id, "POST", "data_sources/" .. sourceID .. "/query", json.encode(query), function(data)
-                    if type(data.results) ~= "table" then problem = omniwm.l10n("Invalid Notion response."); return end
+                    if type(data.results) ~= "table" then problem = "Invalid Notion response."; return end
                     for _, item in data.results do
                         local values = item.properties
                         local range = values and values[date] and values[date].date
@@ -178,7 +178,7 @@ local function readCalendar(id, databaseID, viewID)
                             local status = values[progress].status
                             local statusID = type(status) == "table" and status.id
                             table.insert(collected, { id = item.id, property = progress, kind = kind,
-                                title = if name ~= "" then name else omniwm.l10n("Untitled task"),
+                                title = if name ~= "" then name else "Untitled task",
                                 checked = values[progress].checkbox == true or doneIDs[statusID] == true,
                                 doneID = doneID, openID = if statusID and not doneIDs[statusID] then statusID else openID })
                         end
@@ -186,7 +186,7 @@ local function readCalendar(id, databaseID, viewID)
                     if data.has_more then
                         local nextCursor = data.next_cursor
                         if type(nextCursor) ~= "string" or nextCursor == "" or cursors[nextCursor] then
-                            problem = omniwm.l10n("Invalid Notion cursor."); return
+                            problem = "Invalid Notion cursor."; return
                         end
                         cursors[nextCursor] = true
                         read(nextCursor)
@@ -201,7 +201,7 @@ local function readCalendar(id, databaseID, viewID)
     local function readDatabase()
         send(id, "GET", "databases/" .. databaseID, nil, function(database)
             if type(database.data_sources) ~= "table" or #database.data_sources ~= 1 then
-                problem, destination = omniwm.l10n("Copy the link to a specific calendar view in Notion."), "notion"
+                problem, destination = "Copy the link to a specific calendar view in Notion.", "notion"
                 return
             end
             readSource(database.data_sources[1].id, {})
@@ -236,19 +236,19 @@ local function refresh(id)
             path ..= "&start_cursor=" .. encoded
         end
         send(id, "GET", "blocks/" .. path, nil, function(data)
-            if type(data) ~= "table" or type(data.results) ~= "table" then problem = omniwm.l10n("Invalid Notion response."); return end
+            if type(data) ~= "table" or type(data.results) ~= "table" then problem = "Invalid Notion response."; return end
             for _, block in data.results do
                 if block.type == "to_do" and block.to_do and type(block.id) == "string" then
                     local parts = {}
                     for _, span in block.to_do.rich_text or {} do table.insert(parts, span.plain_text or "") end
                     local title = table.concat(parts)
                     table.insert(collected, { id = block.id, checked = block.to_do.checked == true,
-                        title = if title == "" then omniwm.l10n("Untitled task") else title })
+                        title = if title == "" then "Untitled task" else title })
                 end
             end
             if data.has_more then
                 if type(data.next_cursor) ~= "string" or data.next_cursor == "" or cursors[data.next_cursor] then
-                    problem = omniwm.l10n("Invalid Notion cursor."); return
+                    problem = "Invalid Notion cursor."; return
                 end
                 cursors[data.next_cursor] = true
                 read(data.next_cursor)
@@ -297,13 +297,13 @@ end
 function notion.snapshot(ctx)
     local id = pageID(ctx)
     selectedPage = id
-    if id == "" then return nil, omniwm.l10n("Set a checklist page and token in widget settings."), false, "widget" end
-    if not id then return nil, omniwm.l10n("Paste the page link from Notion’s Share menu."), false, "widget" end
-    if id ~= page then return nil, omniwm.l10n("Refresh to load your checklist.") end
+    if id == "" then return nil, "Set a checklist page and token in widget settings.", false, "widget" end
+    if not id then return nil, "Paste the page link from Notion’s Share menu.", false, "widget" end
+    if id ~= page then return nil, "Refresh to load your checklist." end
     if rows and #rows == 0 and id:find("/", 1, true) and not problem then
-        return rows, omniwm.l10n("No calendar tasks scheduled for today."), request ~= nil
+        return rows, "No calendar tasks scheduled for today.", request ~= nil
     end
-    return rows, problem or (if not rows then omniwm.l10n("Loading checklist…") else nil), request ~= nil, if problem then destination or "widget" else nil
+    return rows, problem or (if not rows then "Loading checklist…" else nil), request ~= nil, if problem then destination or "widget" else nil
 end
 
 function notion.openPage(ctx)

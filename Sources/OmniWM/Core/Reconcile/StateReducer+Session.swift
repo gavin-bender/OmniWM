@@ -14,7 +14,7 @@ extension StateReducer {
             plan.notes = ["dwindle_placements=\(placements.count)"]
         case let .layoutOperationPerformed(_, operation, _):
             plan.notes = ["layout_op=\(operation.summary)"]
-        case let .managedReplacementMetadataChanged(_, workspaceId, monitorId, _, _):
+        case let .managedReplacementMetadataChanged(_, workspaceId, monitorId, _, _, _, _):
             plan.observedState = baseObservedState(
                 from: existingEntry,
                 workspaceId: workspaceId,
@@ -51,7 +51,7 @@ extension StateReducer {
         case .systemWake:
             plan.notes = ["system_wake"]
         case .userCommand:
-            plan.notes = ["user_command"]
+            plan.notes = ActionPlan.userCommandNotes
         default:
             break
         }

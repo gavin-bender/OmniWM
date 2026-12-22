@@ -3,21 +3,12 @@
 
 import Foundation
 import Observation
-import TOML
 
 @MainActor
 @Observable
 final class ShellConfigurationCoordinator {
-    private struct MetadataScope: Equatable {
-        let directories: [URL]
-        let root: String?
-
-        init(_ config: ShellConfig) {
-            directories = config.directories
-            root = config.island?.root
-        }
-    }
-
+    private typealias MetadataScope = ShellConfigurationInputs.MetadataScope
+    enum Observer { case settings, shellTheme, community }
     struct IslandCommit: Sendable {
         let instanceID: String?
         let revision: UInt64
@@ -27,9 +18,13 @@ final class ShellConfigurationCoordinator {
     private(set) var config = ShellConfig()
     private(set) var catalog: ShellConfigurationCatalog?
     private(set) var widgetSchemas: [String: ShellRootSettings] = [:]
+    private(set) var networkDeclarations: [ShellNetworkDeclaration] = []
     private(set) var barLayout: ShellBarLayout?
 
-    private(set) var styles: [ShellStyle] = []
+    private(set) var styles: [ShellStyle] = [] {
+        didSet { if styles != oldValue { onStyleReceiptsChanged?(styles) } }
+    }
+
     private(set) var themes: [String] = []
     private(set) var revision: UInt64 = 0
     private(set) var sourceGeneration: UInt64 = 0
@@ -40,6 +35,7 @@ final class ShellConfigurationCoordinator {
         pendingCount > 0
     }
 
+    @ObservationIgnored weak var formulaConfirmation: SettingsFormulaConfirmation?
     @ObservationIgnored var writer: ShellIslandConfigWriter?
     @ObservationIgnored private var tail: Task<Void, Never>?
     @ObservationIgnored private let catalogLoader = ShellConfigurationCatalogLoader()
@@ -54,13 +50,23 @@ final class ShellConfigurationCoordinator {
     @ObservationIgnored private var observationTask: Task<Void, Never>?
     @ObservationIgnored private var needsRefresh = false
     @ObservationIgnored private var observationGeneration: UInt64 = 0
+    @ObservationIgnored private var observers: Set<Observer> = []
     @ObservationIgnored private let onDefaultsUpdated: @MainActor ([URL]) -> Void
     @ObservationIgnored var makeObservation: @MainActor (@escaping @MainActor () -> Void)
         -> ShellDirectoryObservation = {
             ShellDirectoryObservation(watchLinks: true, onChange: $0)
         }
 
+    @ObservationIgnored var removalGuard: (@MainActor (String) async -> Bool)?
+    @ObservationIgnored var onStyleReceiptsChanged: (@MainActor ([ShellStyle]) -> Void)?
     @ObservationIgnored var onSave: (@MainActor (ShellConfig) -> Void)?
+    @ObservationIgnored var packageAdmissionHeld = false
+    @ObservationIgnored var packageAdmissionGeneration: UInt64 = 0
+    @ObservationIgnored var onPackageAdmissionChange: (@MainActor (Bool) -> Void)?
+    @ObservationIgnored var changingApps: Set<String> = []
+    @ObservationIgnored var onAppPackageChange: (@MainActor (String, Bool) -> Void)?
+    @ObservationIgnored var onProviderAdmissionChange: (@MainActor (_ committed: Bool) -> Void)?
+    @ObservationIgnored var commitNetworkDecisions: (@MainActor (ShellNetworkHostDelta) throws -> Void)?
 
     init(
         shellDirectory: URL,
@@ -73,7 +79,7 @@ final class ShellConfigurationCoordinator {
     }
 
     func adopt(_ config: ShellConfig) {
-        guard self.config != config else { return }
+        guard !packageAdmissionHeld, self.config != config else { return }
         self.config = config
         clearProfilePreviews()
         requestRefresh()
@@ -84,7 +90,8 @@ final class ShellConfigurationCoordinator {
         try await refresh(onlyIfNeeded: true)
     }
 
-    func startObserving() {
+    func startObserving(for observer: Observer = .settings) {
+        observers.insert(observer)
         guard observation == nil else { return }
         observation = makeObservation { [weak self] in self?.requestRefresh() }
         observation?.sync(
@@ -94,9 +101,11 @@ final class ShellConfigurationCoordinator {
         requestRefresh()
     }
 
-    func stopObserving() {
-        observation?.cancel()
-        observation = nil
+    func stopObserving(for observer: Observer = .settings) {
+        observers.remove(observer)
+        guard observers.isEmpty, let observation else { return }
+        observation.cancel()
+        self.observation = nil
         observationGeneration += 1
         observationTask?.cancel()
         observationTask = nil
@@ -134,7 +143,7 @@ final class ShellConfigurationCoordinator {
     func set<Value: Encodable>(
         _ value: Value?, key: String, table: String = "workspaceBar", profile: String? = nil
     ) async throws {
-        let node = try value.map { try ShellTOMLText.node($0) }
+        let node = try value.map { try SettingsLuauValue.encoding($0) }
         let path = table.split(separator: ".").map(String.init) + [key]
         try await setNode(node, path: path, profile: profile)
     }
@@ -143,27 +152,28 @@ final class ShellConfigurationCoordinator {
         try await setNode(nil, path: table.split(separator: ".").map(String.init), profile: profile)
     }
 
-    func setWidgetValue(
-        _ value: ShellComponentValue?, widget: String, key: String, profile: String? = nil
+    func setWidgetValues(
+        _ changes: [(key: String, value: ShellComponentValue?)], widget: String, profile: String? = nil
     ) async throws {
+        guard ShellSlotID.isValid(widget) else {
+            throw ShellComponentCatalog.Failure("Invalid widget slot \(widget)")
+        }
+        let base = ShellSlotID.base(widget)
         let profile = try await targetProfile(profile)
         try await ordered { [self] in
             let snapshot = try await load(profile: profile)
             let schema = if metadataScope == MetadataScope(snapshot) {
-                widgetSchemas[widget]
+                widgetSchemas[widget] ?? widgetSchemas[base]
             } else {
-                try await catalogLoader.settings(widgets: [widget], directories: snapshot.directories)[widget]
+                try await catalogLoader.settings(widgets: [base], directories: snapshot.directories)[base]
             }
-            guard let schema,
-                  let option = schema.options[key], value.map(option.accepts) != false
-            else { throw ShellComponentCatalog.Failure("Invalid setting \(key) for \(widget)") }
-            let name = snapshot.profile
-            _ = try await persistence().perform { directory in
-                try ShellProfiles.setNodes(
-                    [(ShellProfiles.key("widgets", of: name) + [widget, key], value?.node)],
-                    in: directory
-                )
+            let entries = try changes.map { key, value in
+                guard let option = schema?.options[key], value.map(option.accepts) != false else {
+                    throw ShellComponentCatalog.Failure("Invalid setting \(key) for \(widget)")
+                }
+                return (ShellProfiles.key("widgets", of: snapshot.profile) + [widget, key], value?.node)
             }
+            _ = try await persistence().perform { directory in try ShellProfiles.setNodes(entries, in: directory) }
             try await saved()
         }
     }
@@ -172,17 +182,18 @@ final class ShellConfigurationCoordinator {
         _ value: Value?, widget: String, key: String, profile: String? = nil
     ) async throws {
         guard ShellComponentCatalog.validName(widget), ShellComponentCatalog.validName(key) else {
-            throw ShellTOMLText.Failure.invalidValue(key)
+            throw ShellComponentCatalog
+                .Failure("The shell setting at \(key) could not be edited. No settings were changed.")
         }
         try await setNode(
-            try value.map { try ShellTOMLText.node($0) },
+            try value.map { try SettingsLuauValue.encoding($0) },
             path: ["widgets", widget, key],
             profile: profile
         )
     }
 
     func setWeather<Value: Encodable>(_ value: Value?) async throws {
-        let node = try value.map { try ShellTOMLText.node($0) }
+        let node = try value.map { try SettingsLuauValue.encoding($0) }
         _ = try await editFile(refreshMetadata: false, scansSources: false) { directory in
             try ShellProfiles.setNodes([(["weather"], node)], in: directory)
         }
@@ -230,7 +241,11 @@ final class ShellConfigurationCoordinator {
         }
     }
 
-    func editBar(profile: String? = nil, _ change: @escaping @MainActor (inout ShellBarLayout) -> Void) async throws {
+    func editBar(
+        profile: String? = nil,
+        confirm: ShellIslandConfigWriter.Confirmation? = nil,
+        _ change: @escaping @MainActor (inout ShellBarLayout) -> Void
+    ) async throws {
         let profile = try await targetProfile(profile)
         try await ordered { [self] in
             let snapshot = try await load(profile: profile)
@@ -241,22 +256,9 @@ final class ShellConfigurationCoordinator {
             change(&layout)
             guard layout != current else { return }
             let next = layout
-            _ = try await persistence().perform { directory in
+            _ = try await persistence().perform(confirm: confirm) { directory in
                 try next.save(shellDirectory: directory)
                 return true
-            }
-            try await saved()
-        }
-    }
-
-    func resetBarLayout(profile: String? = nil) async throws {
-        let profile = try await targetProfile(profile)
-        try await ordered { [self] in
-            _ = try await persistence().perform { directory in
-                try ShellProfiles.setNodes(
-                    ["leading", "center", "trailing", "priority"].map { (ShellProfiles.key($0, of: profile), nil) },
-                    in: directory
-                )
             }
             try await saved()
         }
@@ -283,7 +285,7 @@ final class ShellConfigurationCoordinator {
                 if value.overriddenKeys.isEmpty { MonitorSettingsStore.remove(for: monitor, from: &overrides) }
                 else { MonitorSettingsStore.update(value, for: monitor, in: &overrides) }
             } else { MonitorSettingsStore.remove(for: monitor, from: &overrides) }
-            let node = try overrides.isEmpty ? nil : ShellTOMLText.node(overrides)
+            let node = try overrides.isEmpty ? nil : SettingsLuauValue.encoding(overrides)
             let name = snapshot.profile
             _ = try await persistence().perform { directory in
                 try ShellProfiles.setNodes([(ShellProfiles.key("monitorBarOverrides", of: name), node)], in: directory)
@@ -292,12 +294,19 @@ final class ShellConfigurationCoordinator {
         }
     }
 
+    func resetSavedMonitor(_ row: MonitorBarSettings, key: String?, profile: String) async throws {
+        let profile = try await targetProfile(profile)
+        _ = try await editFile(refreshMetadata: false, scansSources: false) { directory in
+            try ShellProfiles.resetMonitor(row, key: key, profile: profile, in: directory)
+        }
+    }
+
     func flush() async {
         await tail?.value
         await writer?.flush()
     }
 
-    private func setNode(_ node: TOMLNode?, path: [String], profile: String?) async throws {
+    private func setNode(_ node: SettingsLuauValue?, path: [String], profile: String?) async throws {
         let profile = try await targetProfile(profile)
         try await ordered { [self] in
             let name = profile
@@ -310,33 +319,6 @@ final class ShellConfigurationCoordinator {
 }
 
 extension ShellConfigurationCoordinator {
-    func editFile(
-        refreshMetadata: Bool = true,
-        scansSources: Bool = true,
-        _ operation: @escaping @Sendable (URL) throws -> Bool
-    ) async throws -> Bool {
-        try await edit(refreshMetadata: refreshMetadata, scansSources: scansSources) { directory in
-            let changed = try operation(directory)
-            return (changed, changed)
-        }
-    }
-
-    func edit<Value: Sendable>(
-        refreshMetadata: Bool = true,
-        scansSources: Bool = true,
-        _ operation: @escaping @Sendable (URL) throws -> (changed: Bool, value: Value)
-    ) async throws -> Value {
-        try await ordered { [self] in
-            let result = try await persistence().perform(operation)
-            if result.changed { try await saved(refreshMetadata: refreshMetadata, scanInputs: scansSources) }
-            return result.value
-        }
-    }
-
-    func sharedWeather() async throws -> ShellWeatherLocation? {
-        try await persistence().perform { try ShellProfiles.sharedWeather(in: $0) }
-    }
-
     func editorSnapshot(profile: String) async throws -> ShellEditorSnapshot {
         let snapshot = try await previewConfig(profile: profile)
         if snapshot == config, let barLayout, metadataScope == MetadataScope(config) {
@@ -351,17 +333,10 @@ extension ShellConfigurationCoordinator {
         )
     }
 
-    private func targetProfile(_ profile: String?) async throws -> String {
+    func targetProfile(_ profile: String?) async throws -> String {
         if let profile = try await explicitProfile(profile) { return profile }
         if !config.directories.isEmpty { return config.profile }
         return try await load().profile
-    }
-
-    func explicitProfile(_ profile: String?) async throws -> String? {
-        guard let profile else { return nil }
-        try await ensureLoaded()
-        guard profiles.contains(profile) else { throw CocoaError(.fileNoSuchFile) }
-        return profile
     }
 
     private func load(profile: String? = nil) async throws -> ShellConfig {
@@ -380,18 +355,18 @@ extension ShellConfigurationCoordinator {
         let loaded = try await prepared()
         let snapshot = loaded.config
         let previousInputs = inputs
-        let nextInputs = if scanInputs || inputs == nil {
+        let nextInputs = if scanInputs || inputs == nil || config.helperFiles != snapshot.helperFiles {
             try await persistence().perform { directory in
                 try ShellConfigurationInputs(directory: directory, config: snapshot)
             }
         } else {
             try await persistence().perform { _ in previousInputs?.updatingConfiguration() }
         }
-        var metadata = (schemas: widgetSchemas, catalog: catalog)
+        let metadata: ShellConfigurationCatalogLoader.Metadata
         var problem: String?
         do { metadata = try await self.metadata(for: snapshot, inputs: nextInputs, refresh: refreshMetadata) }
         catch {
-            metadata = ([:], nil)
+            metadata = .init()
             problem = error.localizedDescription
         }
         let listing = try await persistence().perform { directory in
@@ -410,11 +385,10 @@ extension ShellConfigurationCoordinator {
         if previousInputs == nil || nextInputs?.sources != previousInputs?.sources { sourceGeneration += 1 }
         config = snapshot
         configProblems = loaded.problems
-        styles = listing.0
-        themes = listing.1
-        barLayout = listing.2
+        (styles, themes, barLayout) = listing
         widgetSchemas = metadata.schemas
         catalog = metadata.catalog
+        networkDeclarations = metadata.network
         metadataError = problem
         metadataScope = problem == nil ? MetadataScope(snapshot) : nil
         inputs = nextInputs
@@ -430,20 +404,26 @@ extension ShellConfigurationCoordinator {
 
     private func metadata(
         for snapshot: ShellConfig, inputs nextInputs: ShellConfigurationInputs?, refresh: Bool
-    ) async throws -> (schemas: [String: ShellRootSettings], catalog: ShellConfigurationCatalog?) {
+    ) async throws -> ShellConfigurationCatalogLoader.Metadata {
         let changed = refresh || metadataScope != MetadataScope(snapshot)
             || nextInputs?.metadata != inputs?.metadata
-        guard changed else { return (widgetSchemas, catalog) }
+        let networkChanged = changed || snapshot.island?.components != config.island?.components
+        let network = if networkChanged {
+            try await catalogLoader.networkDeclarations(in: shellDirectory, configuration: snapshot)
+        } else { networkDeclarations }
+        guard changed else {
+            return .init(schemas: widgetSchemas, catalog: catalog, network: network)
+        }
         let schemas = try await catalogLoader.settings(
             widgets: nextInputs?.widgets ?? [], directories: snapshot.directories
         )
         let catalog = if let root = snapshot.island?.root {
             try await catalogLoader.load(directories: snapshot.directories, root: root)
         } else { Optional<ShellConfigurationCatalog>.none }
-        return (schemas, catalog)
+        return .init(schemas: schemas, catalog: catalog, network: network)
     }
 
-    private func saved(refreshMetadata: Bool = false, scanInputs: Bool = false) async throws {
+    func saved(refreshMetadata: Bool = false, scanInputs: Bool = false) async throws {
         try await reload(scanInputs: scanInputs, refreshMetadata: refreshMetadata, didSave: true)
     }
 
@@ -452,7 +432,7 @@ extension ShellConfigurationCoordinator {
         previewConfigurations.removeAll(keepingCapacity: true)
     }
 
-    private func requestRefresh() {
+    func requestRefresh() {
         guard observation != nil else { return }
         needsRefresh = true
         guard observationTask == nil else { return }
@@ -464,7 +444,12 @@ extension ShellConfigurationCoordinator {
                 needsRefresh = false
                 do { try await refresh() }
                 catch {
-                    let paths = ShellConfigurationInputs.recoveryPaths(shellDirectory, config: config, previous: inputs)
+                    let paths = ShellConfigurationInputs.recoveryPaths(
+                        shellDirectory,
+                        config: config,
+                        previous: inputs,
+                        attempted: (error as? ShellBarLayout.Unreadable)?.helperFiles ?? []
+                    )
                     observation?.sync(paths: paths.paths, recursivePaths: paths.recursivePaths)
                     metadataError = error.localizedDescription
                 }
@@ -472,11 +457,14 @@ extension ShellConfigurationCoordinator {
         }
     }
 
-    private func persistence() -> ShellIslandConfigWriter {
+    func persistence() -> ShellIslandConfigWriter {
         if let writer { return writer }
-        let value = ShellIslandConfigWriter(shellDirectory: shellDirectory) { [weak self] in
+        let value = ShellIslandConfigWriter(shellDirectory: shellDirectory, confirm: { [weak self] request in
+            guard let presenter = self?.formulaConfirmation else { throw request }
+            return try await presenter.confirm(request)
+        }, reloadReady: { [weak self] in
             await self?.reloadAfterPersistence()
-        }
+        })
         writer = value
         return value
     }
@@ -486,7 +474,7 @@ extension ShellConfigurationCoordinator {
         catch { metadataError = error.localizedDescription }
     }
 
-    private func ordered<Value: Sendable>(_ operation: @escaping @MainActor () async throws -> Value) async throws
+    func ordered<Value: Sendable>(_ operation: @escaping @MainActor () async throws -> Value) async throws
         -> Value
     {
         let previous = tail

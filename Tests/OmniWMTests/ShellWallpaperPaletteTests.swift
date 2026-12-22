@@ -45,19 +45,17 @@ final class ShellWallpaperPaletteTests: XCTestCase {
 
     private static let grey = ShellWallpaperPalette.pixels(of: image([(0x6E6E6E, 1), (0xBDBDBD, 1)]))
 
-    private func colors(_ text: String, _ appearance: String) -> [String: UInt32] {
-        var colors: [String: UInt32] = [:]
-        var section = ""
-        for line in text.split(separator: "\n") {
-            if line.hasPrefix("[") {
-                section = String(line.dropFirst().dropLast())
-            } else if section == appearance, let equals = line.firstIndex(of: "=") {
-                let name = line[..<equals].trimmingCharacters(in: .whitespaces)
-                let hex = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces.union(["\"", "#"]))
-                colors[name] = UInt32(hex, radix: 16)
-            }
+    private func colors(_ text: String, _ appearance: String) throws -> [String: UInt32] {
+        let theme = try ShellLuauFixture.table(text)
+        guard case let .record(palette)? = theme[appearance] else {
+            throw SettingsLuauError(message: "Missing palette for \(appearance).")
         }
-        return colors
+        return try palette.mapValues { value in
+            guard case let .string(hex) = value, hex.hasPrefix("#") else {
+                throw SettingsLuauError(message: "Expected a hexadecimal color.")
+            }
+            return try XCTUnwrap(UInt32(hex.dropFirst(), radix: 16))
+        }
     }
 
     private func spread(_ color: UInt32) -> Int {
@@ -65,34 +63,34 @@ final class ShellWallpaperPaletteTests: XCTestCase {
         return channels.max()! - channels.min()!
     }
 
-    func testThePaletteIsDeterministicAndFollowsTheScheme() {
+    func testThePaletteIsDeterministicAndFollowsTheScheme() throws {
         for wallpaper in Self.wallpapers {
             let tonal = ShellWallpaperPalette.theme(pixels: wallpaper.pixels, scheme: .tonalSpot)
             XCTAssertEqual(tonal, ShellWallpaperPalette.theme(pixels: wallpaper.pixels, scheme: .tonalSpot))
             XCTAssertNotEqual(tonal, ShellWallpaperPalette.theme(pixels: wallpaper.pixels, scheme: .vibrant))
             for appearance in ["light", "dark"] {
                 XCTAssertEqual(
-                    Set(colors(tonal, appearance).keys),
+                    Set(try colors(tonal, appearance).keys),
                     Set(ShellMaterialPalette.roles.keys.map { "\($0)" }),
                     wallpaper.name
                 )
             }
         }
-        let sky = colors(ShellWallpaperPalette.theme(pixels: Self.wallpapers[0].pixels, scheme: .tonalSpot), "dark")
+        let sky = try colors(ShellWallpaperPalette.theme(pixels: Self.wallpapers[0].pixels, scheme: .tonalSpot), "dark")
         let accent = sky["accent"] ?? 0
         XCTAssertGreaterThan(accent & 0xFF, (accent >> 16) & 0xFF)
     }
 
-    func testAGreyWallpaperGivesANeutralPalette() {
+    func testAGreyWallpaperGivesANeutralPalette() throws {
         for scheme in ShellWallpaperScheme.allCases {
             let grey = ShellWallpaperPalette.theme(pixels: Self.grey, scheme: scheme)
             for appearance in ["light", "dark"] {
-                for (role, color) in colors(grey, appearance) where role != "\(ShellRole.error)" {
+                for (role, color) in try colors(grey, appearance) where role != "\(ShellRole.error)" {
                     XCTAssertLessThanOrEqual(spread(color), 2, "\(scheme) \(appearance) \(role)")
                 }
             }
         }
-        let sky = colors(ShellWallpaperPalette.theme(pixels: Self.wallpapers[0].pixels, scheme: .tonalSpot), "dark")
+        let sky = try colors(ShellWallpaperPalette.theme(pixels: Self.wallpapers[0].pixels, scheme: .tonalSpot), "dark")
         XCTAssertGreaterThan(spread(sky["accent"] ?? 0), 40)
     }
 
@@ -100,14 +98,15 @@ final class ShellWallpaperPaletteTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try Data("profiles.default.theme = \"wallpaper\"\n".utf8).write(to: root.appendingPathComponent("shell.toml"))
+        try Data("return { profiles = { default = { theme = \"wallpaper\" } } }\n".utf8)
+            .write(to: root.appendingPathComponent("shell.luau"))
         var problems: [String] = []
         let pending = try XCTUnwrap(ShellConfig.load(shellDirectory: root, problems: &problems))
         XCTAssertEqual(pending.themeName, ShellWallpaperPalette.themeName)
         XCTAssertEqual(pending.theme, ShellTheme.native)
         XCTAssertEqual(problems, [])
 
-        let url = root.appendingPathComponent("themes/wallpaper.toml")
+        let url = root.appendingPathComponent("themes/wallpaper.luau")
         let text = ShellWallpaperPalette.theme(pixels: Self.wallpapers[1].pixels, scheme: .tonalSpot)
         XCTAssertTrue(try ShellWallpaperPalette.write(text, to: url))
         let written = try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
@@ -146,15 +145,16 @@ final class ShellWallpaperPaletteTests: XCTestCase {
         XCTAssertTrue(try ShellProfiles.selectTheme(ShellWallpaperPalette.themeName, in: root))
         XCTAssertTrue(try ShellProfiles.selectScheme(.rainbow, in: root))
         XCTAssertFalse(try ShellProfiles.selectScheme(.rainbow, in: root))
-        let text = try String(contentsOf: root.appendingPathComponent("shell.toml"), encoding: .utf8)
-        XCTAssertTrue(try ShellTOMLText.contains(["profiles", "default", "scheme"], in: text), text)
+        let text = try String(contentsOf: root.appendingPathComponent("shell.luau"), encoding: .utf8)
+        XCTAssertNotNil(try ShellLuauDocument(Data(text.utf8)).value["profiles"]?["default"]?["scheme"], text)
         var problems: [String] = []
         let selected = try XCTUnwrap(ShellConfig.load(shellDirectory: root, problems: &problems))
         XCTAssertEqual(selected.themeName, ShellWallpaperPalette.themeName)
         XCTAssertEqual(selected.wallpaperScheme, .rainbow)
         XCTAssertEqual(problems, [])
 
-        try Data("profiles.default.scheme = \"sepia\"\n".utf8).write(to: root.appendingPathComponent("shell.toml"))
+        try Data("return { profiles = { default = { scheme = \"sepia\" } } }\n".utf8)
+            .write(to: root.appendingPathComponent("shell.luau"))
         let invalid = try XCTUnwrap(ShellConfig.load(shellDirectory: root, problems: &problems))
         XCTAssertEqual(invalid.wallpaperScheme, .tonalSpot)
         XCTAssertEqual(problems.count, 1)
@@ -265,12 +265,12 @@ final class ShellWallpaperPaletteTests: XCTestCase {
         into root: URL,
         source: @escaping @Sendable () -> ShellWallpaperPalette.Source,
         read: @escaping @Sendable (URL) -> CGImage? = { _ in nil },
-        image: @escaping @MainActor (Bool) -> CGImage? = { _ in nil },
+        image: @escaping ShellWallpaperPaletteWriter.CaptureImage = { _, _ in nil },
         deliver: @escaping ShellWallpaperPaletteWriter.Deliver = { MainActor.assumeIsolated($0) },
         onFailure: @escaping @MainActor (String) -> Void = { _ in }
     ) -> ShellWallpaperPaletteWriter {
         ShellWallpaperPaletteWriter(
-            destination: root.appendingPathComponent("themes/wallpaper.toml"),
+            destination: root.appendingPathComponent("themes/wallpaper.luau"),
             scheme: .tonalSpot,
             source: { source },
             read: read,
@@ -282,9 +282,9 @@ final class ShellWallpaperPaletteTests: XCTestCase {
     }
 
     private func capturing(_ wallpaper: Wallpaper, into root: URL) -> ShellWallpaperPaletteWriter {
-        makeWriter(into: root, source: { .capture(aerial: false) }, image: { _ in
+        makeWriter(into: root, source: { .capture(aerial: false) }, image: { _, _ in
             wallpaper.reads += 1
-            return wallpaper.image
+            return ShellWallpaperPalette.ScreenImage(wallpaper.image)
         })
     }
 
@@ -299,9 +299,9 @@ final class ShellWallpaperPaletteTests: XCTestCase {
             into: root,
             source: { .still(file.check(), aerial: false) },
             read: { decoder.read($0) },
-            image: { _ in
+            image: { _, _ in
                 capture?.reads += 1
-                return capture?.image
+                return capture.map { ShellWallpaperPalette.ScreenImage($0.image) }
             },
             onFailure: { problems?.reported.append($0) }
         )
@@ -358,27 +358,25 @@ final class ShellWallpaperPaletteTests: XCTestCase {
     }
 
     private func source(
-        url: URL?,
         windows: [[String: Any]],
         store: Data?,
         location: (display: String, space: String)? = ("MAIN", "ACTIVE"),
         aerials: URL = ShellWallpaperPalette.aerials
     ) -> ShellWallpaperPalette.Source {
         let probe = ShellWallpaperPalette.stillProbe(
-            for: 999, frame: Self.screen, desktopImageURL: { _ in url }, windows: { windows },
+            for: 999, frame: Self.screen, windows: { windows },
             location: { _ in location }
         )
         return ShellWallpaperPalette.source(probe, store: store, aerials: aerials)
     }
 
     private func paletteImage(
-        url: URL,
         windows: [[String: Any]],
         store: Data?,
         capture: CGImage,
         location: (display: String, space: String)? = ("MAIN", "ACTIVE")
     ) -> CGImage? {
-        guard case let .still(still, _) = source(url: url, windows: windows, store: store, location: location) else {
+        guard case let .still(still, _) = source(windows: windows, store: store, location: location) else {
             return capture
         }
         return ShellWallpaperPalette.read(still.url)
@@ -392,13 +390,17 @@ final class ShellWallpaperPaletteTests: XCTestCase {
         try writeWallpaper([Self.sunset], to: still, type: "public.png")
         let system = window(7, level: CGWindowLevelForKey(.desktopWindow) - 1)
 
-        let image = try XCTUnwrap(paletteImage(
-            url: still,
-            windows: [system],
-            store: store(still),
-            capture: Self.forest
-        ))
-        XCTAssertEqual(palette(of: image), palette(of: Self.sunset))
+        let current = source(windows: [system], store: try store(still))
+        let capture = Wallpaper(Self.forest)
+        let writer = makeWriter(into: root, source: { current }, read: ShellWallpaperPalette.read, image: { _, _ in
+            capture.reads += 1
+            return ShellWallpaperPalette.ScreenImage(capture.image)
+        })
+        defer { writer.stop() }
+        writer.start()
+        writer.refreshIfChanged()
+        XCTAssertEqual(palette(in: root), palette(of: Self.sunset))
+        XCTAssertEqual(capture.reads, 0)
     }
 
     func testALiveOrDynamicWallpaperIsStillCaptured() throws {
@@ -412,18 +414,21 @@ final class ShellWallpaperPaletteTests: XCTestCase {
         let desktop = CGWindowLevelForKey(.desktopWindow)
         let system = window(7, level: desktop - 1)
         let live = window(8, level: desktop + 1)
-        let cases: [(name: String, url: URL, windows: [[String: Any]], store: Data?)] = try [
-            ("a live wallpaper app above the desktop", still, [live, system], store(still)),
-            ("a dynamic wallpaper with several frames", dynamic, [system], store(dynamic)),
-            ("an aerial wallpaper", still, [system], store(still, provider: "com.apple.wallpaper.choice.aerials")),
-            ("a shuffled folder", still, [system], store(still, shuffle: ["Interval": 300])),
-            ("a store that names another wallpaper", still, [system], store(dynamic)),
-            ("an unreadable store", still, [system], nil)
+        XCTAssertEqual(source(windows: [live, system], store: try store(still)), .capture(aerial: false))
+        XCTAssertEqual(
+            source(windows: [], store: try store(still, shuffle: ["Interval": 300])), .capture(aerial: false)
+        )
+        let cases: [(name: String, windows: [[String: Any]], store: Data?)] = try [
+            ("a live wallpaper app above the desktop", [live, system], store(still)),
+            ("a dynamic wallpaper with several frames", [system], store(dynamic)),
+            ("an aerial wallpaper", [system], store(still, provider: "com.apple.wallpaper.choice.aerials")),
+            ("a shuffled folder", [system], store(still, shuffle: ["Interval": 300])),
+            ("a missing wallpaper file", [system], store(root.appendingPathComponent("missing.png"))),
+            ("an unreadable store", [system], nil)
         ]
         for wallpaper in cases {
             let image = try XCTUnwrap(
                 paletteImage(
-                    url: wallpaper.url,
                     windows: wallpaper.windows,
                     store: wallpaper.store,
                     capture: Self.forest
@@ -470,12 +475,23 @@ final class ShellWallpaperPaletteTests: XCTestCase {
                     ("MAIN", "ACTIVE"),
                     Self.sunset
                 ),
+                (
+                    "the global still applies when there are no scoped choices",
+                    ["AllSpacesAndDisplays": showing, "Displays": [:], "Spaces": [:]],
+                    nil,
+                    Self.sunset
+                ),
+                (
+                    "an unknown Space may have its own choice",
+                    ["AllSpacesAndDisplays": showing, "Spaces": ["OTHER": ["Default": shuffling]]],
+                    nil,
+                    Self.forest
+                ),
                 ("the active Space is unknown", ["Displays": ["MAIN": showing]], nil, Self.forest)
             ]
         for wallpaper in cases {
             let image = try XCTUnwrap(
                 paletteImage(
-                    url: still,
                     windows: [system],
                     store: store(wallpaper.index),
                     capture: Self.forest,
@@ -488,7 +504,7 @@ final class ShellWallpaperPaletteTests: XCTestCase {
     }
 
     private func palette(in root: URL) -> String? {
-        try? String(contentsOf: root.appendingPathComponent("themes/wallpaper.toml"), encoding: .utf8)
+        try? String(contentsOf: root.appendingPathComponent("themes/wallpaper.luau"), encoding: .utf8)
     }
 
     func testTheRecheckFollowsAWallpaperThatChangesWithoutAStoreEvent() {
@@ -515,7 +531,7 @@ final class ShellWallpaperPaletteTests: XCTestCase {
         writer.start()
         XCTAssertEqual(palette(in: root), palette(of: Self.sunset))
         let edited = "edited by hand"
-        try Data(edited.utf8).write(to: root.appendingPathComponent("themes/wallpaper.toml"))
+        try Data(edited.utf8).write(to: root.appendingPathComponent("themes/wallpaper.luau"))
 
         let reads = wallpaper.reads
         writer.refreshIfChanged()
@@ -584,7 +600,7 @@ final class ShellWallpaperPaletteTests: XCTestCase {
     func testTheRecheckWritesThePaletteAgainAfterItsFileIsDeleted() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let destination = root.appendingPathComponent("themes/wallpaper.toml")
+        let destination = root.appendingPathComponent("themes/wallpaper.luau")
         let file = StillFile(ShellWallpaperPalette.StillWallpaper(
             url: root.appendingPathComponent("sunset.png"), size: 4096, modified: Date(timeIntervalSince1970: 1000)
         ))
@@ -611,7 +627,7 @@ final class ShellWallpaperPaletteTests: XCTestCase {
         )
     }
 
-    func testAnUnreadableStillWallpaperFallsBackToTheCaptureAndIsReadAgainOnlyOnceItChanges() {
+    func testAnUnreadableStillWallpaperFallsBackAndIsRetriedWithoutAFileChange() {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let url = root.appendingPathComponent("aerials/thumbnails/44166C39.png")
@@ -631,22 +647,20 @@ final class ShellWallpaperPaletteTests: XCTestCase {
         let decodes = decoder.count
 
         writer.refreshIfChanged()
-        XCTAssertEqual(decoder.count, decodes, "the recheck does not read the same unreadable file again")
+        XCTAssertEqual(decoder.count, decodes + 1)
         XCTAssertEqual(problems.reported, [])
 
         decoder.show(Self.sunset)
-        file.show(ShellWallpaperPalette.StillWallpaper(
-            url: url, size: 4096, modified: Date(timeIntervalSince1970: 2000)
-        ))
         writer.refreshIfChanged()
-        XCTAssertEqual(palette(in: root), palette(of: Self.sunset), "a file that changed is read again")
+        XCTAssertEqual(palette(in: root), palette(of: Self.sunset))
+        XCTAssertEqual(decoder.count, decodes + 2)
     }
 
     func testAnUnreadableStillWallpaperWithoutACaptureKeepsItsColors() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let sky = palette(of: Self.sky)
-        XCTAssertTrue(try ShellWallpaperPalette.write(sky, to: root.appendingPathComponent("themes/wallpaper.toml")))
+        XCTAssertTrue(try ShellWallpaperPalette.write(sky, to: root.appendingPathComponent("themes/wallpaper.luau")))
         let file = StillFile(ShellWallpaperPalette.StillWallpaper(
             url: root.appendingPathComponent("broken.png"), size: 4096, modified: Date(timeIntervalSince1970: 1000)
         ))
@@ -708,7 +722,7 @@ final class ShellWallpaperPaletteTests: XCTestCase {
             into: root,
             source: { source.current },
             read: { decoder.read($0) },
-            image: { _ in captured.image },
+            image: { _, _ in ShellWallpaperPalette.ScreenImage(captured.image) },
             deliver: { hops.deliver($0) }
         )
         defer { writer.stop() }
@@ -729,6 +743,25 @@ final class ShellWallpaperPaletteTests: XCTestCase {
         )
     }
 
+    func testAStoppedWriterDoesNotDeliverAnOldCaptureAfterRestart() {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let hops = HeldHops()
+        let captured = Wallpaper(Self.forest)
+        let writer = makeWriter(into: root, source: { .capture(aerial: false) }, image: { _, _ in
+            captured.reads += 1
+            return ShellWallpaperPalette.ScreenImage(captured.image)
+        }, deliver: { hops.deliver($0) })
+        defer { writer.stop() }
+
+        writer.start()
+        writer.stop()
+        writer.start()
+        hops.release()
+        XCTAssertEqual(captured.reads, 1)
+        XCTAssertEqual(palette(in: root), palette(of: Self.forest))
+    }
+
     func testASchemeChangeIsWrittenWhenARecheckOvertakesItsCapture() {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -737,7 +770,7 @@ final class ShellWallpaperPaletteTests: XCTestCase {
         let writer = makeWriter(
             into: root,
             source: { .capture(aerial: false) },
-            image: { _ in wallpaper.image },
+            image: { _, _ in ShellWallpaperPalette.ScreenImage(wallpaper.image) },
             deliver: { hops.deliver($0) }
         )
         defer { writer.stop() }
@@ -760,16 +793,23 @@ final class ShellWallpaperPaletteTests: XCTestCase {
         )
     }
 
-    private func aerialStore(_ asset: String) throws -> Data {
+    private func aerialStore(
+        _ asset: String, linked: Bool = false, shuffle: Any = "$null", systemDefault: [String: Any]? = nil
+    ) throws -> Data {
         let configuration = try PropertyListSerialization.data(
             fromPropertyList: ["assetID": asset], format: .binary, options: 0
         )
         let choice: [String: Any] = [
             "Configuration": configuration, "Files": [Any](), "Provider": "com.apple.wallpaper.choice.aerials"
         ]
-        return try store(["Spaces": ["ACTIVE": ["Displays": [
-            "MAIN": ["Desktop": ["Content": ["Choices": [choice], "Shuffle": "$null"]], "Type": "individual"]
-        ]]]])
+        let slot = linked ? "Linked" : "Desktop"
+        let entry: [String: Any] = [
+            slot: ["Content": ["Choices": [choice], "Shuffle": shuffle]],
+            "Type": linked ? "linked" : "individual"
+        ]
+        var index: [String: Any] = ["Spaces": ["ACTIVE": ["Displays": ["MAIN": entry]]]]
+        index["SystemDefault"] = systemDefault
+        return try store(index)
     }
 
     func testAnAerialIsSampledFromItsThumbnailAndNeverFromAStaleWallpaperFile() throws {
@@ -779,14 +819,12 @@ final class ShellWallpaperPaletteTests: XCTestCase {
         try FileManager.default.createDirectory(
             at: aerials.appendingPathComponent("thumbnails"), withIntermediateDirectories: true
         )
-        let stale = root.appendingPathComponent("previous.png")
-        try writeWallpaper([Self.forest], to: stale, type: "public.png")
         let thumbnail = aerials.appendingPathComponent("thumbnails/44166C39.png")
         try writeWallpaper([Self.sunset], to: thumbnail, type: "public.png")
         let system = window(7, level: CGWindowLevelForKey(.desktopWindow) - 1)
         let store = try aerialStore("44166C39")
 
-        let found = source(url: stale, windows: [system], store: store, aerials: aerials)
+        let found = source(windows: [system], store: store, aerials: aerials)
         guard case let .still(still, aerial) = found else {
             return XCTFail("Expected the Aerial's thumbnail, got \(found)")
         }
@@ -798,6 +836,27 @@ final class ShellWallpaperPaletteTests: XCTestCase {
             ShellWallpaperPalette.desktopChoice(store: store, location: ("MAIN", "ACTIVE"), aerials: aerials),
             .aerial(asset: "44166C39", thumbnail: thumbnail.standardizedFileURL)
         )
+    }
+
+    func testTheLinkedAerialInTheActiveSpaceTakesPrecedenceOverTheDefaultStill() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let thumbnails = root.appendingPathComponent("thumbnails")
+        try FileManager.default.createDirectory(at: thumbnails, withIntermediateDirectories: true)
+        let still = root.appendingPathComponent("previous.png")
+        try writeWallpaper([Self.forest], to: still, type: "public.png")
+        let thumbnail = thumbnails.appendingPathComponent("44166C39.png")
+        try writeWallpaper([Self.sunset], to: thumbnail, type: "public.png")
+        let system = window(7, level: CGWindowLevelForKey(.desktopWindow) - 1)
+        let index = try aerialStore("44166C39", linked: true, systemDefault: desktop(still))
+
+        guard case let .still(sample, true) = source(windows: [system], store: index, aerials: root)
+        else { return XCTFail("Expected the linked Aerial thumbnail") }
+        XCTAssertEqual(sample.url, thumbnail.standardizedFileURL)
+        let shuffled = try aerialStore("44166C39", linked: true, shuffle: ["Interval": 300])
+        XCTAssertEqual(source(windows: [system], store: shuffled, aerials: root), .capture(aerial: true))
+        try FileManager.default.removeItem(at: thumbnail)
+        XCTAssertEqual(source(windows: [system], store: index, aerials: root), .capture(aerial: true))
     }
 
     func testAnAerialUnderALiveWallpaperAppIsCapturedInsteadOfReadFromItsThumbnail() throws {
@@ -813,19 +872,19 @@ final class ShellWallpaperPaletteTests: XCTestCase {
         let system = window(7, level: desktop - 1)
         let live = window(8, level: desktop + 1)
         let store = try aerialStore("44166C39")
-        let shownAlone = source(url: nil, windows: [system], store: store, aerials: aerials)
+        let shownAlone = source(windows: [system], store: store, aerials: aerials)
         guard case let .still(still, _) = shownAlone else {
             return XCTFail("Expected the Aerial's thumbnail, got \(shownAlone)")
         }
         XCTAssertEqual(still.url.standardizedFileURL, thumbnail.standardizedFileURL)
         XCTAssertEqual(
-            source(url: nil, windows: [live, system], store: store, aerials: aerials), .capture(aerial: true),
+            source(windows: [live, system], store: store, aerials: aerials), .capture(aerial: true),
             "a live wallpaper app in front of the Aerial is not its thumbnail"
         )
         let shown = ShellWallpaperPalette.screenImage(
-            for: 999, aerial: true, capture: { _ in Self.forest }, fallback: { _ in nil }
+            for: 999, aerial: true, frame: Self.screen, canCapture: true, capture: { _ in Self.forest }
         )
-        XCTAssertEqual(shown.map(palette(of:)), palette(of: Self.forest))
+        XCTAssertEqual(shown.map { palette(of: $0.image) }, palette(of: Self.forest))
     }
 
     func testAnAerialWithoutAThumbnailIsCapturedOrKeepsItsColorsButNeverReadsTheStaleFile() throws {
@@ -837,28 +896,274 @@ final class ShellWallpaperPaletteTests: XCTestCase {
         try writeWallpaper([Self.forest], to: stale, type: "public.png")
         let system = window(7, level: CGWindowLevelForKey(.desktopWindow) - 1)
         let store = try aerialStore("MISSING")
-        XCTAssertEqual(source(url: stale, windows: [system], store: store, aerials: aerials), .capture(aerial: true))
-        func screen(capture: CGImage?) -> CGImage? {
+        XCTAssertEqual(source(windows: [system], store: store, aerials: aerials), .capture(aerial: true))
+        var cachesMade = 0
+        func screen(capture: CGImage?, canCapture: Bool = true) -> CGImage? {
             ShellWallpaperPalette.screenImage(
-                for: 999, aerial: true, capture: { _ in capture }, fallback: { _ in ShellWallpaperPalette.read(stale) }
-            )
+                for: 999, aerial: true, frame: Self.screen, canCapture: canCapture,
+                capture: { _ in
+                    XCTAssertTrue(canCapture)
+                    return capture
+                },
+                makeCache: {
+                    cachesMade += 1
+                    let cache = OverviewWallpaperCache(captureWallpaper: { _ in capture })
+                    cache.desktopImageURL = { _ in stale }
+                    return cache
+                }
+            )?.image
         }
         XCTAssertEqual(screen(capture: Self.sunset).map(palette(of:)), palette(of: Self.sunset))
         XCTAssertNil(screen(capture: nil), "a failed capture keeps the last colors instead of the stale file")
+        XCTAssertNil(screen(capture: Self.sunset, canCapture: false))
+        XCTAssertEqual(cachesMade, 0, "Aerial capture does not use a wallpaper cache")
+    }
 
-        let still = root.appendingPathComponent("still.png")
-        try writeWallpaper([Self.sky], to: still, type: "public.png")
-        let fileStore = try self.store(still, shuffle: ["Interval": 300])
-        XCTAssertEqual(
-            source(url: still, windows: [system], store: fileStore, aerials: aerials), .capture(aerial: false)
+    func testFileFallbackUsesAppKitOrTheConfirmedFileWhenCaptureIsUnavailable() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let appKitFile = root.appendingPathComponent("appkit.png")
+        let storeFile = root.appendingPathComponent("store.png")
+        try writeWallpaper([Self.sky], to: appKitFile, type: "public.png")
+        try writeWallpaper([Self.forest], to: storeFile, type: "public.png")
+        let appKitPalette = palette(of: try XCTUnwrap(ShellWallpaperPalette.read(appKitFile)))
+        let storePalette = palette(of: try XCTUnwrap(ShellWallpaperPalette.read(storeFile)))
+        XCTAssertNotEqual(appKitPalette, storePalette)
+
+        func shown(fileFallback: ShellWallpaperPalette.FileFallback) -> String? {
+            ShellWallpaperPalette.screenImage(
+                for: 999, aerial: false, fileFallback: fileFallback, frame: Self.screen, canCapture: false,
+                makeCache: {
+                    let cache = OverviewWallpaperCache(captureWallpaper: { _ in nil })
+                    cache.desktopImageURL = { _ in appKitFile }
+                    return cache
+                }
+            ).map { palette(of: $0.image) }
+        }
+
+        XCTAssertEqual(shown(fileFallback: .appKit), appKitPalette)
+        XCTAssertEqual(shown(fileFallback: .file(storeFile)), storePalette)
+    }
+
+    func testFailedCaptureGeneratesTheFirstPaletteFromAppKitWhenTheStoreCannotConfirmAFile() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let current = root.appendingPathComponent("current.png")
+        try writeWallpaper([Self.sunset], to: current, type: "public.png")
+        let selection = source(windows: [], store: try store(current, shuffle: ["Interval": 300]))
+        var captureAttempts = 0
+        let writer = makeWriter(
+            into: root,
+            source: { selection },
+            read: ShellWallpaperPalette.read,
+            image: { aerial, fileFallback in
+                ShellWallpaperPalette.screenImage(
+                    for: 999,
+                    aerial: aerial,
+                    fileFallback: fileFallback,
+                    frame: Self.screen,
+                    canCapture: true,
+                    makeCache: {
+                        let cache = OverviewWallpaperCache(captureWallpaper: { _ in
+                            captureAttempts += 1
+                            return nil
+                        })
+                        cache.desktopImageURL = { _ in current }
+                        return cache
+                    }
+                )
+            }
         )
-        let other = ShellWallpaperPalette.screenImage(
-            for: 999, aerial: false, capture: { _ in nil }, fallback: { _ in ShellWallpaperPalette.read(still) }
+        defer { writer.stop() }
+
+        XCTAssertNil(palette(in: root))
+        writer.start()
+        XCTAssertEqual(captureAttempts, 1)
+        XCTAssertEqual(palette(in: root), palette(of: Self.sunset))
+    }
+
+    func testShuffledWallpaperUpdatesThePaletteThroughAppKitWithoutCapturePermission() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let first = root.appendingPathComponent("first.png")
+        let second = root.appendingPathComponent("second.png")
+        try writeWallpaper([Self.sunset], to: first, type: "public.png")
+        try writeWallpaper([Self.forest], to: second, type: "public.png")
+        let selection = source(windows: [], store: try store(first, shuffle: ["Interval": 300]))
+        var appKitURL = first
+        let writer = makeWriter(
+            into: root,
+            source: { selection },
+            image: { aerial, fileFallback in
+                ShellWallpaperPalette.screenImage(
+                    for: 999, aerial: aerial, fileFallback: fileFallback, frame: Self.screen, canCapture: false,
+                    makeCache: {
+                        let cache = OverviewWallpaperCache(captureWallpaper: { _ in nil })
+                        cache.desktopImageURL = { _ in appKitURL }
+                        return cache
+                    }
+                )
+            }
         )
-        XCTAssertEqual(
-            other.map(palette(of:)), ShellWallpaperPalette.read(still).map(palette(of:)),
-            "other wallpapers keep their usual fallback"
+        defer { writer.stop() }
+
+        writer.start()
+        XCTAssertEqual(palette(in: root), palette(of: Self.sunset))
+
+        appKitURL = second
+        writer.refreshIfChanged()
+        XCTAssertEqual(palette(in: root), palette(of: Self.forest))
+    }
+
+    func testFailedCaptureKeepsAPaletteRestoredWhileTheCaptureIsPending() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let stale = root.appendingPathComponent("previous.png")
+        try writeWallpaper([Self.forest], to: stale, type: "public.png")
+        let selection = source(windows: [], store: nil)
+        let hops = HeldHops()
+        let writer = makeWriter(
+            into: root,
+            source: { selection },
+            image: { aerial, fileFallback in
+                ShellWallpaperPalette.screenImage(
+                    for: 999, aerial: aerial, fileFallback: fileFallback, frame: Self.screen, canCapture: true,
+                    makeCache: {
+                        let cache = OverviewWallpaperCache(captureWallpaper: { _ in nil })
+                        cache.desktopImageURL = { _ in stale }
+                        return cache
+                    }
+                )
+            },
+            deliver: { hops.deliver($0) }
         )
+        defer { writer.stop() }
+
+        writer.start()
+        XCTAssertNil(palette(in: root))
+        let expected = palette(of: Self.sunset)
+        XCTAssertTrue(try ShellWallpaperPalette.write(
+            expected,
+            to: root.appendingPathComponent("themes/wallpaper.luau")
+        ))
+        hops.release()
+        XCTAssertEqual(palette(in: root), expected)
+    }
+
+    func testFailedCaptureKeepsLastPaletteWhenAppKitReportsAnOldWallpaper() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let stale = root.appendingPathComponent("previous.png")
+        let current = root.appendingPathComponent("current.png")
+        try writeWallpaper([Self.forest], to: stale, type: "public.png")
+        try writeWallpaper([Self.sunset], to: current, type: "public.png")
+        let system = window(7, level: CGWindowLevelForKey(.desktopWindow) - 1)
+        let selection = SourceBox(source(windows: [system], store: try store(current)))
+        var capturedImage: CGImage?
+        var captureAttempts = 0
+        var writes = 0
+        let writer = makeWriter(
+            into: root,
+            source: { selection.current },
+            read: ShellWallpaperPalette.read,
+            image: { aerial, fileFallback in
+                ShellWallpaperPalette.screenImage(
+                    for: 999,
+                    aerial: aerial,
+                    fileFallback: fileFallback,
+                    frame: Self.screen,
+                    canCapture: true,
+                    makeCache: {
+                        let cache = OverviewWallpaperCache(captureWallpaper: { _ in
+                            captureAttempts += 1
+                            return capturedImage
+                        })
+                        cache.desktopImageURL = { _ in stale }
+                        return cache
+                    }
+                )
+            }
+        )
+        defer { writer.stop() }
+        writer.onWrite = { writes += 1 }
+        writer.start()
+        let currentPalette = palette(of: Self.sunset)
+        XCTAssertNotEqual(currentPalette, palette(of: Self.forest))
+        XCTAssertEqual(palette(in: root), currentPalette)
+
+        selection.show(source(windows: [system], store: nil))
+        writer.refresh()
+        writer.refreshIfChanged()
+        XCTAssertEqual(captureAttempts, 2)
+        XCTAssertEqual(palette(in: root), currentPalette)
+        XCTAssertEqual(writes, 1)
+
+        let recoveredImage = Self.image([(0x1E88E5, 1)])
+        capturedImage = recoveredImage
+        writer.refreshIfChanged()
+        XCTAssertEqual(palette(in: root), palette(of: recoveredImage))
+        XCTAssertEqual(writes, 2)
+    }
+
+    func testFailedCaptureGeneratesTheFirstPaletteFromTheStillFileConfirmedByTheStore() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let current = root.appendingPathComponent("current.png")
+        let stale = root.appendingPathComponent("previous.png")
+        try writeWallpaper([Self.sunset], to: current, type: "public.png")
+        try writeWallpaper([Self.forest], to: stale, type: "public.png")
+        let selection = source(windows: [], store: try store(current))
+        var capturedImage: CGImage?
+        var captureAttempts = 0
+        let writer = makeWriter(
+            into: root,
+            source: { selection },
+            read: ShellWallpaperPalette.read,
+            image: { aerial, fileFallback in
+                ShellWallpaperPalette.screenImage(
+                    for: 999,
+                    aerial: aerial,
+                    fileFallback: fileFallback,
+                    frame: Self.screen,
+                    canCapture: true,
+                    makeCache: {
+                        let cache = OverviewWallpaperCache(captureWallpaper: { _ in
+                            captureAttempts += 1
+                            return capturedImage
+                        })
+                        cache.desktopImageURL = { _ in stale }
+                        return cache
+                    }
+                )
+            }
+        )
+        defer { writer.stop() }
+
+        XCTAssertNil(palette(in: root))
+        writer.start()
+        XCTAssertEqual(captureAttempts, 1)
+        let expected = palette(of: Self.sunset)
+        XCTAssertNotEqual(expected, palette(of: Self.forest))
+        XCTAssertEqual(palette(in: root), expected)
+
+        writer.refreshIfChanged()
+        XCTAssertEqual(palette(in: root), expected)
+
+        let recoveredImage = Self.image([(0x1E88E5, 1)])
+        let recoveredPalette = palette(of: recoveredImage)
+        capturedImage = recoveredImage
+        writer.refreshIfChanged()
+        XCTAssertEqual(palette(in: root), recoveredPalette)
+
+        capturedImage = nil
+        writer.refreshIfChanged()
+        XCTAssertEqual(palette(in: root), recoveredPalette)
     }
 
     func testTheDesktopChoiceNamesTheFileTheAerialOrTheShuffleForTheDisplayAndSpace() throws {

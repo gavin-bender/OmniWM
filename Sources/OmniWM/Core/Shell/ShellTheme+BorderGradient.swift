@@ -4,10 +4,10 @@
 import AppKit
 
 extension ShellTheme {
-    func desktopBorderGradient(_ node: TOMLNode?, name: String, problems: inout [String]) -> BorderGradient {
+    func desktopBorderGradient(_ node: SettingsLuauValue?, name: String, problems: inout [String]) -> BorderGradient {
         let context = "Theme \(name): [borderGradient]"
-        var entries: [String: TOMLNode] = [:]
-        if case let .table(table)? = node {
+        var entries: [String: SettingsLuauValue] = [:]
+        if case let .record(table)? = node {
             ShellConfig.unknownKeys(in: table, known: ["light", "dark"], of: context, &problems)
             entries = table
         } else if node != nil {
@@ -16,13 +16,13 @@ extension ShellTheme {
 
         func stops(dark: Bool) -> (start: SettingsColor, end: SettingsColor) {
             let key = dark ? "dark" : "light"
-            func color(_ entry: TOMLNode) -> NSColor? {
+            func color(_ entry: SettingsLuauValue) -> NSColor? {
                 guard case let .string(text) = entry else { return nil }
                 if let role = ShellRole(name: text) { return resolvedColor(role, dark: dark) }
                 return NSColor(shellHex: text)
             }
             if let value = entries[key] {
-                if case let .array(pair) = value, pair.count == 2,
+                if case let .list(pair) = value, pair.count == 2,
                    let start = color(pair[0]), let end = color(pair[1])
                 {
                     return (Self.borderStop(start, dark: dark), Self.borderStop(end, dark: dark))

@@ -13,11 +13,12 @@ final class AXManager {
 
     private var appTerminationObserver: NSObjectProtocol?
     private var appLaunchObserver: NSObjectProtocol?
-    var onAppLaunched: ((NSRunningApplication) -> Void)?
+    var onAppLaunched: ((NSRunningApplication, IntakeEvent) -> Void)?
     var isWindowParked: ((Int) -> Bool)?
     var onTerminalFrameRefusal: ((AXFrameTerminalRefusal) -> Void)?
     var onFrameApplyTerminated: ((AXFrameApplyResult) -> Void)?
     var onFrameApplySucceeded: ((AXFrameApplyResult) -> Void)?
+    var borderBoundsObservation = BorderBoundsObservation()
     var onStableSizeClamp: ((AXFrameApplyResult) -> Void)?
     var onParkFrameApplyFailed: ((AXFrameApplyResult) -> Void)?
     var onManagedWindowBindingFailed: ((pid_t) -> Void)? {
@@ -42,7 +43,7 @@ final class AXManager {
     let managedWindowBindings = AXManagedWindowBindings()
     let frameLedger = AXFrameApplicationLedger()
     var workspaceFrameSettlements: [AXFrameSettlement] = []
-    var deferredParkRequests: [AXFrameApplicationRequest] = []
+    var deferredParkRequests: [(request: AXFrameApplicationRequest, moveViaSkyLight: Bool)] = []
     var deferredParkAwaitedWindowIds: Set<Int> = []
     var deferredParkTimeout: Task<Void, Never>?
     private var pendingFrameRetryTasksByWindowId: [Int: Task<Void, Never>] = [:]
@@ -64,6 +65,10 @@ final class AXManager {
 
     var pendingParkWindowIdsAwaitingSkyLightMove: Set<Int> {
         parkLedger.pendingParkWindowIds.filter { skyLightLivePositionByWindowId[$0] == nil }
+    }
+
+    func pendingParks(includingMoved: Bool) -> Set<Int> {
+        includingMoved ? pendingParkWindowIds : pendingParkWindowIdsAwaitingSkyLightMove
     }
 
     func prepareParkFrameApplications(_ frames: [AXFrameApplicationTarget]) -> [AXFrameApplicationRequest] {
@@ -89,12 +94,8 @@ final class AXManager {
 
     func installWorkspaceObservers() {
         nativeParks.start()
-        if appTerminationObserver == nil {
-            setupTerminationObserver()
-        }
-        if appLaunchObserver == nil {
-            setupLaunchObserver()
-        }
+        if appTerminationObserver == nil { setupTerminationObserver() }
+        if appLaunchObserver == nil { setupLaunchObserver() }
     }
 
     private func setupTerminationObserver() {
@@ -115,11 +116,13 @@ final class AXManager {
                     )
                 )
             }
-            EventIntake.post(
-                .application(.terminated(
+            EventIntake.postApplication(
+                .terminated(
                     pid: pid,
                     frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier
-                ))
+                ),
+                bundleId: app.bundleIdentifier,
+                name: app.localizedName
             )
             Task { @MainActor in
                 AppAXContextRegistry.clearNativeSuppressedWindows(for: pid)
@@ -149,8 +152,11 @@ final class AXManager {
                     )
                 )
             }
+            let intake = EventIntake.observeApplication(
+                .launched(pid: app.processIdentifier), bundleId: app.bundleIdentifier, name: app.localizedName
+            )
             Task { @MainActor in
-                self?.onAppLaunched?(app)
+                self?.onAppLaunched?(app, intake)
             }
         }
     }
@@ -191,18 +197,6 @@ final class AXManager {
 
     func isNativeTitleBarDragActive(for token: WindowToken) -> Bool {
         nativeTitleBarDrag?.token == token
-    }
-
-    func recordSkyLightMove(windowId: Int, origin: CGPoint) {
-        skyLightLivePositionByWindowId[windowId] = origin
-    }
-
-    func skyLightLivePosition(for windowId: Int) -> CGPoint? {
-        skyLightLivePositionByWindowId[windowId]
-    }
-
-    func clearSkyLightLivePosition(for windowId: Int) {
-        skyLightLivePositionByWindowId.removeValue(forKey: windowId)
     }
 
     func frameStateDump() -> String {
@@ -350,8 +344,29 @@ final class AXManager {
 }
 
 extension AXManager {
+    func recordSkyLightMove(windowId: Int, origin: CGPoint) {
+        skyLightLivePositionByWindowId[windowId] = origin
+    }
+
+    func skyLightLivePosition(for windowId: Int) -> CGPoint? {
+        skyLightLivePositionByWindowId[windowId]
+    }
+
+    func clearSkyLightLivePosition(for windowId: Int) {
+        skyLightLivePositionByWindowId.removeValue(forKey: windowId)
+    }
+
     func isAwaitingFrameWrite(_ windowId: Int) -> Bool {
         frameLedger.hasPendingFrameWrite(for: windowId) || pendingFrameRetryRequestsByWindowId[windowId] != nil
+    }
+
+    func isAwaitingWidthRecheck(_ windowId: Int, generation: WidthPresetGeneration) -> Bool {
+        frameLedger.hasPendingWidthRecheck(for: windowId, generation: generation)
+            || pendingFrameRetryRequestsByWindowId[windowId]?.widthPresetGeneration == generation
+    }
+
+    func awaitedFrameWrite(for windowId: Int) -> CGRect? {
+        frameLedger.pendingFrameWrite(for: windowId) ?? pendingFrameRetryRequestsByWindowId[windowId]?.frame
     }
 
     func hasPendingFrameSizeChange(for windowId: Int, comparedTo size: CGSize) -> Bool {
@@ -366,16 +381,16 @@ extension AXManager {
     }
 
     func scheduleFrameRetry(_ retry: AXFrameRetryRequest) {
-        let pid = retry.pid
         let windowId = retry.windowId
-        let expectedWindow = retry.expectedWindow
-        let frame = retry.frame
         cancelPendingFrameRetry(for: windowId)
         let generation = nextFrameRetryGeneration
         nextFrameRetryGeneration &+= 1
         pendingFrameRetryGenerationByWindowId[windowId] = generation
         pendingFrameRetryRequestsByWindowId[windowId] = retry
         pendingFrameRetryTasksByWindowId[windowId] = Task { @MainActor [weak self] in
+            if retry.delay > .zero {
+                try? await Task.sleep(for: retry.delay)
+            }
             guard let self, !Task.isCancelled else { return }
             let currentWindowId = self.frameLedger.resolvedWindowId(for: windowId)
             guard self.pendingFrameRetryGenerationByWindowId[currentWindowId] == generation else { return }
@@ -384,21 +399,15 @@ extension AXManager {
             self.pendingFrameRetryTasksByWindowId.removeValue(forKey: currentWindowId)
             self.pendingFrameRetryRequestsByWindowId.removeValue(forKey: currentWindowId)
             self.enqueueFrameApplications(
-                [
-                    AXFrameApplicationTarget(
-                        pid: pid,
-                        window: AXWindowRef(
-                            element: expectedWindow.element,
-                            windowId: currentWindowId
-                        ),
-                        frame: frame,
-                        components: retry.components
-                    )
-                ],
+                [retry.applicationTarget(windowId: currentWindowId)],
                 isRetry: true,
                 parentTraceRequestId: retry.traceRequestId
             )
         }
+    }
+
+    func pendingFrameRetry(for windowId: Int) -> AXFrameRetryRequest? {
+        pendingFrameRetryRequestsByWindowId[windowId]
     }
 
     @discardableResult
@@ -421,7 +430,8 @@ extension AXManager {
                 observedFrame: retry.currentFrameHint,
                 components: retry.components
             ),
-            traceRequestId: retry.traceRequestId
+            traceRequestId: retry.traceRequestId,
+            widthPresetGeneration: retry.widthPresetGeneration
         )
         FrameApplyTrace.recordResult(result)
         return result

@@ -3,63 +3,152 @@
 
 import ApplicationServices
 import Foundation
+import Synchronization
 
 struct AppAXEnhancedUITiming {
     let probeNs: UInt64
-    let disableNs: UInt64
-    let restoreNs: UInt64
+    var disableNs: UInt64
+    var restoreNs: UInt64
 }
 
-struct AppAXEnhancedUIWriteScope {
-    private let axApp: AXUIElement
-    private let key: CFString
-    private let tracing: Bool
-    let wasEnabled: Bool
-    private let activeOverride: LockedEnhancedUIStateMap.Override?
-    private let probeNs: UInt64
-    private let disableNs: UInt64
-
-    init(axApp: AXUIElement, pid: pid_t, tracing: Bool) {
-        self.axApp = axApp
-        self.tracing = tracing
-        let key = "AXEnhancedUserInterface" as CFString
-        self.key = key
-        let cache = LockedEnhancedUIStateMap.shared
-        var value: CFTypeRef?
-        let probeStartNs = tracing ? DispatchTime.now().uptimeNanoseconds : 0
-        if cache.state(for: pid) == nil {
-            AppAXContextRuntimeMetrics.shared.noteEnhancedUICalls(1)
-            if AXUIElementCopyAttributeValue(axApp, key, &value) == .success,
-               let boolValue = value as? Bool
-            {
-                cache.store(boolValue, for: pid)
-            }
-        }
-        let probeEndNs = tracing ? DispatchTime.now().uptimeNanoseconds : 0
-        let gate = cache.enabledOverride(for: pid)
-        wasEnabled = gate != nil
-        let disableStartNs = tracing && wasEnabled ? DispatchTime.now().uptimeNanoseconds : 0
-        let acquired = gate?.acquire {
-            AppAXContextRuntimeMetrics.shared.noteEnhancedUICalls(1)
-            return AXUIElementSetAttributeValue(axApp, key, kCFBooleanFalse) == .success
-        }
-        activeOverride = acquired == true ? gate : nil
-        let disableEndNs = tracing && wasEnabled ? DispatchTime.now().uptimeNanoseconds : 0
-        probeNs = AppAXFrameWriteTrace.elapsedNanoseconds(from: probeStartNs, to: probeEndNs)
-        disableNs = AppAXFrameWriteTrace.elapsedNanoseconds(from: disableStartNs, to: disableEndNs)
+struct AppAXEnhancedUIOperations: Sendable {
+    static var enhancedUIKey: CFString {
+        "AXEnhancedUserInterface" as CFString
     }
 
-    func restore() -> AppAXEnhancedUITiming {
-        let restoreStartNs = tracing && wasEnabled ? DispatchTime.now().uptimeNanoseconds : 0
-        activeOverride?.release {
-            AppAXContextRuntimeMetrics.shared.noteEnhancedUICalls(1)
-            AXUIElementSetAttributeValue(axApp, key, kCFBooleanTrue)
+    let read: @Sendable (AXUIElement, CFString) -> Bool?
+    let write: @Sendable (AXUIElement, CFString, Bool) -> AXError
+
+    static let live = Self(
+        read: { axApp, key in
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(axApp, key, &value) == .success else {
+                return nil
+            }
+            return value as? Bool
+        },
+        write: { axApp, key, enabled in
+            AXUIElementSetAttributeValue(
+                axApp,
+                key,
+                enabled ? kCFBooleanTrue : kCFBooleanFalse
+            )
         }
-        let restoreEndNs = tracing && wasEnabled ? DispatchTime.now().uptimeNanoseconds : 0
-        return AppAXEnhancedUITiming(
-            probeNs: probeNs,
-            disableNs: disableNs,
-            restoreNs: AppAXFrameWriteTrace.elapsedNanoseconds(from: restoreStartNs, to: restoreEndNs)
+    )
+}
+
+final class AppAXEnhancedUIRestore: Sendable {
+    private let owed = Atomic(false)
+
+    var isOwed: Bool {
+        owed.load(ordering: .relaxed)
+    }
+
+    fileprivate func setOwed(_ value: Bool) {
+        owed.store(value, ordering: .relaxed)
+    }
+}
+
+final class AppAXEnhancedUISession {
+    struct Acquisition {
+        let wasEnabled: Bool
+        var timing: AppAXEnhancedUITiming
+    }
+
+    let element: AXUIElement
+    private let cache: LockedEnhancedUIStateMap
+    private let operations: AppAXEnhancedUIOperations
+    private var activeOverride: LockedEnhancedUIStateMap.Override?
+    let restore: AppAXEnhancedUIRestore
+
+    init(
+        _ element: AXUIElement,
+        restore: AppAXEnhancedUIRestore = AppAXEnhancedUIRestore(),
+        cache: LockedEnhancedUIStateMap = .shared,
+        operations: AppAXEnhancedUIOperations = .live
+    ) {
+        self.element = element
+        self.restore = restore
+        self.cache = cache
+        self.operations = operations
+    }
+
+    func acquire(pid: pid_t, tracing: Bool, confirming: Bool = true) -> Acquisition {
+        let start = tracing ? DispatchTime.now().uptimeNanoseconds : 0
+        let observation = cache.observation(for: pid)
+        let enabled: Bool
+        if restore.isOwed {
+            enabled = true
+        } else if let cached = observation.enabled {
+            enabled = cached
+        } else if let value = read() {
+            cache.store(value, for: pid, observedAt: observation.activation)
+            enabled = value
+        } else {
+            enabled = false
+        }
+        let probed = tracing ? DispatchTime.now().uptimeNanoseconds : 0
+        var timing = AppAXEnhancedUITiming(
+            probeNs: AppAXFrameWriteTrace.elapsedNanoseconds(from: start, to: probed),
+            disableNs: 0,
+            restoreNs: 0
         )
+        if enabled {
+            let active = activeOverride ?? cache.override(for: pid)
+            activeOverride = active
+            restore.setOwed(true)
+            active.acquire(owner: ObjectIdentifier(restore), activation: observation.activation) {
+                write(false, confirming: confirming)
+            }
+            if tracing {
+                timing.disableNs = AppAXFrameWriteTrace.elapsedNanoseconds(
+                    from: probed, to: DispatchTime.now().uptimeNanoseconds
+                )
+            }
+        }
+        return Acquisition(wasEnabled: enabled, timing: timing)
+    }
+
+    static func restoreIfOwed(in app: ThreadGuardedValue<AppAXEnhancedUISession>) {
+        guard app.valueIfExists?.restore.isOwed == true else { return }
+        _ = app.valueIfExists?.restoreEnabledState(confirming: true)
+    }
+
+    @discardableResult
+    func restoreNow(confirming: Bool = true) -> Bool {
+        guard restore.isOwed else { return false }
+        return restoreEnabledState(confirming: confirming)
+    }
+
+    private func restoreEnabledState(confirming: Bool) -> Bool {
+        guard let activeOverride else { return false }
+        guard activeOverride.release(owner: ObjectIdentifier(restore), restore: { write(true, confirming: confirming) })
+        else { return false }
+        self.activeOverride = nil
+        restore.setOwed(false)
+        return true
+    }
+
+    func endTemporaryWrite() {
+        if !restoreNow(), let activeOverride {
+            activeOverride.abandon(owner: ObjectIdentifier(restore))
+        }
+    }
+
+    private func read() -> Bool? {
+        AppAXContextRuntimeMetrics.shared.noteEnhancedUICalls(1)
+        return operations.read(element, AppAXEnhancedUIOperations.enhancedUIKey)
+    }
+
+    private func write(_ enabled: Bool, confirming: Bool) -> Bool {
+        AppAXContextRuntimeMetrics.shared.noteEnhancedUICalls(1)
+        switch operations.write(element, AppAXEnhancedUIOperations.enhancedUIKey, enabled) {
+        case .success:
+            return true
+        case .cannotComplete:
+            return false
+        default:
+            return confirming && read() == enabled
+        }
     }
 }

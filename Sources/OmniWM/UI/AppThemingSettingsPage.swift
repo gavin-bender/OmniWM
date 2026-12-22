@@ -44,12 +44,13 @@ struct AppThemingSettingsPage: View {
                     Text("Follow Palette").tag(AppThemeTerminalColors.palette)
                     Text("Standard Hues").tag(AppThemeTerminalColors.standard)
                 }
+                .settingsField(.appThemingTerminalColors)
                 SettingsCaption(
-                    localized: "Follow Palette takes terminal colors from a wallpaper palette’s accents, so the terminal matches the wallpaper, though red and green may not look red and green in diffs. Standard Hues keeps familiar red, green, yellow, blue, magenta and cyan for ls and git, tinted toward the accent. A theme with its own terminal hues keeps them with Follow Palette."
+                    "Follow Palette takes terminal colors from a wallpaper palette’s accents, so the terminal matches the wallpaper, though red and green may not look red and green in diffs. Standard Hues keeps familiar red, green, yellow, blue, magenta and cyan for ls and git, tinted toward the accent. A theme with its own terminal hues keeps them with Follow Palette."
                 )
                 HStack {
                     SettingsCaption(
-                        localized: "Apps update the moment OmniWM’s palette or macOS light and dark changes."
+                        "Apps update the moment OmniWM’s palette or macOS light and dark changes."
                     )
                     Spacer()
                     if service?.isRunning == true { ProgressView().controlSize(.small) }
@@ -67,7 +68,7 @@ struct AppThemingSettingsPage: View {
                 Text("Apps")
             } footer: {
                 SettingsCaption(
-                    localized: "Nothing is on until you turn it on. OmniWM only writes the files listed here, and asks before it changes an app’s own settings file."
+                    "Nothing is on until you turn it on. OmniWM only writes the files listed here, and asks before it changes an app’s own settings file."
                 )
             }
             DesktopThemeAppsSection(settings: settings.appTheming, controller: controller) { review = $0 }
@@ -77,7 +78,7 @@ struct AppThemingSettingsPage: View {
                 controller: controller,
                 paths: page.paths,
                 editing: $editing,
-                onReplace: { reviewConflict(preview.target(for: $0)) }
+                onReplace: { reviewConflict($0.target) }
             )
             AppThemingPlaceholderHelp()
         }
@@ -110,7 +111,8 @@ struct AppThemingSettingsPage: View {
             }
         }
         .sheet(item: $editing) { custom in
-            AppThemingCustomEditor(custom: custom, policy: controller.appThemeEngine.policy) { saved in
+            let row = settings.appTheming.values.custom.first { $0.id == custom.id }?.id
+            AppThemingCustomEditor(custom: custom, row: row, policy: controller.appThemeEngine.policy) { saved in
                 var values = settings.appTheming.values
                 if let index = values.custom.firstIndex(where: { $0.id == saved.id }) {
                     values.custom[index] = saved
@@ -149,6 +151,7 @@ struct AppThemingSettingsPage: View {
                     SettingsCaption(reloadDescription(app))
                 }
             }
+            .settingsField(app.enabledField)
             AppThemingPaths(paths: page.paths[target.id] ?? [])
             if settings.appTheming.values.isEnabled(app) {
                 AppThemingStatus(result: service?.results[app.id]) { reviewConflict(target) }
@@ -162,66 +165,61 @@ struct AppThemingSettingsPage: View {
     private func extras(_ app: AppThemeBuiltIn) -> some View {
         switch app {
         case .ghostty:
-            switch page.ghosttyStatus {
-            case .selected:
-                EmptyView()
-            case .notSelected:
-                HStack {
-                    Text(verbatim: AppThemeBuiltIn.ghosttyThemeLine)
-                        .font(.caption.monospaced())
-                        .textSelection(.enabled)
-                    Spacer()
-                    Button("Add to Ghostty Config…") { reviewGhosttySelection() }
-                }
-                SettingsCaption(localized: "Ghostty uses these themes once its config selects them.")
-            case let .overridden(path):
-                HStack(alignment: .firstTextBaseline) {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Another Ghostty config sets a different theme").font(.caption)
-                            Text(verbatim: path).font(.caption.monospaced()).foregroundStyle(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    }
-                    Spacer()
-                    Button("Fix Ghostty Config…") { reviewGhosttySelection() }
-                }
-            case let .unreadable(path):
-                Label {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("OmniWM can’t read this Ghostty config, so it can’t tell which theme Ghostty uses")
-                            .font(.caption)
-                        Text(verbatim: path).font(.caption.monospaced()).foregroundStyle(.secondary)
-                    }
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                }
-            }
+            ghosttyStatus
         case .kitty:
             SettingsCaption(
-                localized: "kitty 0.38 or newer loads these files by itself and switches them with macOS light and dark."
-            )
-        case .herdr:
-            Toggle("Also reload saved herdr machines", isOn: herdrMachinesBinding)
-            SettingsCaption(
-                localized: "A herdr client attached to another machine draws with this terminal’s colors, so OmniWM reloads every enabled saved machine after the terminal."
+                "kitty 0.38 or newer loads these files by itself and switches them with macOS light and dark."
             )
         case .neovim:
             neovimActivation
         }
     }
 
+    @ViewBuilder
+    private var ghosttyStatus: some View {
+        switch page.ghosttyStatus {
+        case .selected:
+            EmptyView()
+        case .notSelected:
+            HStack {
+                Text(verbatim: AppThemeBuiltIn.ghosttyThemeLine)
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+                Spacer()
+                Button("Add to Ghostty Config…") { reviewGhosttySelection() }
+            }
+            SettingsCaption("Ghostty uses these themes once its config selects them.")
+        case let .overridden(path):
+            HStack(alignment: .firstTextBaseline) {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Another Ghostty config sets a different theme").font(.caption)
+                        Text(verbatim: path).font(.caption.monospaced()).foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+                Spacer()
+                Button("Fix Ghostty Config…") { reviewGhosttySelection() }
+            }
+        case let .unreadable(path):
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("OmniWM can’t read this Ghostty config, so it can’t tell which theme Ghostty uses")
+                        .font(.caption)
+                    Text(verbatim: path).font(.caption.monospaced()).foregroundStyle(.secondary)
+                }
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+        }
+    }
+
     private func reloadDescription(_ app: AppThemeBuiltIn) -> String {
         switch app {
-        case .ghostty: String(localized: "Light and dark themes · reloads Ghostty 1.2 or newer with SIGUSR2")
-        case .kitty: String(localized: "Automatic light and dark themes · reloads kitty with SIGUSR1")
-        case .herdr: String(
-                localized: "The [theme.custom] table of herdr’s config · reloads herdr through its socket API"
-            )
-        case .neovim: String(
-                localized: "A base16 module for the current appearance · reloads Neovim with SIGUSR1"
-            )
+        case .ghostty: "Light and dark themes · reloads Ghostty 1.2 or newer with SIGUSR2"
+        case .kitty: "Automatic light and dark themes · reloads kitty with SIGUSR1"
+        case .neovim: "A base16 module for the current appearance · reloads Neovim with SIGUSR1"
         }
     }
 
@@ -258,7 +256,7 @@ struct AppThemingSettingsPage: View {
                 }
             }
             SettingsCaption(
-                localized: "Add the base16-nvim plugin to your plugin list and the setup line to your init.lua. OmniWM never edits your Neovim config; it signals running Neovim instances to reload the module."
+                "Add the base16-nvim plugin to your plugin list and the setup line to your init.lua. OmniWM never edits your Neovim config; it signals running Neovim instances to reload the module."
             )
             Link("App Theming guide", destination: AppThemeNeovim.guideURL)
                 .font(.caption)
@@ -269,13 +267,6 @@ struct AppThemingSettingsPage: View {
         Binding(
             get: { settings.appTheming.values.terminalColors },
             set: { settings.appTheming.values.terminalColors = $0 }
-        )
-    }
-
-    private var herdrMachinesBinding: Binding<Bool> {
-        Binding(
-            get: { settings.appTheming.values.herdr.reloadSavedMachines },
-            set: { settings.appTheming.values.herdr.reloadSavedMachines = $0 }
         )
     }
 }
@@ -291,11 +282,9 @@ extension AppThemingSettingsPage {
                     return
                 }
                 review = AppThemingReview(
-                    title: String(localized: "Turn On \(app.name)"),
-                    message: String(
-                        localized: "OmniWM will change these existing files and keep them updated when the palette changes."
-                    ),
-                    confirmTitle: String(localized: "Back Up and Turn On"),
+                    title: "Turn On \(app.name)",
+                    message: "OmniWM will change these existing files and keep them updated when the palette changes.",
+                    confirmTitle: "Back Up and Turn On",
                     changes: changes
                 ) { [controller] in controller.turnOnAppTheme(app, approving: changes) }
             } catch {
@@ -309,11 +298,9 @@ extension AppThemingSettingsPage {
             do {
                 let changes = try result.get()
                 review = AppThemingReview(
-                    title: String(localized: "Replace Changed Files"),
-                    message: String(
-                        localized: "These files have changes OmniWM didn’t make. Replacing them keeps a backup of each."
-                    ),
-                    confirmTitle: String(localized: "Back Up and Replace"),
+                    title: "Replace Changed Files",
+                    message: "These files have changes OmniWM didn’t make. Replacing them keeps a backup of each.",
+                    confirmTitle: "Back Up and Replace",
                     changes: changes
                 ) { [service] in service?.confirm(changes, reloading: target.id) }
             } catch {
@@ -327,7 +314,7 @@ extension AppThemingSettingsPage {
         if let app = AppThemeBuiltIn(rawValue: targetID) {
             reviewConflict(preview.target(for: app))
         } else if let custom = settings.appTheming.values.custom.first(where: { $0.targetID == targetID }) {
-            reviewConflict(preview.target(for: custom))
+            reviewConflict(custom.target)
         }
     }
 
@@ -340,11 +327,9 @@ extension AppThemingSettingsPage {
                     return
                 }
                 review = AppThemingReview(
-                    title: String(localized: "Select the OmniWM Themes in Ghostty"),
-                    message: String(
-                        localized: "Ghostty reads each of these files in turn, and the last theme line wins. OmniWM will select its themes and comment out every other theme line."
-                    ),
-                    confirmTitle: String(localized: "Back Up and Change"),
+                    title: "Select the OmniWM Themes in Ghostty",
+                    message: "Ghostty reads each of these files in turn, and the last theme line wins. OmniWM will select its themes and comment out every other theme line.",
+                    confirmTitle: "Back Up and Change",
                     changes: changes
                 ) { [service] in service?.applyGhosttySelection(changes) }
             } catch {
@@ -357,7 +342,17 @@ extension AppThemingSettingsPage {
     private func refreshGhosttySelection() {
         let preview = preview
         let targets = AppThemeBuiltIn.allCases.map(preview.target(for:))
-            + settings.appTheming.values.custom.map(preview.target(for:))
+            + settings.appTheming.values.custom.map(\.target)
         page.refresh(controller.appThemeEngine, targets: targets)
+    }
+}
+
+extension AppThemeBuiltIn {
+    fileprivate var enabledField: SettingsFieldID {
+        switch self {
+        case .ghostty: SettingsFieldID.appThemingGhosttyEnabled
+        case .kitty: SettingsFieldID.appThemingKittyEnabled
+        case .neovim: SettingsFieldID.appThemingNeovimEnabled
+        }
     }
 }

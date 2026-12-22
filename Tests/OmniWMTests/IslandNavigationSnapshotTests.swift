@@ -38,11 +38,20 @@ final class IslandNavigationSnapshotTests: XCTestCase {
         ))
 
         let snapshot = try navigation(on: fixture.main, fixture: fixture)
+        let bar = fixture.controller.workspaceBarProjection(
+            for: fixture.main,
+            projection: .init(
+                deduplicateAppIcons: false, hideEmptyWorkspaces: false, showFloatingWindows: true,
+                excludedBundleIDs: [], layoutWindowTargets: true
+            )
+        )
+        let barWorkspace = try XCTUnwrap(bar.items.first { $0.id == fixture.first })
 
         XCTAssertEqual(snapshot.workspace, "1")
         XCTAssertEqual(snapshot.name, "Writing")
         XCTAssertEqual(snapshot.layout, "niri")
         XCTAssertEqual(snapshot.windows.map(\.token), [third.id, first.id, second.id, floating.id])
+        XCTAssertEqual(snapshot.windows.map(\.token), barWorkspace.windows.map(\.id))
         XCTAssertEqual(snapshot.windows.map(\.column), [1, 2, 2, 0])
         XCTAssertEqual(Set(snapshot.windows.map(\.token.pid)), [730_000])
         XCTAssertTrue(WorldView(controller: fixture.controller).barSurfaces().isEmpty)
@@ -84,6 +93,57 @@ final class IslandNavigationSnapshotTests: XCTestCase {
         XCTAssertEqual(populated.windows.map(\.token), [window.id])
         XCTAssertEqual(populated.windows.map(\.column), [0])
         XCTAssertEqual(populated.focused, window.id)
+    }
+
+    func testDwindleNavigationCarriesTheFocusedSplitAndThePendingPreselect() throws {
+        let fixture = try makeFixture()
+        let controller = fixture.controller
+        let manager = controller.workspaceManager
+        let handler = controller.dwindleLayoutHandler
+        let workspace = fixture.second
+        XCTAssertTrue(manager.setActiveWorkspace(workspace, on: fixture.main.id))
+        let first = try addWindow(41, to: workspace, fixture: fixture)
+        _ = manager.setManagedFocus(first.id, in: workspace, onMonitor: fixture.main.id)
+        let alone = try navigation(on: fixture.main, fixture: fixture)
+        XCTAssertNil(alone.dwindleSplit)
+        XCTAssertNil(alone.dwindlePreselect)
+
+        let second = try addWindow(42, to: workspace, fixture: fixture)
+        _ = manager.setManagedFocus(second.id, in: workspace, onMonitor: fixture.main.id)
+        let state = try XCTUnwrap(controller.dwindleEngine?.existingState(for: workspace))
+        func split() -> DwindleOrientation? {
+            state.leafByToken[second.id]?.parent?.splitOrientation
+        }
+        let initial = try XCTUnwrap(split())
+        XCTAssertEqual(try navigation(on: fixture.main, fixture: fixture).dwindleSplit, initial)
+        XCTAssertTrue(handler.toggleSplitInDwindle())
+        XCTAssertEqual(split(), initial.perpendicular)
+        XCTAssertEqual(try navigation(on: fixture.main, fixture: fixture).dwindleSplit, initial.perpendicular)
+
+        for direction in [Direction.right, .down] {
+            XCTAssertTrue(handler.preselectInDwindle(direction: direction))
+            XCTAssertEqual(try navigation(on: fixture.main, fixture: fixture).dwindlePreselect, direction)
+        }
+        XCTAssertTrue(handler.clearPreselectInDwindle())
+        XCTAssertNil(try navigation(on: fixture.main, fixture: fixture).dwindlePreselect)
+        XCTAssertTrue(handler.preselectInDwindle(direction: .left))
+        _ = try addWindow(43, to: workspace, fixture: fixture)
+        XCTAssertNil(state.preselection)
+        XCTAssertNil(try navigation(on: fixture.main, fixture: fixture).dwindlePreselect)
+
+        XCTAssertTrue(handler.preselectInDwindle(direction: .up))
+        let placements = fixture.host.islandPlacements(WorldView(controller: controller).islandSurfaces())
+        let surface = try XCTUnwrap(placements[ShellBarKey(monitor: fixture.main.id, placement: .island)]?.surface)
+        var writer = ShellValueWriter()
+        surface.write(to: &writer)
+        let fields = try XCTUnwrap(ShellServiceValue.decode(writer.bytes).fields)
+        let encoded = try XCTUnwrap(fields["navigation"]?.fields)
+        XCTAssertEqual(encoded["dwindlePreselect"]?.string, Direction.up.rawValue)
+        XCTAssertEqual(encoded["dwindleSplit"]?.string, split() == .horizontal ? "horizontal" : "vertical")
+        XCTAssertTrue(manager.setActiveWorkspace(fixture.first, on: fixture.main.id))
+        let niri = try navigation(on: fixture.main, fixture: fixture)
+        XCTAssertNil(niri.dwindleSplit)
+        XCTAssertNil(niri.dwindlePreselect)
     }
 
     func testNavigationRequiresEnabledIslandAndConfiguredMonitor() throws {
@@ -152,13 +212,14 @@ final class IslandNavigationSnapshotTests: XCTestCase {
     }
 
     private func navigation(on monitor: Monitor, fixture: Fixture) throws -> IslandNavigationSnapshot {
-        try XCTUnwrap(WorldView(controller: fixture.controller).islandSurfaces()
-            .first { $0.monitor.id == monitor.id }?.navigation)
+        try XCTUnwrap(
+            WorldView(controller: fixture.controller).islandSurfaces()
+                .first { $0.monitor.id == monitor.id }?.navigation
+        )
     }
 
     private func makeFixture() throws -> Fixture {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("IslandNavigationSnapshotTests-\(UUID().uuidString)", isDirectory: true)
+        let root = TestTemporaryDirectory.make(prefix: "IslandNavigationSnapshotTests")
         let main = Monitor(
             id: .init(displayId: 730_001), displayId: 730_001,
             frame: CGRect(x: 0, y: 0, width: 1600, height: 900),

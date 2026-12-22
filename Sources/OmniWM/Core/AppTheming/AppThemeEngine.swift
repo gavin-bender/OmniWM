@@ -14,21 +14,17 @@ enum AppThemeEngineError: Error, Equatable, LocalizedError {
     var errorDescription: String? {
         switch self {
         case let .changedOutsideOmniWM(paths):
-            String(
-                localized: "\(paths.joined(separator: ", ")) has changes OmniWM didn’t make. Review and replace it to continue."
-            )
+            "\(paths.joined(separator: ", ")) has changes OmniWM didn’t make. Review and replace it to continue."
         case let .unreadableTemplate(path):
-            String(localized: "The template \(path) can’t be read")
+            "The template \(path) can’t be read"
         case let .notText(path):
-            String(localized: "\(path) isn’t a UTF-8 text file")
+            "\(path) isn’t a UTF-8 text file"
         case let .sharedOutput(path, owner):
-            String(localized: "\(path) is already written by \(owner). Choose another output file.")
+            "\(path) is already written by \(owner). Choose another output file."
         case let .unreadable(path, reason):
-            String(localized: "\(path) can’t be read: \(reason)")
+            "\(path) can’t be read: \(reason)"
         case let .blockedGhosttySelection(paths):
-            String(
-                localized: "\(paths.joined(separator: ", ")) sets a theme but is outside the folders OmniWM writes. Comment that line out yourself."
-            )
+            "\(paths.joined(separator: ", ")) sets a theme but is outside the folders OmniWM writes. Comment that line out yourself."
         }
     }
 }
@@ -111,8 +107,8 @@ struct AppThemeEngine: Sendable {
                     date: now(),
                     outcome: names.isEmpty ? .unchanged : .updated,
                     message: names.isEmpty
-                        ? String(localized: "Already up to date")
-                        : String(localized: "Wrote \(names.joined(separator: ", "))")
+                        ? "Already up to date"
+                        : "Wrote \(names.joined(separator: ", "))"
                 )
             } catch is AppThemeCancelled {
                 continue
@@ -168,23 +164,21 @@ struct AppThemeEngine: Sendable {
         state: inout AppThemeState,
         report: inout AppThemeRunReport
     ) {
-        let terminalsChanged = job.targets.contains { $0.isTerminal && changed[$0.id] == true }
         let ordered = job.targets.enumerated()
             .sorted { ($0.element.reload?.phase ?? 0, $0.offset) < ($1.element.reload?.phase ?? 0, $1.offset) }
             .map(\.element)
         let needed = ordered.filter { target in
-            guard let action = target.reload, let wrote = changed[target.id], job.enabled.contains(target) else {
+            guard target.reload != nil, let wrote = changed[target.id], job.enabled.contains(target) else {
                 return false
             }
             return wrote || state.reloadPending.contains(target.id) || job.forceReload.contains(target.id)
-                || (action.runsAfterTerminals && (terminalsChanged || job.appearanceChanged))
         }
         var outcomes: [AppThemeReloadAction: AppThemeReloadOutcome] = [:]
         for target in needed {
             guard let action = target.reload, job.enabled.contains(target) else { continue }
             state.reloadPending.insert(target.id)
             try? store.save(state)
-            let reloader = AppThemeReloader(environment: environment) { job.enabled.contains(target) }
+            let reloader = AppThemeReloader(environment: environment)
             let outcome = outcomes[action] ?? reloader.reload(
                 action,
                 newFiles: needed.contains { $0.reload == action && created.contains($0.id) }
@@ -235,34 +229,10 @@ struct AppThemeEngine: Sendable {
                 currentOwnedText: patch.current
             )
         }
-        guard let keys = output.table else {
-            return Rendered(
-                url: url,
-                display: display,
-                before: before,
-                after: Data(text.utf8),
-                ownedText: text,
-                currentOwnedText: existingText
-            )
-        }
-        let existing = existingText ?? ""
-        let table = AppThemeTOMLTable(keys: keys)
-        let body = text.hasSuffix("\n") ? text : text + "\n"
-        let current = table.current(in: existing)
-        let after = current == body ? existing : try table.replacing(in: existing, with: body, path: display)
-        let owner = current ?? (before == nil || Self.isBlank(existing) ? nil : "")
         return Rendered(
-            url: url,
-            display: display,
-            before: before,
-            after: Data(after.utf8),
-            ownedText: body,
-            currentOwnedText: owner
+            url: url, display: display, before: before, after: Data(text.utf8),
+            ownedText: text, currentOwnedText: existingText
         )
-    }
-
-    private static func isBlank(_ text: String) -> Bool {
-        text.allSatisfy(\.isWhitespace)
     }
 
     private func templateText(_ source: AppThemeTemplateSource) throws -> String {

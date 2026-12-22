@@ -18,7 +18,10 @@ struct WindowEligibilityPolicy {
     private static let nativeFullscreenSubrole = "AXFullScreenWindow"
     private static let systemSurfaceLevelFloor = CGWindowLevelForKey(.statusWindow)
     private static let mozillaPictureInPictureTitleRegex = compilePictureInPictureTitle("^Picture-in-Picture$")
-    private static let chromiumPictureInPictureTitleRegex = compilePictureInPictureTitle("^Picture-in-picture$")
+    private static let chromePictureInPictureTitleRegex = compilePictureInPictureTitle(
+        "^(?:Picture-in-picture|Picture in Picture)$"
+    )
+    private static let bravePictureInPictureTitleRegex = compilePictureInPictureTitle("^Picture-in-picture$")
     private static let edgePictureInPictureTitleRegex = compilePictureInPictureTitle("^Picture in Picture$")
 
     let hiddenTitleBarFullscreenButtonOptionalBundleIds: Set<String>
@@ -30,6 +33,14 @@ struct WindowEligibilityPolicy {
             return true
         }
         if let bundleId = facts.ax.bundleId?.lowercased(), inputMethodBundleIds.contains(bundleId) {
+            return true
+        }
+        if facts.ax.attributeFetchSucceeded,
+           facts.ax.bundleId == "com.apple.automator.xpc.runner",
+           facts.ax.role == (kAXWindowRole as String),
+           facts.ax.subrole == (kAXDialogSubrole as String),
+           facts.ax.isModal == true
+        {
             return true
         }
         if facts.ax.attributeFetchSucceeded,
@@ -55,8 +66,8 @@ struct WindowEligibilityPolicy {
         case "org.mozilla.firefox",
              "app.zen-browser.zen",
              "net.librewolf.librewolf": mozillaPictureInPictureTitleRegex
-        case "com.google.chrome",
-             "com.brave.browser": chromiumPictureInPictureTitleRegex
+        case "com.google.chrome": chromePictureInPictureTitleRegex
+        case "com.brave.browser": bravePictureInPictureTitleRegex
         case "com.microsoft.edgemac": edgePictureInPictureTitleRegex
         default: nil
         }

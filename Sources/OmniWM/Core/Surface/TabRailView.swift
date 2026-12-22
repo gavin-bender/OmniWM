@@ -51,6 +51,9 @@ final class TabRailView: NSView {
     private var menuToken: WindowToken?
 
     var onSelect: ((Int) -> Void)?
+    var onDrag: ((TabRailDragGesture.Event, CGPoint) -> Void)?
+    var acceptsDrags: () -> Bool = { false }
+    private var dragGesture = TabRailDragGesture()
     var onHoverChange: ((TabRailTabInfo?, CGRect?) -> Void)?
 
     init(frame frameRect: NSRect, motionPolicy: MotionPolicy, appInfoCache: AppInfoCache = AppInfoCache()) {
@@ -61,9 +64,8 @@ final class TabRailView: NSView {
         addSubview(trackView)
     }
 
-    @available(*, unavailable)
     required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+        nil
     }
 
     func update(tabs: [TabRailTabInfo], activeVisualIndex: Int, style: TabRailStyle = .compact) {
@@ -189,6 +191,12 @@ final class TabRailView: NSView {
         if style.options != nil, let token = tabs.first(where: { $0.visualIndex == item.visualIndex })?.token {
             pressedTab = (token, screenPoint(event))
             isDraggingTab = false
+        } else if acceptsDrags() {
+            dragGesture.press(
+                visualIndex: item.visualIndex,
+                token: tabs.first { $0.visualIndex == item.visualIndex }?.token,
+                at: NSEvent.mouseLocation
+            )
         }
         onSelect?(item.visualIndex)
     }
@@ -200,7 +208,13 @@ final class TabRailView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         if updateChromePress(event, released: false) { return }
-        guard let press = pressedTab else { return }
+        guard let press = pressedTab else {
+            guard acceptsDrags() else { return super.mouseDragged(with: event) }
+            let location = screenPoint(event)
+            guard let gestureEvent = dragGesture.drag(to: location) else { return }
+            onDrag?(gestureEvent, location)
+            return
+        }
         let point = screenPoint(event)
         guard isDraggingTab || hypot(point.x - press.start.x, point.y - press.start.y) >= 5 else { return }
         isDraggingTab = true
@@ -226,6 +240,7 @@ final class TabRailView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         if updateChromePress(event, released: true) { return }
+        dragGesture.release()
         defer {
             pressedTab = nil
             isDraggingTab = false
@@ -310,6 +325,18 @@ final class TabRailView: NSView {
         }
     }
 
+    func dragTarget(at point: CGPoint) -> (token: WindowToken, visualIndex: Int)? {
+        let visualIndex = style == .appIcons
+            ? iconView?.visualIndex(at: point, in: self)
+            : trackView.visualIndex(at: point)
+        guard let visualIndex else { return nil }
+        for index in tabs.indices where tabs[index].visualIndex == visualIndex {
+            guard let token = tabs[index].token else { return nil }
+            return (token, visualIndex)
+        }
+        return nil
+    }
+
     func item(at point: CGPoint) -> TabRailLayout.Item? {
         if style != .compact {
             return currentLayout().items.first { !$0.hitRect.isEmpty && $0.hitRect.contains(point) }
@@ -340,13 +367,13 @@ final class TabRailView: NSView {
     }
 
     override func accessibilityLabel() -> String? {
-        String(localized: "Window tabs")
+        "Window tabs"
     }
 
     override func accessibilityValue() -> Any? {
-        guard tabCount > 0 else { return String(localized: "No tabs") }
+        guard tabCount > 0 else { return "No tabs" }
         let clampedActiveVisualIndex = min(max(0, activeVisualIndex), tabCount - 1)
-        return String(localized: "Tab \(clampedActiveVisualIndex + 1) of \(tabCount) selected")
+        return "Tab \(clampedActiveVisualIndex + 1) of \(tabCount) selected"
     }
 
     override func accessibilityHelp() -> String? {

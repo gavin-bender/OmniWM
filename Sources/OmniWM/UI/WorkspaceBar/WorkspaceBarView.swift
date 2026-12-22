@@ -9,6 +9,7 @@ struct WorkspaceBarView: View {
     let model: WorkspaceBarModel
     var slice: WorkspaceBarIslandSlice = .all
     @Bindable var motionPolicy: MotionPolicy
+    var fitsOverflow = false
     var shellSurface: ((String) -> NSView?)?
     var shaderBackground: (() -> NSView?)?
 
@@ -45,6 +46,7 @@ struct WorkspaceBarView: View {
             darkWallpaper: model.darkWallpaper[slice],
             beaconDisplay: model.beaconDisplay,
             showsItems: model.showsItems(in: slice),
+            fitsOverflow: fitsOverflow,
             animationsEnabled: motionPolicy.animationsEnabled,
             animationSpeed: motionPolicy.animationSpeed,
             shellSurface: shellSurface,
@@ -112,6 +114,7 @@ private struct WorkspaceBarContentView: View {
     var darkWallpaper: Bool?
     var beaconDisplay: CGDirectDisplayID?
     var showsItems = true
+    var fitsOverflow = false
     let animationsEnabled: Bool
     var animationSpeed = 1.0
     var shellSurface: ((String) -> NSView?)?
@@ -163,9 +166,14 @@ private struct WorkspaceBarContentView: View {
             .environment(\.layoutDirection, .leftToRight)
     }
 
+    private var layoutZones: WorkspaceBarZones? {
+        if let zones { return zones }
+        return fitsOverflow ? WorkspaceBarZones(notch: nil, mode: .off) : nil
+    }
+
     @ViewBuilder
     private var widgets: some View {
-        if let zones {
+        if let zones = layoutZones {
             WorkspaceBarZoneLayout(zones: zones, vertical: snapshot.orientation.isVertical) {
                 slots
                 if let beaconDisplay, let activity = BundledBeacon.shared.activities.current,
@@ -194,12 +202,14 @@ private struct WorkspaceBarContentView: View {
                 let resizes = widget.id == "battery" || widget.id == "battery-wifi"
                     || (!vertical && (widget.id == "media" || widget.id == "productivity"))
                 ShellWidgetSlot(
-                    widget: widget, view: shellSurface?(widget.id), cuttable: zones != nil,
+                    widget: widget, view: shellSurface?(widget.id), cuttable: layoutZones != nil,
                     resizeDuration: animationsEnabled && resizes ? 0.24 / animationSpeed : nil,
-                    vertical: vertical
+                    vertical: vertical,
+                    resizeAnchor: layoutZones?.resizeAnchor(for: lane, vertical: vertical)
                 )
                 .layoutValue(key: WorkspaceBarZoneLayout.Lane.self, value: lane)
                 .layoutValue(key: WorkspaceBarZoneLayout.Priority.self, value: widget.priority)
+                .layoutValue(key: WorkspaceBarZoneLayout.Stops.self, value: widget.stops)
             }
         }
     }

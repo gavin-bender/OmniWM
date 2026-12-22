@@ -71,26 +71,43 @@ final class ShellWeatherTests: XCTestCase {
         XCTAssertNil(weather.sunrise)
     }
 
+    func testRainProbabilitiesOutsideThePercentRangeAreClamped() throws {
+        let report = Data("""
+        {"current":{"temperature_2m":5,"is_day":1,"weather_code":0},
+         "hourly":{"time":[1791464400,1791468000],"temperature_2m":[5,6],"weather_code":[0,0],"is_day":[1,1],
+                   "precipitation_probability":[-5,1e300]},
+         "daily":{"time":[1791414000],"temperature_2m_max":[9],"temperature_2m_min":[2],
+                  "precipitation_probability_max":[1e300],"weather_code":[3]}}
+        """.utf8)
+        let range = ShellWeather.rainProbabilityRange
+
+        let weather = try ShellWeatherClient.weather(from: report, fahrenheit: false)
+
+        XCTAssertEqual(weather.rain, range.upperBound)
+        XCTAssertEqual(weather.hours.map(\.rain), [range.lowerBound, range.upperBound])
+        XCTAssertEqual(weather.days.map(\.rain), [range.upperBound])
+    }
+
     func testConfigReadsCityOrCoordinates() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let cases: [(String, ShellWeatherLocation?)] = [
             (
-                "[weather]\ncity = \"Toronto\"\nunits = \"fahrenheit\"\n",
+                "return { weather = { city = \"Toronto\", units = \"fahrenheit\" } }\n",
                 .init(place: .city("Toronto"), fahrenheit: true)
             ),
             (
-                "[weather]\nlatitude = 43.6\nlongitude = -79\n",
+                "return { weather = { latitude = 43.6, longitude = -79 } }\n",
                 .init(place: .coordinates(latitude: 43.6, longitude: -79))
             ),
-            ("[weather]\nlatitude = 120\nlongitude = 0\n", nil),
-            ("[weather]\ncity = \"Toronto\"\nunits = \"kelvin\"\n", nil),
-            ("", nil)
+            ("return { weather = { latitude = 120, longitude = 0 } }\n", nil),
+            ("return { weather = { city = \"Toronto\", units = \"kelvin\" } }\n", nil),
+            ("return {}", nil)
         ]
-        for (toml, expected) in cases {
-            try Data(toml.utf8).write(to: root.appendingPathComponent("shell.toml"))
-            XCTAssertEqual(try XCTUnwrap(ShellConfig.load(shellDirectory: root)).weather, expected, toml)
+        for (source, expected) in cases {
+            try Data(source.utf8).write(to: root.appendingPathComponent("shell.luau"))
+            XCTAssertEqual(try XCTUnwrap(ShellConfig.load(shellDirectory: root)).weather, expected, source)
         }
     }
 
@@ -99,26 +116,22 @@ final class ShellWeatherTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try Data("""
-        [profiles.default.widgets.stats]
-        interval = 10
-        [weather]
-        city = "Toronto"
-        refresh = 30
-        """.utf8).write(to: root.appendingPathComponent("shell.toml"))
+        return {
+            profiles = { default = { widgets = { stats = { interval = 10 } } } },
+            weather = { city = "Toronto", refresh = 30 },
+        }
+        """.utf8).write(to: root.appendingPathComponent("shell.luau"))
         let config = try XCTUnwrap(ShellConfig.load(shellDirectory: root))
         XCTAssertEqual(config.widgetIntervals, ["stats": 10])
         XCTAssertEqual(config.weather?.refresh, .seconds(1800))
 
-        for refresh in ["inf", "1e300"] {
+        for refresh in ["math.huge", "1e300"] {
             try Data("""
-            [profiles.default.widgets.forever]
-            interval = inf
-            [profiles.default.widgets.never]
-            interval = nan
-            [weather]
-            city = "Toronto"
-            refresh = \(refresh)
-            """.utf8).write(to: root.appendingPathComponent("shell.toml"))
+            return {
+                profiles = { default = { widgets = { forever = { interval = math.huge }, never = { interval = 0 / 0 } } } },
+                weather = { city = "Toronto", refresh = \(refresh) },
+            }
+            """.utf8).write(to: root.appendingPathComponent("shell.luau"))
             let unbounded = try XCTUnwrap(ShellConfig.load(shellDirectory: root))
             XCTAssertEqual(unbounded.widgetIntervals, ["forever": ShellWidgetDeclaration.maximumInterval])
             XCTAssertEqual(unbounded.weather?.refresh, .seconds(24 * 60 * 60))
@@ -230,13 +243,13 @@ final class ShellWeatherTests: XCTestCase {
         XCTAssertTrue(strings.contains("2 PM"))
         XCTAssertTrue(strings.contains("Wed"))
         XCTAssertTrue(strings.contains(ShellFormatter.string(kind: OMNI_FORMAT_PERCENT, 0.4, digits: 0)))
-        XCTAssertFalse(strings.contains(ShellLocalizer.string("Last update failed", [])))
+        XCTAssertFalse(strings.contains("Last update failed"))
 
         weather.stale = true
         widget.set("weather") { weather.write(into: &$0) }
         _ = widget.renderPopout()
         strings = widget.strings(OMNI_VIEW_POPOUT)
-        XCTAssertTrue(strings.contains(ShellLocalizer.string("Last update failed", [])))
+        XCTAssertTrue(strings.contains("Last update failed"))
     }
 }
 
@@ -397,19 +410,10 @@ final class ShellDataFeedDemandTests: XCTestCase {
         XCTAssertTrue(feed.slowSampling)
         let both = gpu | ShellDataKey.disk.bit
         feed.setDemand(both, cadence: .of([(both, 1)]))
-        try await slowSampleFinished()
+        await samplesFinished(feed)
         feed.sampleSystem()
-        try await slowSampleFinished()
+        await samplesFinished(feed)
         XCTAssertEqual(feed.diskBytes.map { $0.total != 2 }, true)
-    }
-
-    private func slowSampleFinished() async throws {
-        let (changes, changed) = boundedChanges()
-        var finished = changes.makeAsyncIterator()
-        ShellDataFeed.slowSampler.async {
-            DispatchQueue.main.async { changed.yield() }
-        }
-        try await finished.change()
     }
 }
 

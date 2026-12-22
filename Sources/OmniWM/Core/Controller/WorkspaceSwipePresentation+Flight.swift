@@ -139,7 +139,7 @@ extension WorkspaceSwipePresentation {
         var pendingSwitches: [PendingSwitch] = []
         var animatesAfterCommit: Bool { isKeyboard && !captureFree }
         var motionFinished = false
-        var deferredFinishReason: String?
+        var deferredHandoffConfirmation: Bool?
 
         init(
             preparation: Preparation,

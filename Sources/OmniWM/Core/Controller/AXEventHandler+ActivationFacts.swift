@@ -32,6 +32,16 @@ extension AXEventHandler {
         guard isCurrentActivationFacts(facts, controller: controller) else { return }
 
         let pid = facts.pid
+        defer {
+            if activatingTabAnchor?.activatingPID == pid,
+               facts.focusedWindow != nil || controller.workspaceManager.nativeFocusOwner != .external(
+                   pid: pid,
+                   windowId: nil
+               )
+            {
+                activatingTabAnchor = nil
+            }
+        }
         let axRef = facts.focusedWindow?.axRef
         let observedToken = axRef.map { canonicalObservedWindowToken(pid: pid, axRef: $0) }
         guard acceptsActivationFacts(facts, observedToken: observedToken) else { return }
@@ -123,6 +133,14 @@ extension AXEventHandler {
         let source = facts.source
         let origin = facts.origin
         let appFullscreen = observation.focusedWindow.isFullscreen
+        if source == .focusedWindowChanged, origin == .external, !appFullscreen,
+           controller.deferredNativeFullscreenFocus != nil,
+           !observation.focusedWindow.isSystemModalSurface,
+           !hasRecentMouseFocusIntent(for: entry.token),
+           controller.deferFullscreenDepartureEcho(entry.token)
+        {
+            return
+        }
         guard let entry = restoredEntryForActivation(entry, observation: observation, controller: controller)
         else { return }
         let wsId = entry.workspaceId
@@ -156,7 +174,8 @@ extension AXEventHandler {
             source: source,
             confirmRequest: true,
             origin: origin,
-            callbackGeneration: facts.callbackGeneration
+            callbackGeneration: facts.callbackGeneration,
+            observationGeneration: facts.observationGeneration
         )
     }
 
@@ -182,7 +201,7 @@ extension AXEventHandler {
             facts: facts,
             requestDisposition: requestDisposition,
             appFullscreen: appFullscreen,
-            allowsSelectedParentBorderContinuity: !focusedWindow.isSystemModalSurface
+            verifiesSelectedParent: !focusedWindow.isSystemModalSurface || controller.dimsInactiveWindows
         )
         if admissionAttempt == .handled {
             return
@@ -202,10 +221,13 @@ extension AXEventHandler {
             return
         }
 
+        let parent = admissionAttempt.verifiedManagedParentToken
+        let modal = focusedWindow.isSystemModalSurface
         _ = controller.workspaceManager.recordExternalFocus(
             pid: pid,
             windowId: token.windowId,
-            verifiedManagedParentToken: admissionAttempt.verifiedManagedParentToken
+            verifiedManagedParentToken: modal ? nil : parent,
+            modalParentToken: modal ? parent : nil
         )
         controller.surfaceReconciler.noteRestackOccurred()
 
@@ -419,12 +441,13 @@ extension AXEventHandler {
             || frontmostApplicationPIDProvider() == token.pid
         if ownsProvisionalFocus {
             let provisionalTarget: WindowToken? = reason.hasVerifiedExternalWindowIdentity ? token : nil
+            let parent = provisionalTarget == nil ? nil : verifiedManagedParentToken
+            let modal = observation.focusedWindow.isSystemModalSurface
             _ = controller.workspaceManager.recordExternalFocus(
                 pid: pid,
                 windowId: provisionalTarget?.windowId,
-                verifiedManagedParentToken: provisionalTarget == nil
-                    ? nil
-                    : verifiedManagedParentToken
+                verifiedManagedParentToken: modal ? nil : parent,
+                modalParentToken: modal ? parent : nil
             )
             controller.surfaceReconciler.noteRestackOccurred()
             recordNiriCreateFocusTrace(

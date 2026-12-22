@@ -15,6 +15,9 @@ extension ShellWidgetHost {
         from surface: ShellWidgetSurface? = nil
     ) {
         let action = click.action
+        if click.event.kind == .click, key.placement == .island {
+            MouseTrace.record("island.click button=\(click.event.button) handler=\(action & OMNI_ACTION_HANDLER != 0)")
+        }
         if state.name == "notifications", click.event.kind == .click {
             ShellNotificationTrace.record(
                 "widget.click", fields: "view=\(view.rawValue) handler=\(action & OMNI_ACTION_HANDLER != 0)"
@@ -66,6 +69,7 @@ extension ShellWidgetHost {
               let published = state.instances[key]?.sequences[view.rawValue],
               source == nil || interactionSurface(key: ShellTreeKey(bar: key, view: view), for: state) === source
         else { return }
+        event.grantsFlexCommand = event.grantsFlexCommand && source != nil
         let sequence = click.sequence ?? published
         ShellFrameTrace.shared.record(.enqueue, context: event.trace)
         if event.isGesture {
@@ -100,6 +104,15 @@ extension ShellWidgetHost {
                     message: "onClick command is not an omniwmctl, shell or volume command"
                 )
             )
+            return
+        }
+        if view == .bar, case let .toggle(widget) = parsed {
+            runToggle(widget, on: key.monitor, for: state) {
+                ShellPopoutOrigin(
+                    key: key, anchor: click.anchor,
+                    source: ShellAnchorSource(surface: state.instances[key]?.surface, element: click.source)
+                )
+            }
             return
         }
         if view == .popout, case let .wm(request) = parsed, !request.isHiddenBarActivation {
@@ -196,35 +209,24 @@ extension ShellWidgetHost {
             resources.calendar?.perform(command)
         case let .reminders(command): resources.calendar?.perform(command)
         case .refreshBadges: onBadgeRefresh?()
-        case let .notifications(command):
-            switch command {
-            case .refresh:
-                ShellNotificationTrace.record("host.command", fields: "kind=refresh")
-                resources.notifications.refresh()
-            case let .open(bundle):
-                if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
-                    NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-                }
-            case .dismiss,
-                 .reply,
-                 .dismissAll,
-                 .cancelDismissAll,
-                 .center:
-                ShellNotificationTrace.record(
-                    "host.command",
-                    fields: "kind=action focusedSurface=\(focusedSurface != nil)"
-                )
-                if resources.notifications.perform(command), let focusedSurface {
-                    releaseShellFocus(from: focusedSurface, restore: false)
-                    ShellNotificationTrace.record("host.focusReleased")
-                }
-            }
+        case let .notifications(command): perform(command)
         case let .inputSource(command): resources.devices.inputSource.perform(command)
         case let .wifi(command):
             // Quick Join is a user action. Never accept a background omniwm.run request.
-            guard command == .authorize || (state.name == "battery-wifi" && origin.anchor != nil) else { return }
-            resources.devices.wifi.perform(command)
-        case let .bluetooth(command): resources.devices.bluetooth.perform(command)
+            switch command {
+            case .authorize:
+                break
+            case .joinSuggestion, .signIn:
+                guard state.name == "battery-wifi", origin.event.mouseClick, origin.anchor != nil else { return }
+            case .scan where state.name == "battery-wifi":
+                guard origin.event.mouseClick, origin.anchor != nil else { return }
+                resources.devices.wifi.perform(command)
+                return
+            case .scan, .join:
+                guard origin.event.mouseClick else { return }
+            }
+            resources.devices.perform(command)
+        case let .bluetooth(command): resources.devices.bluetooth.perform(command, mouseClick: origin.event.mouseClick)
         case let .session(command): ShellSession.perform(command)
         case let .appearance(command):
             if !command.perform(), let url = ShellSettingsPane.appearance.url {
@@ -238,12 +240,43 @@ extension ShellWidgetHost {
                 NSWorkspace.shared.open(url)
             }
         case let .toggle(widget):
-            if !toggle(widget, on: origin.monitor) {
-                reportMissing("shell toggle: no widget or drawer named \"\(widget)\"", for: state)
-            }
+            runToggle(widget, on: origin.monitor, for: state)
         case let .trigger(widget, name, value):
             if !trigger(widget, name: name, value: value) {
                 reportMissing("shell trigger: no widget named \"\(widget)\" with a trigger hook", for: state)
+            }
+        default: resources.perform(action, mouseClick: origin.event.mouseClick)
+        }
+    }
+
+    private func runToggle(
+        _ widget: String, on monitor: Monitor.ID, for state: WidgetState,
+        from click: () -> ShellPopoutOrigin? = { nil }
+    ) {
+        if !toggle(widget, on: monitor, from: click) {
+            reportMissing("shell toggle: no available drawer, island or popout named \"\(widget)\"", for: state)
+        }
+    }
+
+    private func perform(_ command: ShellNotificationsCommand) {
+        switch command {
+        case .refresh:
+            ShellNotificationTrace.record("host.command", fields: "kind=refresh")
+            resources.notifications.refresh()
+        case .open:
+            _ = resources.performNotificationCommand(command)
+        case .dismiss,
+             .reply,
+             .dismissAll,
+             .cancelDismissAll,
+             .center:
+            ShellNotificationTrace.record(
+                "host.command",
+                fields: "kind=action focusedSurface=\(focusedSurface != nil)"
+            )
+            if resources.performNotificationCommand(command), let focusedSurface {
+                releaseShellFocus(from: focusedSurface, restore: false)
+                ShellNotificationTrace.record("host.focusReleased")
             }
         }
     }
@@ -271,6 +304,11 @@ extension ShellWidgetHost {
         feed?.setHiddenBar(data)
     }
 
+    func updateStatusItems(_ data: ShellStatusItemsData) {
+        guard let revision = latestData.setStatusItems(data) else { return }
+        feed?.setStatusItemsRevision(revision)
+    }
+
     func showHiddenBarMenu(
         _ page: HiddenBarMenuPage,
         anchor: ShellAnchor,
@@ -278,6 +316,7 @@ extension ShellWidgetHost {
         onSelect: @escaping @MainActor (String) -> Void,
         onClose: @escaping @MainActor () -> Void
     ) -> Bool {
+        guard !configurationCoordinator.packageAdmissionHeld else { return false }
         closeHiddenBarMenu()
         let center = CGPoint(x: anchor.frame.midX, y: anchor.frame.midY)
         guard let screen = popout?.screen ?? NSScreen.screens.first(where: { $0.frame.contains(center) }),
@@ -290,7 +329,13 @@ extension ShellWidgetHost {
         let state = WidgetState(name: "hidden-bar-menu", sourceURL: url)
         do {
             let source = try widgetSource(of: state)
+            let enabled = Set(source.components.lazy.filter(\.enabled).map(\.widget))
+            hiddenBarMenuProgramKeys = Set(
+                source.componentDescriptors.lazy.filter { enabled.contains($0.widget) }
+                    .compactMap(\.providerApprovalKey)
+            )
             hiddenBarMenuHosts = source.declaredHosts
+            hiddenBarMenuNetworkSubject = source.effectiveNetworkSubject
             pruneApprovals()
             onHiddenBarMenuClose = onClose
             hiddenBarMenu = ShellHiddenBarMenu(
@@ -311,6 +356,7 @@ extension ShellWidgetHost {
                 onDismiss: dismiss
             )
             if let menu = hiddenBarMenu {
+                menu.desktopHost = self
                 connectSurfaceFocus(menu.popout.surface) { [weak self, weak menu] in self?.hiddenBarMenu === menu }
             }
             return true
@@ -325,51 +371,74 @@ extension ShellWidgetHost {
         if let menu { releaseShellFocus(from: menu.popout.surface, restore: true) }
         hiddenBarMenu = nil
         menu?.close()
+        if !hiddenBarMenuProgramKeys.isEmpty {
+            hiddenBarMenuProgramKeys.removeAll()
+            pruneApprovals()
+        }
         let onClose = onHiddenBarMenuClose
         onHiddenBarMenuClose = nil
         onClose?()
     }
 
     func refreshHiddenBarMenuHosts() {
-        guard !hiddenBarMenuHosts.isEmpty, hiddenBarMenu == nil else { return }
+        guard !configurationCoordinator.packageAdmissionHeld,
+              !hiddenBarMenuHosts.isEmpty, hiddenBarMenu == nil else { return }
         let url = config.widget("hidden-bar-menu") ?? ShellConfig.bundledWidget("hidden-bar-menu")
-        hiddenBarMenuHosts = url.flatMap {
-            try? widgetSource(of: WidgetState(name: "hidden-bar-menu", sourceURL: $0)).declaredHosts
-        } ?? []
+        let source = url.flatMap { try? widgetSource(of: WidgetState(name: "hidden-bar-menu", sourceURL: $0)) }
+        hiddenBarMenuHosts = source?.declaredHosts ?? []
+        hiddenBarMenuNetworkSubject = source?.effectiveNetworkSubject
     }
 
     func togglePopout(
         of name: String,
         on monitor: Monitor.ID,
         anchor explicit: ShellAnchor? = nil,
+        from click: () -> ShellPopoutOrigin? = { nil },
         drawer: ShellPopoutDrawer? = nil
     ) -> Bool {
-        guard let state = widgets[name] else { return false }
+        guard let state = widgets[name], state.declaration.hasPopout else { return false }
         if popout?.widget == name {
             closePopout()
             return true
         }
-        let keys = WorkspaceBarIslandSlice.allCases.map { ShellBarKey(monitor: monitor, island: $0) }
-            .filter { state.instances[$0] != nil }
-        let anchored = keys.lazy.compactMap { key in
-            state.instances[key]?.surface?.screenAnchor.map { (key, $0) }
-        }.first
-        guard let anchor = explicit ?? anchored?.1 ?? Self.edgeAnchor(on: monitor) else { return false }
-        guard let key = anchored?.0 ?? keys.first else {
+        let origin = click()
+        var first: ShellBarKey?
+        var anchored: (ShellBarKey, ShellAnchor)?
+        for island in WorkspaceBarIslandSlice.allCases {
+            let key = ShellBarKey(monitor: monitor, island: island)
+            guard let instance = state.instances[key] else { continue }
+            if first == nil { first = key }
+            if origin != nil, state.instances.count == 1 { break }
+            if let anchor = instance.surface?.screenAnchor {
+                anchored = (key, anchor)
+                break
+            }
+        }
+        guard let anchor = explicit ?? origin?.anchor ?? anchored?.1 ?? Self.edgeAnchor(on: monitor) else {
+            return false
+        }
+        guard let key = anchored?.0 ?? first else {
             closePopout()
             let key = ShellBarKey(monitor: monitor)
             headless = (state.name, key)
             place(state)
-            openPopout(for: state, key: key, anchor: anchor, drawer: drawer)
+            openPopout(
+                for: state,
+                key: key,
+                anchor: anchor,
+                source: origin?.source,
+                opener: origin?.key,
+                drawer: drawer
+            )
             if popout == nil {
                 headless = nil
                 place(state)
             }
             return popout != nil
         }
-        let source = explicit == nil
-            ? anchored.map { ShellAnchorSource(surface: state.instances[$0.0]?.surface, element: .none) } : nil
-        openPopout(for: state, key: key, anchor: anchor, source: source, drawer: drawer)
+        let source = origin?.source ?? (explicit == nil
+            ? anchored.map { ShellAnchorSource(surface: state.instances[$0.0]?.surface, element: .none) } : nil)
+        openPopout(for: state, key: key, anchor: anchor, source: source, opener: origin?.key, drawer: drawer)
         return popout?.widget == name
     }
 
@@ -407,13 +476,13 @@ extension ShellWidgetHost {
                 onDrag(.cancelled)
             }
         }
-        surface.onTooltip = { [weak self, weak state] event in
+        surface.onTooltip = { [weak self] event in
             guard let self else { return }
-            guard let event, let state else {
+            if let event {
+                tooltip.show(event.text, at: event.location)
+            } else {
                 tooltip.hide()
-                return
             }
-            tooltip.show(state.text.string(event.text), at: event.location)
         }
         surface.onPreview = { [weak self, weak state] event in
             guard let self, let state else { return }
@@ -446,6 +515,7 @@ extension ShellWidgetHost {
         key: ShellBarKey,
         anchor: ShellAnchor,
         source: ShellAnchorSource? = nil,
+        opener: ShellBarKey? = nil,
         drawer: ShellPopoutDrawer? = nil
     ) {
         closePopout()
@@ -459,7 +529,8 @@ extension ShellWidgetHost {
             key: key,
             anchor: anchor,
             source: source,
-            edge: bars[key].flatMap { WorkspaceBarPosition(rawValue: $0.style.position)?.popupEdge },
+            opener: opener,
+            edge: bars[opener ?? key].flatMap { WorkspaceBarPosition(rawValue: $0.style.position)?.popupEdge },
             screen: screen,
             resources: resources,
             directories: folders(of: state),
@@ -468,6 +539,7 @@ extension ShellWidgetHost {
             self?.closePopout()
         }
         popout.surface.assetFolders = state.assetPackages
+        popout.surface.allowsFlexCommands = true
         connectResourceDrop(popout.surface, key: ShellTreeKey(bar: key, view: .popout), widget: state.name)
         connectResourceDrag(popout.surface, key: ShellTreeKey(bar: key, view: .popout), widget: state.name)
         popout.surface.onAction = { [weak self, weak state, weak surface = popout.surface] click in

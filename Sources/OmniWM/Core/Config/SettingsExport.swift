@@ -23,6 +23,8 @@ struct SettingsExport: Equatable {
     var windowSwitcher = WindowSwitcher()
     var keyboardModes = KeyboardModes()
     var workspaceAutoBackAndForth = false
+    var workspaceSwitchWrapAround = true
+    var restoreReopenedAppWindows = false
 
     var hotkeyBindings: [HotkeyBinding]
     var systemHyperTrigger: SystemHyperTrigger
@@ -41,9 +43,11 @@ struct SettingsExport: Equatable {
     var monitorDwindleSettings: [MonitorDwindleSettings]
 
     var monitorGapSettings: [MonitorGapSettings]
+    var monitorBorderSettings: [MonitorBorderSettings] = []
 
     var preventSleepEnabled: Bool
     var updateChecksEnabled: Bool
+    var tileSettingsWindow = false
     var ipcEnabled: Bool
     var gestures: Gestures
     var statusBar: StatusBar
@@ -54,8 +58,11 @@ struct SettingsExport: Equatable {
     var slideWorkspaceSwitches = false
     var slideWorkspaceSwitchesFromMenuBar = false
     var captureFreeWorkspaceSwipes = false
+    var workspaceSlideDirection = WorkspaceSlideDirection.swipe
+    var focusBorderFadeIn = false
+    var focusBorderFadeInDuration = FocusBorderFadeDuration.defaultValue
     var pausePalettePasteDuringSecureInput = true
-    var language: String?
+    var showSecureInputExplanation = true
 
     var launcher = LauncherConfiguration()
     var commandPalette = CommandPalette()
@@ -65,7 +72,8 @@ struct SettingsExport: Equatable {
     var quakeTerminal: QuakeTerminal
     var appTheming = AppTheming()
 
-    var tabRailAppIcons: Bool
+    var tabRailAppIcons = false
+    var tabRailMode = TabRailMode.reserved
     var tabbedBar = TabbedBarOptions()
     var shellPermissions = ShellPermissionDecisions()
 
@@ -78,6 +86,8 @@ struct SettingsExport: Equatable {
         var followsMouse: Bool
         var followsMouseOnlyFullyVisible: Bool = false
         var clickFocusWithoutScrolling: Bool = false
+        var parkingEdgeMasksEnabled: Bool = true
+        var edgeNavigationEnabled: Bool = true
         var edgeNavigationInterval: Double
         var raiseOnMouseFocus: Bool
         var lockModifier: FocusLockModifier
@@ -91,6 +101,7 @@ struct SettingsExport: Equatable {
         var margin: Int
         var enabled: Bool
         var constrainToArrangement: Bool
+        var crossingAlignment: MouseWarpAlignment
     }
 
     struct Routing: Codable, Equatable {
@@ -118,13 +129,21 @@ struct SettingsExport: Equatable {
         var alwaysCenterSingleColumn: Bool
         var singleWindowFit: SingleWindowFit
         var containerPrimarySpanPresets: [Double]?
-        var defaultContainerPrimarySpan: Double?
+        var defaultContainerPrimarySpan: NiriContainerPrimarySpanOverride?
         var edgeGaps: Bool?
         var resizeStepPercent: Int?
         var moveWindowStacksIntoColumn: Bool?
         var allowOverscroll: Bool?
         var overscrollVisibleStripPercent: Int?
         var shrinkToFit: Bool?
+        var edgePeekPercent: Double?
+        var fitToVisibleContainerCount: Bool?
+        var keepExistingWindowWidth: Bool?
+        var keepSizeOnUnstack: Bool?
+        var keepSizesOnDisplayMove: Bool?
+        var keepSizesOnSettingsChange: Bool?
+        var keepStripEndsOnScreen: Bool?
+        var showSharedEdgePreviews: Bool?
     }
 
     struct Dwindle: Codable, Equatable {
@@ -176,14 +195,20 @@ struct SettingsExport: Equatable {
         var darkColor: SettingsColor?
         var gradient: BorderGradient?
         var glow: BorderGlow?
+        var floatingColor: SettingsColor?
+        var floatingDarkColor: SettingsColor?
+        var aboveWindows: Bool?
+        var inactiveWindowDimming: InactiveWindowDimming?
     }
 
     struct Gestures: Codable, Equatable {
+        static let defaultMoveSensitivity = 2.0
+        static let defaultResizeSensitivity = 1.0
+        static let defaultWorkspaceSwipeSensitivity = 1.0
+
         var scrollEnabled: Bool
         var scrollSensitivity: Double
         var scrollModifierKey: ScrollModifierKey
-        var mouseMoveModifierKey: MouseMoveModifierKey
-        var mouseResizeModifierKey: MouseResizeModifierKey
         var fingerCount: ThreeOrFourFingerCount
         var invertDirection: Bool
         var trackpadScrollStyle: TrackpadScrollStyle
@@ -191,17 +216,18 @@ struct SettingsExport: Equatable {
         var workspaceSwipeFingerCount: GestureFingerCount
         var workspaceSwipeAxis: WorkspaceSwipeAxis
         var workspaceSwipeEdgeBehavior: WorkspaceSwipeEdgeBehavior? = .cycle
+        var workspaceSwipeSensitivity: Double? = defaultWorkspaceSwipeSensitivity
         var overviewGestureEnabled: Bool? = false
         var overviewGestureFingerCount: ThreeOrFourFingerCount? = .four
         var windowMoveEnabled: Bool? = false
         var windowMoveFingerCount: GestureFingerCount? = .four
         var windowResizeEnabled: Bool? = false
         var windowResizeFingerCount: GestureFingerCount? = .three
-        var windowGestureSensitivity: Double? = 1.0
-        var resizePreviewStyle: ResizePreviewStyle? = .live
+        var windowMoveSensitivity: Double? = defaultMoveSensitivity
+        var windowGestureSensitivity: Double? = defaultResizeSensitivity
         var dwindleGroupDragAcrossDisplays: DwindleGroupDrag? = .group
-        var adoptNativeResize: Bool? = false
-        var adoptNativeMoveAcrossDisplays: Bool? = false
+        var mouseMoveModifier: ModifierChord? = .off
+        var mouseResizeModifier: ModifierChord? = .off
         var mouseWheelSensitivity: Double? = 1.0
         var suppressNativeSpaceSwitchGestures: Bool? = false
     }
@@ -212,6 +238,10 @@ struct SettingsExport: Equatable {
         var useWorkspaceId: Bool
         var showIcon: Bool? = true
         var showLayout: Bool? = false
+        var enabled: Bool? = true
+        var pillStyle: Bool? = false
+        var showAllMonitors: Bool? = false
+        var showStateBadges: Bool? = true
     }
 
     struct StatusMenu: Codable, Equatable {
@@ -235,11 +265,13 @@ struct SettingsExport: Equatable {
     struct HiddenBar: Codable, Equatable {
         var enabled: Bool
         var hiddenBundleIDs: [String]
+        var nativeMenuBundleIDs: [String]
         var rehideIntervalSeconds: Double
     }
 
     struct Scratchpads: Codable, Equatable {
         var labels: [String: String]
+        var autoHide = false
     }
 
     struct Clipboard: Codable, Equatable {
@@ -297,6 +329,25 @@ extension SettingsExport.Island {
     }
 }
 
+extension SettingsExport.MouseWarp {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        margin = try container.decode(Int.self, forKey: .margin)
+        enabled = try container.decode(Bool.self, forKey: .enabled)
+        constrainToArrangement = try container.decode(Bool.self, forKey: .constrainToArrangement)
+        crossingAlignment = try container.decodeIfPresent(MouseWarpAlignment.self, forKey: .crossingAlignment)
+            ?? Self.defaults().crossingAlignment
+    }
+}
+
+extension SettingsExport.Scratchpads {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        labels = try container.decode([String: String].self, forKey: .labels)
+        autoHide = try container.decodeIfPresent(Bool.self, forKey: .autoHide) ?? false
+    }
+}
+
 extension SettingsExport.Focus {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -305,6 +356,10 @@ extension SettingsExport.Focus {
             ?? Self.defaults().followsMouseOnlyFullyVisible
         clickFocusWithoutScrolling = try container.decodeIfPresent(Bool.self, forKey: .clickFocusWithoutScrolling)
             ?? Self.defaults().clickFocusWithoutScrolling
+        parkingEdgeMasksEnabled = try container.decodeIfPresent(Bool.self, forKey: .parkingEdgeMasksEnabled)
+            ?? Self.defaults().parkingEdgeMasksEnabled
+        edgeNavigationEnabled = try container.decodeIfPresent(Bool.self, forKey: .edgeNavigationEnabled)
+            ?? Self.defaults().edgeNavigationEnabled
         edgeNavigationInterval = try container.decodeIfPresent(Double.self, forKey: .edgeNavigationInterval)
             ?? Self.defaults().edgeNavigationInterval
         raiseOnMouseFocus = try container.decode(Bool.self, forKey: .raiseOnMouseFocus)

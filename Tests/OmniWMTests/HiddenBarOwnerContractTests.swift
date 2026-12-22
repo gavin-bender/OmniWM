@@ -20,7 +20,7 @@ final class HiddenBarOwnerContractTests: XCTestCase {
 
         XCTAssertEqual(settings.hiddenBar.hiddenBundleIDs, identifiers)
         XCTAssertEqual(settings.hiddenBar.rehideIntervalSeconds, 99)
-        let saved = try SettingsTOMLCodec.decode(Data(contentsOf: settings.settingsFileURL))
+        let saved = try SettingsLuauDocument(Data(contentsOf: settings.settingsFileURL)).export
         XCTAssertEqual(saved.hiddenBar.hiddenBundleIDs, identifiers)
         XCTAssertEqual(saved.hiddenBar.rehideIntervalSeconds, 99)
         XCTAssertEqual(saved, settings.toExport())
@@ -57,6 +57,7 @@ final class HiddenBarOwnerContractTests: XCTestCase {
                 "com.example.second",
                 ""
             ],
+            nativeMenuBundleIDs: ["com.example.first"],
             rehideIntervalSeconds: 99
         )
 
@@ -64,6 +65,7 @@ final class HiddenBarOwnerContractTests: XCTestCase {
 
         XCTAssertEqual(changes.withLock { $0 }, ["enabled", "identifiers", "interval"])
         XCTAssertEqual(settings.hiddenBar.hiddenBundleIDs, ["com.example.second", "com.example.first"])
+        XCTAssertEqual(settings.hiddenBar.nativeMenuBundleIDs, ["com.example.first"])
         XCTAssertEqual(settings.hiddenBar.rehideIntervalSeconds, 30)
         XCTAssertEqual(try Data(contentsOf: settings.settingsFileURL), originalData)
         var reconciliations = 0
@@ -74,10 +76,26 @@ final class HiddenBarOwnerContractTests: XCTestCase {
                 ["com.example.second", "com.example.first", "com.example.third"]
             )
             let data = try? Data(contentsOf: settings.settingsFileURL)
-            let saved = data.flatMap { try? SettingsTOMLCodec.decode($0) }
+            let saved = data.flatMap { try? SettingsLuauDocument($0).export }
             XCTAssertEqual(saved, settings.toExport())
         }
         XCTAssertEqual(reconciliations, 1)
+    }
+
+    func testNativeMenuPreferenceIsSavedJustForTheChosenHiddenApp() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let settings = makeSettings(directory: directory)
+        let selected = "com.example.selected"
+        let other = "com.example.other"
+        settings.hiddenBar.hiddenBundleIDs = [selected, other]
+        HiddenBarSettingsEdits.setNativeMenu(true, bundleID: selected, hiddenBar: settings.hiddenBar)
+        let saved = try SettingsLuauDocument(Data(contentsOf: settings.settingsFileURL)).export
+        XCTAssertEqual(saved.hiddenBar.nativeMenuBundleIDs, [selected])
+        HiddenBarSettingsEdits.setHidden(false, bundleID: selected, settings: settings) {}
+        let updated = try SettingsLuauDocument(Data(contentsOf: settings.settingsFileURL)).export
+        XCTAssertEqual(updated.hiddenBar.hiddenBundleIDs, [other])
+        XCTAssertTrue(updated.hiddenBar.nativeMenuBundleIDs.isEmpty)
     }
 
     private func makeSettings(directory: URL) -> SettingsStore {

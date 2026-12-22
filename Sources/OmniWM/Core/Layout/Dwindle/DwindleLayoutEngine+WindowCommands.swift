@@ -70,7 +70,8 @@ extension DwindleLayoutEngine {
     func swapLeafTiles(
         of token: WindowToken,
         and otherToken: WindowToken,
-        in workspaceId: WorkspaceDescriptor.ID
+        in workspaceId: WorkspaceDescriptor.ID,
+        at time: TimeInterval? = nil
     ) -> Bool {
         assertSanctionedMutation()
         guard let state = existingState(for: workspaceId),
@@ -83,7 +84,7 @@ extension DwindleLayoutEngine {
             return false
         }
 
-        let now = animationClock?.now() ?? CACurrentMediaTime()
+        let now = time ?? animationClock?.now() ?? CACurrentMediaTime()
         let currentMovementFrameSeed = current.hasActiveAnimations(at: now)
             ? current.presentedFrame(at: now)
             : nil
@@ -153,7 +154,19 @@ extension DwindleLayoutEngine {
             return nil
         }
 
-        _ = tile.toggleFullscreen(for: handle)
+        let fullscreen = tile.toggleFullscreen(for: handle)
+        onFullscreenChange?(handle, !fullscreen)
         return handle
+    }
+
+    func toggleFullscreen(for token: WindowToken, in workspaceId: WorkspaceDescriptor.ID) -> Bool {
+        assertSanctionedMutation()
+        guard let state = existingState(for: workspaceId),
+              let tile = state.leafByToken[token]?.tile,
+              visibleMember(in: tile, excluding: state.excludedTokens)?.token == token
+        else { return false }
+        let fullscreen = tile.toggleFullscreen(for: token)
+        onFullscreenChange?(token, !fullscreen)
+        return true
     }
 }

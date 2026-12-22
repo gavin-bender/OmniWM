@@ -30,26 +30,13 @@ public final class AppBootstrapState {
         settings != nil && controller != nil
     }
 
-    public func registerRedirectWindow(_ window: NSWindow) {
-        OwnedWindowRegistry.shared.register(window)
-    }
-
-    public func unregisterRedirectWindow(_ window: NSWindow) {
-        OwnedWindowRegistry.shared.unregister(window)
-    }
-
-    public func showSettingsAndCloseRedirectWindow(_ window: NSWindow?) {
+    public func showSettings() {
         guard let settings, let controller else { return }
-        SettingsWindowController.shared.show(
+        controller.settingsWindowController.show(
             settings: settings,
             controller: controller,
             updateCoordinator: updateCoordinator
         )
-        guard let window else { return }
-        unregisterRedirectWindow(window)
-        DispatchQueue.main.async {
-            window.close()
-        }
     }
 }
 
@@ -76,6 +63,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var didFinishBootstrap = false
     private var terminationPending = false
 
+    public func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
+        Self.sharedBootstrap?.showSettings()
+        return false
+    }
+
     public func applicationDidFinishLaunching(_: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
         _ = OmniWMBuildInfo.executableSHA256
@@ -87,6 +79,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsConfigNoticeController = nil
         statusBarController?.cleanup()
         if let controller = AppDelegate.sharedBootstrap?.controller {
+            controller.stopConfigScript()
             if !terminationPending { controller.serviceLifecycleManager.stop() }
             controller.workspaceManager.flushPersistedWindowRestoreCatalogNow()
         }
@@ -113,6 +106,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let runtimeState = RuntimeStateStore(directory: OmniWMStoragePaths.live.stateDirectory)
         runtimeStateStore = runtimeState
+        InactiveWindowDimmer.recover(runtimeState)
         PreviewCaptureMode.beginSession(runtimeState.previewCaptureMode)
         let windowController = LaunchPermissionsWindowController(
             runtimeState: runtimeState, showsRecordingPermission: PreviewCaptureMode.current.allowsCapture
@@ -147,8 +141,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let storagePaths = OmniWMStoragePaths.live
 
-        let settings = SettingsStore(
-            persistence: SettingsFilePersistence(directory: storagePaths.configDirectory),
+        let settings = TOMLImportLaunch.loadSettings(
+            configDirectory: storagePaths.configDirectory,
             runtimeState: runtimeState
         )
         WallpaperSample.shared.refresh()
@@ -164,7 +158,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             clipboardHistoryDirectory: storagePaths.stateDirectory
         )
         controller.workspaceBarManager.menuBarHold = menuBarHold
+        controller.workspaceBarManager.installNativeObservers()
         controller.applyPersistedSettings(settings)
+        controller.surfaceReconciler.replayInactiveDimmingRecords()
         controller.shellAppCatalog.startObserving()
         startSystemPreferenceObservation(controller)
         let cliManager = AppCLIManager()
@@ -184,8 +180,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             controller: controller,
             hiddenBarController: hiddenBarController,
             cliManager: cliManager,
-            updateCoordinator: updateCoordinator,
-            openWelcome: { [weak self] in self?.presentWelcome(settings: $0, controller: $1, reason: .reopened) }
+            updateCoordinator: updateCoordinator
         )
         controller.statusBarController = statusBarController
         settingsConfigNoticeController = SettingsConfigNoticeController(
@@ -197,7 +192,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         startIPC(settings: settings, controller: controller)
         BundledBeacon.shared.updateTheme(controller.workspaceBarManager.appTheme())
         BundledBeacon.shared.start()
-        updateCoordinator.startAutomaticChecks()
+        updateCoordinator.startAutomaticChecks(alongside: controller.checkCommunityUpdates(runtimeState:))
 
         beginLaunchPresentation(runtimeState: runtimeState, controller: controller)
     }
@@ -207,25 +202,31 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             try setIPCEnabled(settings.ipcEnabled, controller: controller)
         } catch {
             presentInfoAlert(
-                title: String(localized: "IPC Failed to Start"),
+                title: "IPC Failed to Start",
                 message: error.localizedDescription
             )
-            settings.ipcEnabled = false
+            settings.recordFailedIPCStart()
         }
     }
 
     private func observeSettings(_ settings: SettingsStore, controller: WMController) {
+        controller.commandHandler.openWelcome = { [weak self, weak controller] in
+            if let controller { self?.presentWelcome(settings: settings, controller: controller, reason: .reopened) }
+        }
+        let configDirectory = settings.settingsFileURL.deletingLastPathComponent()
+        ConfigAuthoringFiles.install(in: configDirectory)
+        controller.startConfigScript(at: configDirectory.appendingPathComponent(ConfigScriptController.fileName))
         settings.onIPCEnabledChanged = { [weak self, weak controller] isEnabled in
             guard let self, let controller else { return }
             do {
                 try self.setIPCEnabled(isEnabled, controller: controller)
             } catch {
                 self.presentInfoAlert(
-                    title: String(localized: "IPC Failed to Start"),
+                    title: "IPC Failed to Start",
                     message: error.localizedDescription
                 )
                 if isEnabled {
-                    settings.ipcEnabled = false
+                    settings.recordFailedIPCStart()
                 }
             }
         }
@@ -234,11 +235,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             controller.applyPersistedSettings(settings)
             controller.shellAppCatalog.requestRefresh()
         }
-        settings.onConfigNoticeChanged = { [weak self, weak controller] in
-            controller?.refreshDiagnosticsIssues()
-            guard let self, launchOverlayFinished else { return }
-            settingsConfigNoticeController?.refresh()
-        }
+        controller.observeConfirmedSettingsEdits()
+        observeConfigNotices(settings, controller: controller)
     }
 
     func startIPCServer(controller: WMController) throws {
@@ -334,24 +332,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.alertStyle = .warning
         switch reason {
         case let .conflicts(conflicts):
-            alert.messageText = String(localized: "Conflicting Window Managers Detected")
+            alert.messageText = "Conflicting Window Managers Detected"
             let conflictList = conflicts.map { "• \($0.displayName)" }.joined(separator: "\n")
-            alert.informativeText = String(localized:
-                "OmniWM has not started. Quit these window managers or stop their background services. OmniWM continues automatically once they are gone, or click Check Again:\n\n\(conflictList)"
-            )
+            alert.informativeText = "OmniWM has not started. Quit these window managers or stop their background services. OmniWM continues automatically once they are gone, or click Check Again:\n\n\(conflictList)"
         case let .unidentifiedProcess(pid):
-            alert.messageText = String(localized: "Couldn’t Identify a Running Process")
-            alert.informativeText = String(localized:
-                "OmniWM has not started because it could not identify process \(pid) (see `ps -p \(pid)`). It retries every second; click Check Again to retry now, or quit OmniWM."
-            )
+            alert.messageText = "Couldn’t Identify a Running Process"
+            alert.informativeText = "OmniWM has not started because it could not identify process \(pid) (see `ps -p \(pid)`). It retries every second; click Check Again to retry now, or quit OmniWM."
         case .scanUnavailable:
-            alert.messageText = String(localized: "Couldn’t Check Running Processes")
-            alert.informativeText = String(localized:
-                "OmniWM has not started because it could not safely inspect every running process. It retries every second; click Check Again to retry now, or quit OmniWM."
-            )
+            alert.messageText = "Couldn’t Check Running Processes"
+            alert.informativeText = "OmniWM has not started because it could not safely inspect every running process. It retries every second; click Check Again to retry now, or quit OmniWM."
         }
-        alert.addButton(withTitle: String(localized: "Check Again"))
-        alert.addButton(withTitle: String(localized: "Quit OmniWM"))
+        alert.addButton(withTitle: "Check Again")
+        alert.addButton(withTitle: "Quit OmniWM")
         alert.buttons.last?.keyEquivalent = "\u{1b}"
         NSApplication.shared.activate(ignoringOtherApps: true)
         let autoRecheck = LaunchConflictAutoRecheck(scan: rescan) {
@@ -373,12 +365,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private func confirmQuitWithoutSavingClipboardHistory(_ error: Error) -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = String(localized: "Clipboard History Could Not Be Saved")
-        alert.informativeText = String(localized:
-            "\(error.localizedDescription)\n\nQuit anyway? Unsaved clipboard history will be lost."
-        )
-        alert.addButton(withTitle: String(localized: "Keep OmniWM Open"))
-        alert.addButton(withTitle: String(localized: "Quit Without Saving"))
+        alert.messageText = "Clipboard History Could Not Be Saved"
+        alert.informativeText = "\(error.localizedDescription)\n\nQuit anyway? Unsaved clipboard history will be lost."
+        alert.addButton(withTitle: "Keep OmniWM Open")
+        alert.addButton(withTitle: "Quit Without Saving")
         NSApplication.shared.activate(ignoringOtherApps: true)
         return alert.runModal() == .alertSecondButtonReturn
     }
@@ -390,7 +380,7 @@ extension AppDelegate {
         alert.alertStyle = .informational
         alert.messageText = title
         alert.informativeText = message
-        alert.addButton(withTitle: String(localized: "OK"))
+        alert.addButton(withTitle: "OK")
         NSApplication.shared.activate(ignoringOtherApps: true)
         _ = alert.runModal()
     }
@@ -407,6 +397,19 @@ extension AppDelegate {
             launchOverlayController = nil
             launchOverlayDidFinish(runtimeState: runtimeState, controller: controller)
         }
+    }
+
+    private func observeConfigNotices(_ settings: SettingsStore, controller: WMController) {
+        settings.onConfigNoticeChanged = { [weak self, weak controller] in
+            controller?.refreshDiagnosticsIssues()
+            self?.refreshConfigNotice()
+        }
+        settings.onConfigScriptNoticeChanged = { [weak self] in self?.refreshConfigNotice() }
+    }
+
+    private func refreshConfigNotice() {
+        guard launchOverlayFinished else { return }
+        settingsConfigNoticeController?.refresh()
     }
 
     func launchOverlayDidFinish(runtimeState: RuntimeStateStore, controller: WMController) {
@@ -429,9 +432,7 @@ extension AppDelegate {
         monitorSetupEvaluationTask?.cancel()
         monitorSetupEvaluationTask = nil
         welcomeWindowController.show(settings: settings, controller: controller, reason: reason) { [weak self] in
-            if reason == .firstRun {
-                self?.scheduleMonitorSetupEvaluation()
-            }
+            self?.scheduleMonitorSetupEvaluation()
         }
     }
 
@@ -473,6 +474,8 @@ extension AppDelegate {
                         application.reply(toApplicationShouldTerminate: false)
                         return
                     }
+                    CommunityWindowController.shared.cancelRecipeConfirmation()
+                    await controller.stopConfigScriptForQuit()
                     controller.serviceLifecycleManager.stopRestoringWindows(forQuit: true, completion: completion)
                 }
             },

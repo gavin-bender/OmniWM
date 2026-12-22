@@ -46,12 +46,12 @@ local function lyrics(ctx, position: number)
     end
     local result = { status = data.status, access = data.access, seek = seek }
     if data.access == "off" or data.access == "blocked" then
-        result.message = if data.access == "off" then omniwm.l10n("Turned off in Settings")
-            else omniwm.l10n("Blocked by your organization")
+        result.message = if data.access == "off" then "Turned off in Settings"
+            else "Blocked by your organization"
         return result
     end
     if data.status ~= "synced" or #data.lines == 0 then
-        result.message = if data.status == "loading" then omniwm.l10n("Loading lyrics…") else omniwm.l10n("No lyrics found")
+        result.message = if data.status == "loading" then "Loading lyrics…" else "No lyrics found"
         return result
     end
     local current = 1
@@ -128,7 +128,7 @@ local function lyricRows(m, width: number, inner: number)
     if not lyric then
         return nil
     end
-    local rows = { w = width, gap = 4, look.heading(omniwm.l10n("Lyrics")) }
+    local rows = { w = width, gap = 4, look.heading("Lyrics") }
     if lyric.visible then
         for _, line in lyric.visible do
             rows[#rows + 1] = ui.row{ w = inner, pad = 4, radius = look.radius(6), hover = look.hover,
@@ -149,7 +149,7 @@ function media.content(ctx, compact: boolean?, width: number?, m)
     local inner = width - 24
     if not m then
         return look.group{ w = width,
-            look.text{ text = omniwm.l10n("Nothing is playing"), size = 13, color = "secondaryForeground" } }
+            look.text{ text = "Nothing is playing", size = 13, color = "secondaryForeground" } }
     end
     local titleWidth = inner - 112
     local rows = { w = width, gap = 12,
@@ -162,7 +162,7 @@ function media.content(ctx, compact: boolean?, width: number?, m)
                 if not compact then look.text{ text = m.album, size = 11, color = "secondaryForeground",
                     maxWidth = titleWidth } else nil },
             ui.column{ w = 24, h = 64, center = false,
-                look.button("xmark", "media stop", { key = "media-close", w = 24, h = 24, help = omniwm.l10n("Close") }) } } }
+                look.button("xmark", "media stop", { key = "media-close", w = 24, h = 24, help = "Close" }) } } }
     if not compact and m.duration then
         rows[#rows + 1] = ui.column{ gap = 4,
             ui.slider{ value = m.fraction, w = inner, h = 12, onChange = m.seek },

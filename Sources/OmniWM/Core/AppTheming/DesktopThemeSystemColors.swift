@@ -4,7 +4,7 @@
 import AppKit
 
 struct DesktopThemeSystemColorSettings: Codable, Equatable {
-    enum IconStyle: String, Codable { case tinted, untinted }
+    enum IconStyle: String, Codable, CaseIterable { case tinted, untinted }
 
     var accent = false
     var highlight = false

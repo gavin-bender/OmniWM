@@ -52,14 +52,18 @@ extension BorderEffectLayers {
         baseColor: CGColor,
         scale: CGFloat,
         cornerContour: WindowCornerContour? = nil,
-        drawSolidRing: Bool = false
+        drawsSolidStroke: Bool = false
     ) {
         let gradient = config.gradient.flatMap { $0.enabled ? $0 : nil }
         let surfaceBounds = CGRect(origin: .zero, size: geometry.surfaceFrame.size)
-        updateGradient(
-            gradient, geometry: geometry, cornerRadii: cornerRadii,
-            cornerContour: cornerContour, baseColor: baseColor, drawSolidRing: drawSolidRing
-        )
+        if gradient != nil || cornerContour != nil || drawsSolidStroke {
+            updateStroke(
+                gradient, geometry: geometry, cornerRadii: cornerRadii,
+                cornerContour: cornerContour, baseColor: baseColor
+            )
+        } else {
+            gradientStrokeLayer.isHidden = true
+        }
         glowColorLayer.frame = surfaceBounds
         glowMaskLayer.frame = surfaceBounds
         if let glow = config.glow, glow.enabled, glow.opacity > 0, geometry.surfacePadding > 0 {
@@ -91,26 +95,25 @@ extension BorderEffectLayers {
         gradientRingMaskLayer.contentsScale = scale
     }
 
-    private func updateGradient(
+    private func updateStroke(
         _ gradient: BorderGradient?,
         geometry: BorderConfig.ResolvedGeometry,
         cornerRadii: WindowCornerRadii,
         cornerContour: WindowCornerContour?,
-        baseColor: CGColor,
-        drawSolidRing: Bool
+        baseColor: CGColor
     ) {
-        guard drawSolidRing || gradient != nil || cornerContour != nil else {
-            gradientStrokeLayer.isHidden = true
-            return
-        }
         let radii = cornerRadii.normalized(to: geometry.targetFrame.size)
         let ringFrame = geometry.targetFrame.insetBy(dx: -geometry.width, dy: -geometry.width)
         let outerRadii = radii == .zero ? .zero : radii.adding(geometry.width)
         let path = CGMutablePath()
-        path.addPath(cornerContour?.path(in: geometry.targetFrame, outset: geometry.width)
-            ?? Self.roundedRectPath(in: ringFrame, radii: outerRadii))
-        path.addPath(cornerContour?.path(in: geometry.targetFrame)
-            ?? Self.roundedRectPath(in: geometry.targetFrame, radii: radii))
+        path.addPath(
+            cornerContour?.path(in: geometry.targetFrame, outset: geometry.width)
+                ?? Self.roundedRectPath(in: ringFrame, radii: outerRadii)
+        )
+        path.addPath(
+            cornerContour?.path(in: geometry.targetFrame)
+                ?? Self.roundedRectPath(in: geometry.targetFrame, radii: radii)
+        )
         let surfaceBounds = CGRect(origin: .zero, size: geometry.surfaceFrame.size)
         let points = Self.gradientUnitPoints(for: gradient?.direction ?? .topLeftToBottomRight)
         gradientStrokeLayer.isHidden = false

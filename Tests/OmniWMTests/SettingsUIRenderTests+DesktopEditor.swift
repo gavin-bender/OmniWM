@@ -19,8 +19,10 @@ import XCTest
                     do {
                         let configuration = fixture.controller.workspaceBarManager.shellConfiguration
                         _ = try await configuration.selectProfile("default")
-                        let original = try Data(contentsOf: configuration.shellDirectory
-                            .appendingPathComponent("shell.toml"))
+                        let original = try Data(
+                            contentsOf: configuration.shellDirectory
+                                .appendingPathComponent("shell.luau")
+                        )
                         let navigation = SettingsNavigationModel()
                         navigation.proceed(to: SettingsRoute(
                             section: .styles, itemID: state == .widget ? "clock" : nil
@@ -39,8 +41,7 @@ import XCTest
                         try await render(
                             root, fixture: fixture, windowClass: windowClass, section: .styles,
                             name: "settings-editor-\(state.rawValue)-\(windowClass.suffix)",
-                            requiredText: state.labels, scrollEditorForm: state == .widget || state == .display,
-                            editorFormScrollOffset: state == .widget && windowClass.size.width == 760 ? 340 : nil
+                            requiredText: state.labels, editorFormAnchor: state.formAnchor
                         ) { scale in
                             let editor = try await ready.value()
                             try await self.prepareEditorPreviews(editor, dark: windowClass.dark, scale: scale)
@@ -54,7 +55,7 @@ import XCTest
                         }
                         XCTAssertEqual(configuration.config.profile, "default")
                         XCTAssertEqual(
-                            try Data(contentsOf: configuration.shellDirectory.appendingPathComponent("shell.toml")),
+                            try Data(contentsOf: configuration.shellDirectory.appendingPathComponent("shell.luau")),
                             original
                         )
                         XCTAssertNil(fixture.controller.workspaceBarManager.shellHost)
@@ -78,24 +79,32 @@ import XCTest
                 self == .active || self == .widget ? "default" : "lake"
             }
 
+            var formAnchor: String? {
+                switch self {
+                case .widget: "Source"
+                case .display: "Style default"
+                default: nil
+                }
+            }
+
             var labels: [String] {
                 switch self {
                 case .active:
-                    [String(localized: "Active"), String(localized: "Bar Widgets")]
+                    ["Active", "Bar Widgets"]
                 case .previewing:
-                    [String(localized: "Use Style"), String(localized: "Bar Widgets")]
+                    ["Use Style", "Bar Widgets"]
                 case .widget:
                     [
-                        String(localized: "Active"),
-                        String(localized: "Bar Settings"),
-                        String(localized: "Clock"),
-                        String(localized: "Source"),
-                        String(localized: "Options")
+                        "Active",
+                        "Bar Settings",
+                        "Clock",
+                        "Source",
+                        "Options"
                     ]
                 case .display:
-                    [String(localized: "Use Style"), String(localized: "Display"), String(localized: "Style default")]
+                    ["Use Style", "Display", "Style default"]
                 case .dirtyDraft:
-                    [String(localized: "Save"), String(localized: "Discard"), String(localized: "Cancel")]
+                    ["Save", "Discard", "Cancel"]
                 }
             }
         }
@@ -128,7 +137,12 @@ import XCTest
                  .previewing,
                  .widget: break
             case .display:
-                editor.selectMonitor(try XCTUnwrap(editor.monitors.first, "A native display is required").id)
+                let display = try XCTUnwrap(
+                    editor.displayChoices.first { $0.monitor != nil },
+                    "A native display is required"
+                )
+                editor.selectedMonitor = display.id
+                XCTAssertNotNil(editor.selectedDisplay?.monitor)
             case .dirtyDraft:
                 let selected = await editor.selectWidget("control-center")
                 XCTAssertTrue(selected)
