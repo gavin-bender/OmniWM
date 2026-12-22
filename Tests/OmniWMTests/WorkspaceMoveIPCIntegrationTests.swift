@@ -115,6 +115,60 @@ final class WorkspaceMoveIPCIntegrationTests: XCTestCase {
         XCTAssertNil(manager.descriptor(for: fixture.sourceWorkspaceId)?.runtimeMonitorOverride)
     }
 
+    func testNextMonitorHotkeyRelocatesTabbedGroups() throws {
+        let fixture = try makeFixture(centerFrame: CGRect(x: 1000, y: -800, width: 1000, height: 800))
+        let controller = fixture.controller
+        let manager = controller.workspaceManager
+        let refresh = controller.layoutRefreshController
+        defer { refresh.resetState() }
+        let workspace = fixture.sourceWorkspaceId
+        _ = manager.setInteractionMonitor(fixture.left.id)
+        controller.motionPolicy.animationsEnabled = false
+        XCTAssertTrue(controller.commandHandler.setWorkspaceLayout(.tabbed))
+        controller.enableDwindleLayout()
+        let engine = try XCTUnwrap(controller.dwindleEngine)
+        let tokens = (1...3).map { WindowToken(pid: 94_510, windowId: $0) }
+        for token in tokens {
+            _ = WindowAdmissionTestSupport.track(token, in: workspace, controller: controller)
+        }
+        func frames(on monitor: Monitor) throws -> [WindowToken: CGRect] {
+            let plan = refresh.buildRelayoutEffectPlan(
+                useScrollAnimationPath: false, recoverFocus: false, affectedWorkspaceIds: [workspace]
+            )
+            let layout = try XCTUnwrap(plan.workspacePlans.first { $0.workspaceId == workspace })
+            XCTAssertEqual(layout.monitor.monitorId, monitor.id)
+            return Dictionary(uniqueKeysWithValues: layout.diff.frameChanges.map { ($0.token, $0.frame) })
+        }
+        _ = try frames(on: fixture.left)
+        let active = try XCTUnwrap(engine.projectedActiveToken(in: workspace))
+        let detached = try XCTUnwrap(tokens.first { $0 != active })
+        let group = try XCTUnwrap(engine.tile(containing: active, in: workspace))
+        let groupFrame = CGRect(x: 90, y: 120, width: 380, height: 300)
+        let detachedFrame = CGRect(x: 540, y: 210, width: 320, height: 250)
+        manager.withEngineMutationScope(in: workspace) {
+            group.freeFrame = groupFrame
+            XCTAssertTrue(engine.detachTab(detached, to: detachedFrame, in: workspace))
+        }
+        let initial = try frames(on: fixture.left)
+        let members = group.members
+        let groupedActive = group.activeToken
+        XCTAssertEqual(initial, [groupedActive: groupFrame, detached: detachedFrame])
+
+        let command = try XCTUnwrap(HotkeyBindingRegistry.command(for: "moveWorkspaceToMonitor.next"))
+        let invocation = HotkeyInvocation(
+            command: command,
+            trigger: PhysicalHotkeyTrigger(keyCode: 46, modifiers: 0, isRepeat: false)
+        )
+        for target in [fixture.center, fixture.right, fixture.left] {
+            XCTAssertEqual(controller.commandHandler.handleHotkeyInvocation(invocation), .executed)
+            XCTAssertEqual(manager.activeWorkspace(on: target.id)?.id, workspace)
+            let offset = target.visibleFrame.origin
+            XCTAssertEqual(try frames(on: target), initial.mapValues { $0.offsetBy(dx: offset.x, dy: offset.y) })
+            XCTAssertEqual(group.members, members)
+            XCTAssertEqual(group.activeToken, groupedActive)
+        }
+    }
+
     func testHotkeyMoveAtMonitorEdgeDoesNotWrapOrMutate() throws {
         let fixture = try makeFixture()
         defer { fixture.controller.layoutRefreshController.resetState() }
@@ -1146,7 +1200,7 @@ final class WorkspaceMoveIPCIntegrationTests: XCTestCase {
         )
     }
 
-    private func makeFixture() throws -> Fixture {
+    private func makeFixture(centerFrame: CGRect = CGRect(x: 1000, y: 0, width: 1000, height: 800)) throws -> Fixture {
         let left = makeMonitor(
             displayId: 94_001,
             name: "Left",
@@ -1155,7 +1209,7 @@ final class WorkspaceMoveIPCIntegrationTests: XCTestCase {
         let center = makeMonitor(
             displayId: 94_002,
             name: "Center",
-            frame: CGRect(x: 1000, y: 0, width: 1000, height: 800)
+            frame: centerFrame
         )
         let right = makeMonitor(
             displayId: 94_003,

@@ -8,6 +8,7 @@ import QuartzCore
 extension WorkspaceManager {
     func commitWorkspaceMonitorMove(
         _ workspace: WorkspaceDescriptor,
+        from sourceMonitorId: Monitor.ID,
         to targetMonitor: Monitor,
         monitorSessions nextMonitorSessions: [Monitor.ID: MonitorSession],
         floatingStates: [WindowToken: FloatingState],
@@ -23,6 +24,12 @@ extension WorkspaceManager {
             ),
             monitors: monitors,
             preMutate: {
+                if self.activeLayoutKind(for: workspaceId) == .tabbed,
+                   let sourceMonitor = self.monitor(byId: sourceMonitorId) {
+                    self.dwindleEngine?.relocateTabbedGroups(
+                        in: workspaceId, from: sourceMonitor.visibleFrame, to: targetMonitor.visibleFrame
+                    )
+                }
                 self.workspaceCatalog.storeRelocatedWorkspace(workspace)
                 self.pendingRuntimeMonitorOverrideClearWorkspaceIds.remove(workspaceId)
                 self.applyWorkspaceMonitorRelocation(

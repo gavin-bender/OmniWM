@@ -37,6 +37,25 @@ extension DwindleLayoutEngine {
         return true
     }
 
+    func relocateTabbedGroups(in workspaceId: WorkspaceDescriptor.ID, from source: CGRect, to destination: CGRect) {
+        guard let state = existingState(for: workspaceId), state.tabbedMembers != nil else { return }
+        for leaf in state.root.collectAllLeaves() {
+            guard let tile = leaf.tile else { continue }
+            if let frame = tile.freeFrame {
+                let normalized = FloatingFrameGeometry.normalizedOrigin(for: frame, in: source)
+                let origin = FloatingFrameGeometry.origin(from: normalized, windowSize: frame.size, in: destination)
+                tile.freeFrame = tabbedBar.contentFrame(
+                    fitting: CGRect(origin: origin, size: frame.size), in: destination, grouped: tile.isGrouped
+                )
+            }
+            tile.observedNativePlacement = nil
+            leaf.clearAnimations()
+            leaf.cachedContentFrame = nil
+            leaf.cachedFrame = nil
+        }
+        state.pendingMovementFrameSeeds.removeAll(keepingCapacity: true)
+    }
+
     func tabbedFrames(
         state: DwindleWorkspaceState, screen: CGRect, fullscreen: CGRect, barTop: CGFloat, touchMovedTab: WindowToken?
     ) -> [WindowToken: CGRect] {

@@ -77,6 +77,7 @@ extension WorkspaceManager {
 
         commitWorkspaceMonitorMove(
             workspace,
+            from: sourceMonitorId,
             to: targetMonitor,
             monitorSessions: nextMonitorSessions,
             floatingStates: floatingStates,
