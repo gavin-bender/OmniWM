@@ -132,6 +132,14 @@ extension AXEventHandler {
             controller.workspaceManager.activeWorkspace(on: monitor.id)?.id == wsId
         } ?? false
 
+        // Ordering in a parked window can activate its app before the swipe lands.
+        // The gesture still owns the workspace change, including a possible cancellation.
+        if !isWorkspaceActive, !focusedActivationWasRequested(entry.token, disposition: requestDisposition),
+           !observation.focusedWindow.isSystemModalSurface,
+           controller.layoutRefreshController.workspaceSwipe.isPresentingIncomingWindow(entry.token)
+        {
+            return
+        }
         if suppressTrackedActivation(entry, observation: observation, requestDisposition: requestDisposition) { return }
 
         guard acceptsTrackedActivationRequest(
@@ -150,6 +158,11 @@ extension AXEventHandler {
             origin: origin,
             callbackGeneration: facts.callbackGeneration
         )
+    }
+
+    private func focusedActivationWasRequested(_ token: WindowToken, disposition: ActivationRequestDisposition) -> Bool {
+        if case .matchesActiveRequest = disposition { return true }
+        return hasRecentMouseFocusIntent(for: token)
     }
 
     private func handleUnmanagedActivationFacts(

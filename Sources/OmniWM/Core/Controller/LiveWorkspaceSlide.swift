@@ -150,6 +150,7 @@ final class LiveWorkspaceSlide {
         nativeOrderOwners: [UInt32: NativeParkedWindows.Owner] = [:], initialWindows: [UInt32: WindowServerInfo] = [:],
         hostedManager: ShellAppWindowManager? = nil, hostedMembers: [HostedMember] = [],
         physicalMoves: PhysicalMoves = .init(), batchTransforms: BatchTransforms? = nil,
+        displayFrames: [CGRect] = NSScreen.screens.map(\.frame),
         writeDockPosition: @escaping PositionWriter = { member, frame, verify in
             // AppKit can animate AX position writes for enhanced-UI apps. The
             // physical move from the parking strip must finish before the reveal.
@@ -173,6 +174,7 @@ final class LiveWorkspaceSlide {
                                           nativeParks: nativeParks, nativeOrderOwners: nativeOrderOwners,
                                           initialWindows: initialWindows, physicalMoves: physicalMoves,
                                           batchTransforms: hostedMembers.isEmpty ? batchTransforms : nil,
+                                          displayFrames: displayFrames,
                                           readWindows: readPhysicalWindows, writePosition: writeDockPosition)
         }
         let dock = dockSlide
@@ -678,6 +680,7 @@ private final class DockWorkspaceSlide {
           progressBounds: ClosedRange<Double>, nativeParks: NativeParkedWindows?,
           nativeOrderOwners: [UInt32: NativeParkedWindows.Owner], initialWindows: [UInt32: WindowServerInfo],
           physicalMoves: LiveWorkspaceSlide.PhysicalMoves, batchTransforms: LiveWorkspaceSlide.BatchTransforms?,
+          displayFrames: [CGRect],
           readWindows: @escaping LiveWorkspaceSlide.PhysicalReader, writePosition: @escaping LiveWorkspaceSlide.PositionWriter) {
         transport = physicalMoves
         self.nativeParks = nativeParks
@@ -702,7 +705,7 @@ private final class DockWorkspaceSlide {
             reportBatchFallback("dock-unavailable")
             return nil
         }
-        let otherDisplays = NSScreen.screens.map(\.frame).filter { $0 != display }.map { ScreenCoordinateSpace.toWindowServer(rect: $0) }
+        let otherDisplays = displayFrames.filter { $0 != display }.map { ScreenCoordinateSpace.toWindowServer(rect: $0) }
         let scale = CGVector(dx: self.display.width / display.width, dy: self.display.height / display.height)
         var deferredIncoming: [UInt32] = []
         for member in members {
@@ -711,7 +714,7 @@ private final class DockWorkspaceSlide {
             var base = known?.frame ?? .zero
             var matrix = CGAffineTransform.identity
             // The batch path needs a verified base that will stay fixed across drawing updates.
-            if let batchTransforms, otherDisplays.isEmpty, let (observed, drawing) = batchTransforms.geometry(id) {
+            if let batchTransforms, let (observed, drawing) = batchTransforms.geometry(id) {
                 base = observed
                 matrix = drawing
             } else if base.isEmpty || !omniwm_dock_slide_transform(id, &matrix) || !omniwm_dock_slide_at_position(matrix, base.origin) {
@@ -764,13 +767,13 @@ private final class DockWorkspaceSlide {
             return nil
         }
         guard let batchTransforms else { return }
-        guard otherDisplays.isEmpty else { reportBatchFallback("multiple-displays"); return }
         guard members.count <= 8 else { reportBatchFallback("too-many-windows"); return }
         guard self.members.count + deferredIncoming.count == members.count else { return }
         var rejected = false
         for member in self.members {
             let id = UInt32(member.window.windowId)
             let reason: String?
+            // Batched drawing offsets also need a path clear of neighboring displays.
             if physicalPaths[id] == nil {
                 reason = "no-safe-path"
             } else if let info = initialWindows[id], info.pid == member.token.pid {

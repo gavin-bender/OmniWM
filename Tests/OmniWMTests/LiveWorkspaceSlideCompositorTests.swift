@@ -570,6 +570,14 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         try await exerciseBatchSlide(commit: false)
     }
 
+    func testBatchSlideStagesAndLandsBesideAnotherDisplay() async throws {
+        try await exerciseBatchSlide(commit: true, otherDisplay: .beside)
+    }
+
+    func testBatchSlideRejectsTravelOntoAnotherDisplay() async throws {
+        try await exerciseBatchSlide(commit: false, otherDisplay: .below)
+    }
+
     func testBatchFallbackNamesTheWindowWhoseDrawingIsAlreadyOffset() async throws {
         let trace = TrackpadScrollTrace.shared
         trace.beginCapture()
@@ -592,11 +600,18 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         try await exerciseBatchSlide(commit: false, delayCancelHide: true)
     }
 
+    private enum OtherDisplay: Equatable { case beside, below }
+
     private func exerciseBatchSlide(commit: Bool, alreadyTranslatedIndex: Int? = nil, simulateHeightCap: Bool = false,
-                                    delayCancelHide: Bool = false) async throws {
+                                    delayCancelHide: Bool = false, otherDisplay: OtherDisplay? = nil) async throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)
         let display = screen.frame
+        let displayFrames = switch otherDisplay {
+        case .beside: [display, display.offsetBy(dx: -display.width, dy: -display.height)]
+        case .below: [display, display.offsetBy(dx: 0, dy: -display.height)]
+        case nil: [display]
+        }
         let y = simulateHeightCap ? screen.visibleFrame.maxY - 318 : display.midY - 160
         let frame = CGRect(x: display.midX - 90, y: y, width: 180, height: 320)
         let panels = (0..<3).map { index in
@@ -691,7 +706,7 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
             }, geometry: { id in
                 guard let base = bases[id], let origin = origins[id] else { return nil }
                 return (base, CGAffineTransform(translationX: -origin.x, y: -origin.y))
-            }), readPhysicalWindows: { requested in
+            }), displayFrames: displayFrames, readPhysicalWindows: { requested in
                 if heightCap != nil { readsAfterHeightCap += 1 }
                 return Dictionary(uniqueKeysWithValues: requested.compactMap { id in
                     let observed = (id == ids[1] ? heightCap : nil) ?? bases[id]
@@ -699,6 +714,11 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
                 })
             }
         )
+        if otherDisplay == .below {
+            XCTAssertFalse(slide.usesBatchTransforms)
+            XCTAssertTrue(groups.isEmpty)
+            return
+        }
         if alreadyTranslatedIndex == 0 {
             XCTAssertFalse(slide.usesBatchTransforms)
             XCTAssertEqual(slide.members.map(\.token), members.dropFirst().map(\.token))

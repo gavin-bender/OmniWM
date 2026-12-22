@@ -2235,6 +2235,62 @@ private final class OverlayCloseCounter: @unchecked Sendable {
 }
 
 extension WorkspaceSwipePresentationTests {
+    func testIncomingWindowActivationDoesNotInterruptLiveSwipe() throws {
+        let (controller, swipe, monitor, source) = try fixture()
+        let manager = controller.workspaceManager
+        controller.settings.captureFreeWorkspaceSwipes = true
+        let destination = try XCTUnwrap(manager.workspaceId(named: "2"))
+        defer {
+            controller.hasStartedServices = false
+            swipe.cancelAll(reason: "test")
+            controller.layoutRefreshController.resetState()
+        }
+        let frame = Self.sourceFrame
+        let token = WindowToken(pid: 765_341, windowId: 765_342)
+        let axRef = WindowAdmissionTestSupport.track(token, in: destination, controller: controller)
+        let target = WorkspaceSwipePresentation.Workspace(
+            id: destination, items: [.init(handle: try XCTUnwrap(manager.handle(for: token)), frame: frame)]
+        )
+        let preparation = WorkspaceSwipePresentation.Preparation(
+            monitor: monitor, frame: monitor.visibleFrame,
+            source: .init(id: source, items: []), previous: nil, next: target
+        )
+        let flight = WorkspaceSwipePresentation.Flight(
+            preparation: preparation, destination: target, axis: .vertical, cumulative: 20,
+            isNext: true, timestamp: 1, recognitionMovement: nil, captureFree: true
+        )
+        let base = ScreenCoordinateSpace.toWindowServer(rect: frame)
+        flight.liveSlide = LiveWorkspaceSlide(
+            members: [.init(token: token, window: axRef, layout: frame, original: frame,
+                            parkOrigin: frame.origin, incoming: true)],
+            viewport: monitor.visibleFrame, dockDisplay: monitor.frame, destinationOffset: flight.offset(destination: true),
+            physicalMoves: .init(available: { true }),
+            batchTransforms: .init(available: { false }, enqueue: { _ in false }, submit: { _ in false }, geometry: { _ in
+                (base, CGAffineTransform(translationX: -base.minX, y: -base.minY))
+            }), displayFrames: [monitor.frame]
+        )
+        swipe.install(flight, after: nil)
+        XCTAssertTrue(swipe.isPresentingIncomingWindow(token))
+        controller.hasStartedServices = true
+        let facts = ActivationFacts(
+            pid: token.pid, source: .workspaceDidActivateApplication, origin: .external,
+            observationGeneration: 0, requestedAtSeq: EventIntake.currentSeq(),
+            focusedWindow: .init(axRef: axRef, isFullscreen: false, isSystemModalSurface: false)
+        )
+
+        controller.axEventHandler.handleActivationFactsResolved(facts)
+
+        XCTAssertEqual(manager.activeWorkspace(on: monitor.id)?.id, source)
+        XCTAssertNil(manager.nativeManagedFocusToken)
+        XCTAssertTrue(swipe.flight === flight)
+
+        swipe.cancelAll(reason: "test-cancel")
+        controller.axEventHandler.handleActivationFactsResolved(facts)
+
+        XCTAssertEqual(manager.activeWorkspace(on: monitor.id)?.id, destination)
+        XCTAssertEqual(manager.nativeManagedFocusToken, token)
+    }
+
     func testRapidLiveSwitchesOnlyFocusTheLastReachableWorkspace() throws {
         for finalWindowClosed in [false, true] {
             var now = 1.0
