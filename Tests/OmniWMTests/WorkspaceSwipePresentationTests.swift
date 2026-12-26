@@ -1074,6 +1074,7 @@ final class WorkspaceSwipePresentationTests: XCTestCase {
         XCTAssertTrue(swipe.animateSwitch(to: next.id, on: monitor.id, isNext: true))
 
         XCTAssertEqual(swipe.flights[monitor.id]?.axis, .horizontal)
+        XCTAssertEqual(swipe.flights[monitor.id]?.canUseBatchTransforms, false)
         swipe.cancelAll(reason: "test-complete")
     }
 
@@ -1091,7 +1092,10 @@ final class WorkspaceSwipePresentationTests: XCTestCase {
             mediaTime = slideDuration(controller) / 2
             swipe.tick(displayId: monitor.displayId, timestamp: mediaTime)
 
-            let offset = try XCTUnwrap(swipe.flights[monitor.id]).offset(destination: true)
+            let flight = try XCTUnwrap(swipe.flights[monitor.id])
+            let offset = flight.offset(destination: true)
+            XCTAssertTrue(flight.isKeyboard)
+            XCTAssertEqual(flight.canUseBatchTransforms, !horizontal)
 
             if horizontal {
                 XCTAssertGreaterThan(offset.dx, 0)

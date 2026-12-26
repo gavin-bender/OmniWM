@@ -46,6 +46,30 @@ final class WorkspaceBarDataSourceTests: XCTestCase {
         }
     }
 
+    func testDefaultBarShowsFloatingWindowsAndAllowsOptingOut() throws {
+        let fixture = try makeFixture()
+        let token = addWindow(
+            pid: 42_011, windowId: 42_111, bundleId: "com.apple.dt.Devices", mode: .floating, to: fixture
+        )
+        let dataSource = WorkspaceBarDataSource(
+            workspaceManager: fixture.workspaceManager,
+            appInfoCache: fixture.appInfoCache,
+            iconResolver: fixture.iconResolver,
+            settings: fixture.settings
+        )
+        func floatingWindows() -> [WindowToken] {
+            dataSource.workspaceBarProjection(
+                for: fixture.monitor,
+                options: fixture.settings.workspaceBar.resolved(for: fixture.monitor).projectionOptions(),
+                focusedToken: nil
+            ).items.first { $0.id == fixture.workspaceId }?.floatingWindows.map(\.id) ?? []
+        }
+
+        XCTAssertEqual(floatingWindows(), [token])
+        fixture.settings.workspaceBar.showFloatingWindows = false
+        XCTAssertTrue(floatingWindows().isEmpty)
+    }
+
     func testFiltersTiledAndFloatingEntriesBeforeDeduplication() throws {
         let fixture = try makeFixture()
         let windows = FilteringWindows()

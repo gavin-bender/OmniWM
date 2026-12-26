@@ -24,14 +24,14 @@ After loading the prototype `2.1.46` helper, the same two-panel animation matche
 
 ## Dev-only workspace experiment
 
-Enable or disable the preference before a gesture:
+Enable or disable the preference before a workspace switch:
 
 ```sh
 defaults write com.barut.OmniWM.dev ExperimentalBatchWorkspaceSwipes -bool YES
 defaults delete com.barut.OmniWM.dev ExperimentalBatchWorkspaceSwipes
 ```
 
-This is a Dev-only opt-in for vertical trackpad gestures with eligible windows and a compatible helper. Each moving window's full travel must clear neighboring displays. The trace labels the experimental renderer `dock-batch`. Ineligible gestures still use the existing capture-free physical-move path for external windows, or the hosted path where applicable. Neither path uses captured previews.
+This is a Dev-only opt-in for vertical trackpad gestures and keyboard switches with eligible windows and a compatible helper. Each moving window's full travel must clear neighboring displays. The trace labels the experimental renderer `dock-batch`. Ineligible switches still use the existing capture-free physical-move path for external windows, or the hosted path where applicable. Neither path uses captured previews.
 
 In the first live trace (`omniwm-trace-1797639351410-1797639373514.log`), 6 of 36 recorded starts used `dock-batch`. On the last batch swipe, order-in requests for two incoming windows were about 23 ms apart. The experimental path now allows a brief wait to reveal incoming neighbors together once their drawing positions are confirmed. Handoff also recognizes an explicitly ordered-out source as hidden even while its physical frame still overlaps the display.
 

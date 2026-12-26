@@ -317,7 +317,7 @@ extension WorkspaceSwipePresentation {
         let placementMonitors = controller.workspaceManager.monitors.map(HiddenPlacementMonitorContext.init)
         let batchOptedIn = Bundle.main.bundleIdentifier == "com.barut.OmniWM.dev"
             && UserDefaults.standard.bool(forKey: "ExperimentalBatchWorkspaceSwipes")
-        let useBatch = batchOptedIn && flight.axis == .vertical && !flight.directTouch && !flight.runsWithoutFingers
+        let useBatch = batchOptedIn && flight.canUseBatchTransforms
         var missingBatchMember = false
         func skipBatchMember(_ reason: String, _ id: UInt32, incoming: Bool) {
             guard useBatch else { return }
@@ -384,8 +384,8 @@ extension WorkspaceSwipePresentation {
             }
         }
         if batchOptedIn && !useBatch {
-            let reason = if flight.directTouch { "direct-touch" } else if flight.isKeyboard { "keyboard" }
-                else if flight.runsWithoutFingers { "queued-swipe" } else { "nonvertical-gesture" }
+            let reason = if flight.directTouch { "direct-touch" } else if flight.axis != .vertical { "nonvertical-slide" }
+                else { "queued-swipe" }
             TrackpadScrollTrace.record(.workspaceBatchFallback(reason: reason))
         }
         if useBatch && !hosted.isEmpty {

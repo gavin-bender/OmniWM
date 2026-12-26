@@ -136,6 +136,7 @@ extension WorkspaceSwipePresentation {
         var input = Input.gesture
         var isKeyboard: Bool { input == .keyboard }
         var runsWithoutFingers: Bool { input != .gesture }
+        var canUseBatchTransforms: Bool { axis == .vertical && !directTouch && input != .releasedSwipe }
         var pendingSwitches: [PendingSwitch] = []
         var animatesAfterCommit: Bool { isKeyboard && !captureFree }
         var motionFinished = false

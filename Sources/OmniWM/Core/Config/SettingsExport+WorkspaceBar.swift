@@ -114,7 +114,7 @@ extension SettingsExport.WorkspaceBar {
             notificationBadges: .off,
             notificationBadgeRefreshIntervalSeconds: 5,
             showLabels: true,
-            showFloatingWindows: false,
+            showFloatingWindows: true,
             windowLevel: .popup,
             position: .overlappingMenuBar,
             notchMode: .moveBelowMenuBar,
