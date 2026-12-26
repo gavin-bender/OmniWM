@@ -150,6 +150,7 @@ final class LiveWorkspaceSlide {
         nativeOrderOwners: [UInt32: NativeParkedWindows.Owner] = [:], initialWindows: [UInt32: WindowServerInfo] = [:],
         hostedManager: ShellAppWindowManager? = nil, hostedMembers: [HostedMember] = [],
         physicalMoves: PhysicalMoves = .init(), batchTransforms: BatchTransforms? = nil,
+        parksOutgoingDuringBatchSlide: Bool = false,
         displayFrames: [CGRect] = NSScreen.screens.map(\.frame),
         writeDockPosition: @escaping PositionWriter = { member, frame, verify in
             // AppKit can animate AX position writes for enhanced-UI apps. The
@@ -175,6 +176,7 @@ final class LiveWorkspaceSlide {
                                           nativeParks: nativeParks, nativeOrderOwners: nativeOrderOwners,
                                           initialWindows: initialWindows, physicalMoves: physicalMoves,
                                           batchTransforms: hostedMembers.isEmpty ? batchTransforms : nil,
+                                          parksOutgoingDuringBatchSlide: parksOutgoingDuringBatchSlide,
                                           displayFrames: displayFrames,
                                           readWindows: readPhysicalWindows, writePosition: writeDockPosition)
         }
@@ -398,7 +400,8 @@ extension WorkspaceSwipePresentation {
             nativeParks: nativeParks, nativeOrderOwners: nativeOrderOwners,
             initialWindows: inventory,
             hostedManager: controller.shellAppWindowManager, hostedMembers: hosted,
-            batchTransforms: useBatch && !missingBatchMember ? .dock : nil
+            batchTransforms: useBatch && !missingBatchMember ? .dock : nil,
+            parksOutgoingDuringBatchSlide: flight.isKeyboard
         )
         if TrackpadScrollTrace.shared.isActive {
             for workspace in [flight.preparation.source, flight.destination] {
@@ -440,8 +443,10 @@ extension WorkspaceSwipePresentation {
         if !waitingForPlacement { revealIncomingWindows(for: flight) }
         if flight.runsWithoutFingers {
             if !waitingForPlacement { focusIncomingWindow(for: flight) }
-            flight.motion.animateToDestination(startTime: mediaTimeProvider(), motion: controller.motionPolicy.snapshot(),
-                                               waitingForPlacement: waitingForPlacement)
+            flight.motion.animateToDestination(
+                startTime: mediaTimeProvider(), motion: flight.destinationMotion(controller.motionPolicy.snapshot()),
+                waitingForPlacement: waitingForPlacement
+            )
             flight.phase = .settling
         }
         return isCurrent(flight)
@@ -668,6 +673,7 @@ private final class DockWorkspaceSlide {
     private var batchStages: [UInt32: CGPoint] = [:]
     private var batchStageDeadline: ContinuousClock.Instant?
     private var batchRevealDeadline: ContinuousClock.Instant?
+    private let parksOutgoingDuringBatchSlide: Bool
     private var batchCommitDeadline: ContinuousClock.Instant?
     private var batchCommitTargets: [UInt32: CGPoint]?
     var isStaging: Bool { !pendingStages.isEmpty || awaitingFirstPhysicalFrame || !batchStages.isEmpty }
@@ -681,9 +687,11 @@ private final class DockWorkspaceSlide {
           progressBounds: ClosedRange<Double>, nativeParks: NativeParkedWindows?,
           nativeOrderOwners: [UInt32: NativeParkedWindows.Owner], initialWindows: [UInt32: WindowServerInfo],
           physicalMoves: LiveWorkspaceSlide.PhysicalMoves, batchTransforms: LiveWorkspaceSlide.BatchTransforms?,
+          parksOutgoingDuringBatchSlide: Bool,
           displayFrames: [CGRect],
           readWindows: @escaping LiveWorkspaceSlide.PhysicalReader, writePosition: @escaping LiveWorkspaceSlide.PositionWriter) {
         transport = physicalMoves
+        self.parksOutgoingDuringBatchSlide = parksOutgoingDuringBatchSlide
         self.nativeParks = nativeParks
         self.nativeOrderOwners = nativeOrderOwners
         self.readWindows = readWindows
@@ -1207,11 +1215,15 @@ private final class DockWorkspaceSlide {
         }
         if !batchStages.isEmpty, let deadline = batchStageDeadline, ContinuousClock.now >= deadline { return false }
 
+        if parksOutgoingDuringBatchSlide, source.dy != 0 {
+            parkExitedBatchWindows(batch, movingUp: source.dy > 0)
+        }
         var transforms: [OmniWMDockTransform] = []
         var changed: [UInt32: CGPoint] = [:]
         let previous = positions
         for member in members {
             let id = UInt32(member.window.windowId)
+            if !member.incoming, heldOffscreen.contains(member.token) { continue }
             guard batchStages[id] == nil, let base = bases[id], let path = physicalPaths[id] else { continue }
             let target = path.target(at: member.incoming ? destination : source)
             if target == (previous[id] ?? base.origin) { continue }
@@ -1231,6 +1243,27 @@ private final class DockWorkspaceSlide {
         revealBatchMembers(batch, at: destination, previous: previous)
         requestPhysicalReadback([])
         return true
+    }
+
+    private func parkExitedBatchWindows(_ batch: LiveWorkspaceSlide.BatchTransforms, movingUp: Bool) {
+        func hasExited(_ origin: CGPoint, height: CGFloat) -> Bool {
+            let tolerance = FrameTolerance.frameWrite
+            return movingUp ? origin.y + height < display.minY - tolerance : origin.y > display.maxY + tolerance
+        }
+
+        for member in members where !member.incoming && !heldOffscreen.contains(member.token) {
+            let id = UInt32(member.window.windowId)
+            guard let position = positions[id], let base = bases[id],
+                  hasExited(position, height: base.height),
+                  let (actual, transform) = batch.geometry(id), hasExited(position, height: actual.height),
+                  omniwm_dock_slide_at_position(transform, position),
+                  enqueueSlideOrder(member.token, visible: false)
+            else { continue }
+            // A keyboard slide only advances toward its destination. Give Dock
+            // the rest of the spring to order out a window once its drawing clears the display.
+            heldOffscreen.insert(member.token)
+            revealOrigins[id] = []
+        }
     }
 
     private func revealBatchMembers(_ batch: LiveWorkspaceSlide.BatchTransforms, at destination: CGVector,
@@ -1273,6 +1306,7 @@ private final class DockWorkspaceSlide {
         if batchCommitDeadline == nil {
             batchCommitDeadline = .now + WorkspaceSwipePresentation.handoffTimeout
             for member in members where !member.incoming {
+                if heldOffscreen.contains(member.token), nativeParks?.isSlideHidden(member.token) == true { continue }
                 nativeParks?.hide(member.token)
                 if nativeParks?.owns(member.token) == true { heldOffscreen.insert(member.token) }
             }

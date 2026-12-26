@@ -373,7 +373,8 @@ final class WorkspaceSwipePresentation {
                 if isCurrent(flight), flight.liveSlide === slide, !slide.isStaging {
                     revealIncomingWindows(for: flight)
                     focusIncomingWindow(for: flight)
-                    flight.motion.startDestinationSpring(at: timestamp, motion: controller?.motionPolicy.snapshot() ?? .enabled)
+                    let motion = flight.destinationMotion(controller?.motionPolicy.snapshot() ?? .enabled)
+                    flight.motion.startDestinationSpring(at: timestamp, motion: motion)
                 }
                 continue
             }

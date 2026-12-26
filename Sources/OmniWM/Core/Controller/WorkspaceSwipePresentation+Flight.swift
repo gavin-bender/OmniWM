@@ -142,6 +142,13 @@ extension WorkspaceSwipePresentation {
         var motionFinished = false
         var deferredHandoffConfirmation: Bool?
 
+        @MainActor
+        func destinationMotion(_ motion: MotionSnapshot) -> MotionSnapshot {
+            guard isKeyboard, liveSlide?.usesBatchTransforms == true else { return motion }
+            // Leave room for Dock to verify the batch landing within the keyboard switch's usual duration.
+            return MotionSnapshot(animationsEnabled: motion.animationsEnabled, animationSpeed: motion.animationSpeed * 1.08)
+        }
+
         init(
             preparation: Preparation,
             destination: Workspace,

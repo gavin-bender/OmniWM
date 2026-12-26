@@ -600,10 +600,19 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         try await exerciseBatchSlide(commit: false, delayCancelHide: true)
     }
 
+    func testKeyboardBatchParksAnExitedWindowBeforeCommit() async throws {
+        try await exerciseBatchSlide(commit: true, parksOutgoingEarly: true)
+    }
+
+    func testCancelledKeyboardBatchRestoresAnEarlyParkedWindow() async throws {
+        try await exerciseBatchSlide(commit: false, parksOutgoingEarly: true)
+    }
+
     private enum OtherDisplay: Equatable { case beside, below }
 
     private func exerciseBatchSlide(commit: Bool, alreadyTranslatedIndex: Int? = nil, simulateHeightCap: Bool = false,
-                                    delayCancelHide: Bool = false, otherDisplay: OtherDisplay? = nil) async throws {
+                                    delayCancelHide: Bool = false, otherDisplay: OtherDisplay? = nil,
+                                    parksOutgoingEarly: Bool = false) async throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)
         let display = screen.frame
@@ -706,7 +715,8 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
             }, geometry: { id in
                 guard let base = bases[id], let origin = origins[id] else { return nil }
                 return (base, CGAffineTransform(translationX: -origin.x, y: -origin.y))
-            }), displayFrames: displayFrames, readPhysicalWindows: { requested in
+            }), parksOutgoingDuringBatchSlide: parksOutgoingEarly,
+            displayFrames: displayFrames, readPhysicalWindows: { requested in
                 if heightCap != nil { readsAfterHeightCap += 1 }
                 return Dictionary(uniqueKeysWithValues: requested.compactMap { id in
                     let observed = (id == ids[1] ? heightCap : nil) ?? bases[id]
@@ -769,6 +779,18 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         }
         XCTAssertTrue(incomingIDs.isSubset(of: visible))
         try await waitForSlideReadback { members.dropFirst().allSatisfy { !slide.isHoldingOffscreen($0.token) } }
+        if parksOutgoingEarly {
+            let exit = CGVector(dx: 0, dy: display.height)
+            deferBatch = true
+            XCTAssertTrue(slide.update(source: exit, destination: .zero))
+            XCTAssertTrue(slide.update(source: exit, destination: .zero))
+            XCTAssertTrue(visible.contains(ids[0]), "Keep the source visible while its exit transform is pending")
+            apply(pending)
+            deferBatch = false
+            XCTAssertTrue(slide.update(source: exit, destination: .zero))
+            XCTAssertFalse(visible.contains(ids[0]))
+            XCTAssertTrue(slide.isHoldingOffscreen(members[0].token))
+        }
         if simulateHeightCap {
             let id = ids[1]
             let base = try XCTUnwrap(bases[id])
