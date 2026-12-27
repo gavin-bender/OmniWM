@@ -19,6 +19,8 @@ typedef struct {
     float x, y, scale;
 } OmniWMDockTransform;
 
+enum { OmniWMDockBatchWindowLimit = 255 };
+
 // Probe once before starting a session. Acceptance only confirms dispatch.
 // Verify geometry before handing control back, including after a lost reply.
 bool omniwm_dock_batch_available(void);
@@ -46,6 +48,8 @@ bool omniwm_dock_slide_move_window(uint32_t window, CGPoint target);
 bool omniwm_dock_scroll_window(uint32_t window, CGRect target);
 bool omniwm_dock_slide_transform(uint32_t window, CGAffineTransform *_Nonnull transform);
 bool omniwm_dock_slide_geometry(uint32_t window, CGRect *_Nonnull base, CGAffineTransform *_Nonnull transform);
+bool omniwm_dock_slide_geometry_on_connection(int connection, uint32_t window, CGRect *_Nonnull base,
+                                              CGAffineTransform *_Nonnull transform);
 bool omniwm_dock_slide_at_position(CGAffineTransform transform, CGPoint position);
 bool omniwm_dock_slide_submit(const OmniWMDockSlideMove *_Nonnull moves, size_t count);
 bool omniwm_dock_slide_restore_translation(uint32_t window);

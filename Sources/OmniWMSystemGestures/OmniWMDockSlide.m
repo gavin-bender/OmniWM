@@ -90,7 +90,7 @@ bool omniwm_dock_batch_available(void) {
 
 // One native-endian frame, including a two-byte length and one-byte opcode.
 static int queueBatchTransforms(const OmniWMDockTransform *transforms, size_t count) {
-    enum { limit = 255 };
+    enum { limit = OmniWMDockBatchWindowLimit };
     _Static_assert(sizeof(OmniWMDockTransform) == 16, "Unexpected transform layout");
     if (!count || count > limit) return -1;
     for (size_t i = 0; i < count; ++i) {
@@ -151,8 +151,12 @@ bool omniwm_dock_slide_transform(uint32_t wid, CGAffineTransform *transform) {
 
 bool omniwm_dock_slide_geometry(uint32_t wid, CGRect *base, CGAffineTransform *transform) {
     resolveSlideGeometry();
-    if (!slideConnection || !slideBounds || !slideMatrix) return false;
-    int cid = slideConnection();
+    return slideConnection && omniwm_dock_slide_geometry_on_connection(slideConnection(), wid, base, transform);
+}
+
+bool omniwm_dock_slide_geometry_on_connection(int cid, uint32_t wid, CGRect *base, CGAffineTransform *transform) {
+    resolveSlideGeometry();
+    if (!cid || !slideBounds || !slideMatrix) return false;
     // Bounds and transform are separate WindowServer reads. A move between them
     // can make a normal window appear translated by its entire parking distance.
     for (int attempt = 0; attempt < 3; ++attempt) {

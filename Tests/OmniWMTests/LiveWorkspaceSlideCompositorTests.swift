@@ -608,11 +608,15 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         try await exerciseBatchSlide(commit: false, parksOutgoingEarly: true)
     }
 
+    func testLargeBatchKeepsAnimatingWhileGeometryReadbackIsSuspended() async throws {
+        try await exerciseBatchSlide(commit: true, windowCount: 10, asyncGeometry: true)
+    }
+
     private enum OtherDisplay: Equatable { case beside, below }
 
     private func exerciseBatchSlide(commit: Bool, alreadyTranslatedIndex: Int? = nil, simulateHeightCap: Bool = false,
                                     delayCancelHide: Bool = false, otherDisplay: OtherDisplay? = nil,
-                                    parksOutgoingEarly: Bool = false) async throws {
+                                    parksOutgoingEarly: Bool = false, windowCount: Int = 3, asyncGeometry: Bool = false) async throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)
         let display = screen.frame
@@ -623,8 +627,9 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         }
         let y = simulateHeightCap ? screen.visibleFrame.maxY - 318 : display.midY - 160
         let frame = CGRect(x: display.midX - 90, y: y, width: 180, height: 320)
-        let panels = (0..<3).map { index in
-            NSPanel(contentRect: frame.offsetBy(dx: CGFloat(index) * 70, dy: 0),
+        let panels = (0..<windowCount).map { index in
+            let offset = index == 0 ? 0 : 1 + (index - 1) % 2
+            return NSPanel(contentRect: frame.offsetBy(dx: CGFloat(offset) * 70, dy: 0),
                     styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         }
         panels.forEach { $0.orderFrontRegardless() }
@@ -650,6 +655,19 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         var groups: [Set<UInt32>] = []
         var pending: [OmniWMDockTransform] = []
         var deferBatch = true
+        var rejectBatchFrame = false
+        var holdGeometry = asyncGeometry
+        var pendingGeometryReads = 0
+        let geometry: (UInt32) -> LiveWorkspaceSlide.BatchTransforms.Geometry? = { id in
+            guard let base = bases[id], let origin = origins[id] else { return nil }
+            return (base, CGAffineTransform(translationX: -origin.x, y: -origin.y))
+        }
+        func readGeometry(_ ids: Set<UInt32>) async -> [UInt32: LiveWorkspaceSlide.BatchTransforms.Geometry] {
+            pendingGeometryReads += 1
+            defer { pendingGeometryReads -= 1 }
+            while holdGeometry && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(1)) }
+            return ids.reduce(into: [:]) { samples, id in samples[id] = geometry(id) }
+        }
         func apply(_ transforms: [OmniWMDockTransform]) {
             for transform in transforms {
                 XCTAssertEqual(transform.scale, 1)
@@ -706,16 +724,14 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
                     moves[index].accepted = true
                 }
             }), batchTransforms: .init(available: { true }, enqueue: { transforms in
+                if rejectBatchFrame { return false }
                 groups.append(Set(transforms.map(\.window)))
                 if deferBatch { pending = transforms } else { apply(transforms) }
                 return true
             }, submit: { transforms in
                 apply(transforms)
                 return false // A lost reply must not prevent confirming a successful reset.
-            }, geometry: { id in
-                guard let base = bases[id], let origin = origins[id] else { return nil }
-                return (base, CGAffineTransform(translationX: -origin.x, y: -origin.y))
-            }), parksOutgoingDuringBatchSlide: parksOutgoingEarly,
+            }, geometry: geometry, readGeometry: asyncGeometry ? readGeometry : nil), parksOutgoingDuringBatchSlide: parksOutgoingEarly,
             displayFrames: displayFrames, readPhysicalWindows: { requested in
                 if heightCap != nil { readsAfterHeightCap += 1 }
                 return Dictionary(uniqueKeysWithValues: requested.compactMap { id in
@@ -746,7 +762,27 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         let source = CGVector(dx: 0, dy: 20)
         let destination = CGVector(dx: 0, dy: -30)
         XCTAssertTrue(slide.update(source: source, destination: destination))
-        XCTAssertEqual(groups, [movingIDs])
+        if asyncGeometry {
+            try await waitForSlideReadback { pendingGeometryReads == 1 }
+            rejectBatchFrame = true
+            XCTAssertTrue(slide.update(source: .init(dx: 0, dy: 12), destination: destination))
+            XCTAssertEqual(groups.count, 1)
+            rejectBatchFrame = false
+            XCTAssertTrue(slide.update(source: .init(dx: 0, dy: 16), destination: destination))
+            XCTAssertEqual(groups, Array(repeating: Set([ids[0]]), count: 2))
+            XCTAssertEqual(pendingGeometryReads, 1)
+            XCTAssertTrue(visible.isDisjoint(with: incomingIDs))
+            holdGeometry = false
+            var offset: CGFloat = 20
+            try await waitForSlideReadback {
+                if groups.last == movingIDs { return true }
+                XCTAssertTrue(slide.update(source: .init(dx: 0, dy: offset), destination: destination))
+                offset = offset == 20 ? 21 : 20
+                return false
+            }
+        } else {
+            XCTAssertEqual(groups, [movingIDs])
+        }
         XCTAssertEqual(Set(stagedMoves), incomingIDs)
         XCTAssertTrue(visible.isDisjoint(with: incomingIDs), "Do not reveal until WindowServer reports the translation")
         if incomingIDs.count == 2 {
@@ -757,6 +793,13 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
         apply(pending)
         deferBatch = false
         XCTAssertTrue(slide.update(source: source, destination: destination))
+        if asyncGeometry {
+            try await waitForSlideReadback {
+                if incomingIDs.isSubset(of: visible) { return true }
+                XCTAssertTrue(slide.update(source: source, destination: destination))
+                return false
+            }
+        }
         if delayCancelHide {
             XCTAssertTrue(queuedReveal)
             XCTAssertFalse(visible.contains(delayedID))
@@ -807,9 +850,20 @@ final class LiveWorkspaceSlideCompositorTests: XCTestCase {
             deferBatch = true
             XCTAssertEqual(slide.prepareBatchCommit(), LiveWorkspaceSlide.BatchCommitStatus.waiting)
             XCTAssertFalse(visible.contains(ids[0]))
+            let motionGroupCount = groups.count
+            try await waitForSlideReadback {
+                if groups.count > motionGroupCount { return true }
+                XCTAssertEqual(slide.prepareBatchCommit(), .waiting)
+                return false
+            }
             XCTAssertEqual(groups.last, movingIDs)
             apply(pending)
-            XCTAssertEqual(slide.prepareBatchCommit(), LiveWorkspaceSlide.BatchCommitStatus.ready)
+            var status = LiveWorkspaceSlide.BatchCommitStatus.waiting
+            try await waitForSlideReadback {
+                if status == .waiting { status = slide.prepareBatchCommit() }
+                return status != .waiting
+            }
+            XCTAssertEqual(status, .ready)
             XCTAssertTrue(slide.restore(keepingIncomingPlacement: true) { _ in XCTFail("Unexpected restore") }.isEmpty)
             XCTAssertEqual(Set(stagedMoves), incomingIDs)
             XCTAssertEqual(stagedMoves.count, incomingIDs.count)
