@@ -12,6 +12,7 @@ extension DwindleLayoutEngine {
         calculation: LayoutCalculation,
         output: inout [WindowToken: CGRect]
     ) {
+        if !calculation.settings.adaptiveSizing { node.adaptiveMeasure = nil }
         switch node.kind {
         case let .leaf(tile):
             applyLeafLayout(node: node, tile: tile, rect: rect, calculation: calculation, output: &output)
@@ -41,7 +42,10 @@ extension DwindleLayoutEngine {
             let firstMin = first.projectedMinSize
             let secondMin = second.projectedMinSize
 
-            let (r1, r2) = splitRect(
+            let (r1, r2) = calculation.settings.adaptiveSizing ? adaptiveRects(
+                node: node, first: first, second: second, rect: rect,
+                orientation: orientation, settings: calculation.settings
+            ) : splitRect(
                 rect,
                 orientation: orientation,
                 ratio: ratio,
@@ -77,14 +81,20 @@ extension DwindleLayoutEngine {
             return
         }
 
-        let target = calculation.frame(for: active, in: rect)
+        var target = calculation.frame(for: active, in: rect)
+        if calculation.settings.adaptiveSizing, !active.isFullscreen {
+            target = anchoredResizeFrame(target, for: active.token)
+        }
         node.cachedFrame = target
-        let content = contentFrame(
+        var content = contentFrame(
             for: tile,
             member: active,
             tileFrame: target,
             excludedTokens: calculation.excludedTokens
         )
+        if !calculation.settings.adaptiveSizing, !active.isFullscreen {
+            content = preferredContentFrame(content, for: active)
+        }
         node.cachedContentFrame = content
         output[active.token] = content
     }

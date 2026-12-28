@@ -73,6 +73,7 @@ struct NiriContainerLayoutContext {
 }
 
 struct NiriColumnLayoutPass {
+    var adaptiveSizing = false
     let context: NiriCalculationContext
     let viewport: NiriLayoutViewport
     let activeIndex: Int

@@ -69,7 +69,8 @@ extension MouseEventHandler {
         wsId: WorkspaceDescriptor.ID,
         at location: CGPoint,
         source: MouseInputState.InteractionSource,
-        handleEdges: ResizeEdge? = nil
+        handleEdges: ResizeEdge? = nil,
+        centersOnWindow: Bool = false
     ) -> Bool {
         guard let controller,
               let monitor = controller.workspaceManager.monitor(for: wsId),
@@ -91,7 +92,8 @@ extension MouseEventHandler {
             startLocation: location,
             in: wsId,
             orientation: orientation,
-            viewOffset: currentViewOffset
+            viewOffset: currentViewOffset,
+            centersOnWindow: centersOnWindow
         ) else { return false }
 
         state.isResizing = true
@@ -130,7 +132,8 @@ extension MouseEventHandler {
         wsId: WorkspaceDescriptor.ID,
         at location: CGPoint,
         edgePolicy: DwindleResizeEdgePolicy = .exact,
-        source: MouseInputState.InteractionSource
+        source: MouseInputState.InteractionSource,
+        centeredHandle: ResizeEdge? = nil
     ) -> Bool {
         guard let controller,
               let monitor = controller.workspaceManager.monitor(for: wsId),
@@ -142,13 +145,14 @@ extension MouseEventHandler {
         let innerGap = controller.resolvedDwindleSettings(for: monitor).innerGap
         guard engine.interactiveResizeBegin(
                   token: token,
-                  edges: resizeEdges(for: location, in: frame),
+                  edges: centeredHandle ?? resizeEdges(for: location, in: frame),
                   startLocation: location,
                   in: wsId,
                   innerGap: innerGap,
-                  edgePolicy: edgePolicy
+                  edgePolicy: edgePolicy,
+                  centeredPointerDrag: centeredHandle != nil
               ),
-              let edges = engine.interactiveResize?.edges
+              let edges = centeredHandle ?? engine.interactiveResize?.edges
         else {
             return false
         }

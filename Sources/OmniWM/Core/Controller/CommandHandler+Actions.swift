@@ -275,6 +275,8 @@ extension CommandHandler {
             controller.niriLayoutHandler.setWindowPrimarySpan(change)
         case let .setWindowSecondarySpan(change):
             controller.niriLayoutHandler.setWindowSecondarySpan(change)
+        case .resetFocusedWindowSize:
+            return resetFocusedWindowSize(controller: controller)
         case .balanceSizes:
             layoutHandler(as: LayoutSizable.self)?.balanceSizes()
         case let .setVisibleContainers(count):
@@ -287,6 +289,23 @@ extension CommandHandler {
             stepLayoutHistory(undo: false, controller: controller)
         }
         return .executed
+    }
+
+    private func resetFocusedWindowSize(controller: WMController) -> ExternalCommandResult {
+        let manager = controller.workspaceManager
+        guard let token = manager.nativeManagedFocusToken,
+              let entry = manager.entry(for: token), entry.mode == .tiling,
+              entry.workspaceId == controller.activeWorkspace()?.id, controller.isManagedWindowDisplayable(entry)
+        else { return .noChange }
+        let changed: Bool
+        switch manager.activeLayoutKind(for: entry.workspaceId) {
+        case .niri:
+            guard let handle = manager.handle(for: token) else { return .noChange }
+            changed = controller.niriLayoutHandler.resetWindowSize(target: .window(handle))
+        case .dwindle, .tabbed:
+            changed = controller.dwindleLayoutHandler.resetWindowSize(token, in: entry.workspaceId)
+        }
+        return changed ? .executed : .noChange
     }
 
     private func stepLayoutHistory(undo: Bool, controller: WMController) {

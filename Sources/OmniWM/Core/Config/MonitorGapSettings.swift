@@ -10,6 +10,8 @@ struct MonitorGapSettings: MonitorSettingsType {
     var monitorDisplayUUID: String?
     var monitorDisplayId: CGDirectDisplayID?
 
+    /// nil uses automatic sizing on large desktops.
+    var adaptiveSizing: Bool?
     var innerGap: Double?
     var outerGapLeft: Double?
     var outerGapRight: Double?
@@ -18,7 +20,7 @@ struct MonitorGapSettings: MonitorSettingsType {
     var fullscreenUsesOuterGaps: Bool?
 
     var hasOverrides: Bool {
-        innerGap != nil || outerGapLeft != nil || outerGapRight != nil ||
+        adaptiveSizing != nil || innerGap != nil || outerGapLeft != nil || outerGapRight != nil ||
             outerGapTop != nil || outerGapBottom != nil || fullscreenUsesOuterGaps != nil
     }
 
@@ -48,7 +50,7 @@ struct MonitorGapSettings: MonitorSettingsType {
 
     private enum CodingKeys: String, CodingKey {
         case id, monitorName, monitorDisplayUUID, monitorDisplayId
-        case innerGap, outerGapLeft, outerGapRight, outerGapTop, outerGapBottom, fullscreenUsesOuterGaps
+        case adaptiveSizing, innerGap, outerGapLeft, outerGapRight, outerGapTop, outerGapBottom, fullscreenUsesOuterGaps
     }
 
     init(from decoder: Decoder) throws {
@@ -57,6 +59,7 @@ struct MonitorGapSettings: MonitorSettingsType {
         monitorName = try container.decode(String.self, forKey: .monitorName)
         monitorDisplayUUID = try DisplayUUID.decode(from: container, forKey: .monitorDisplayUUID)
         monitorDisplayId = try container.decodeIfPresent(CGDirectDisplayID.self, forKey: .monitorDisplayId)
+        adaptiveSizing = try container.decodeIfPresent(Bool.self, forKey: .adaptiveSizing)
         innerGap = try container.decodeIfPresent(Double.self, forKey: .innerGap)
         outerGapLeft = try container.decodeIfPresent(Double.self, forKey: .outerGapLeft)
         outerGapRight = try container.decodeIfPresent(Double.self, forKey: .outerGapRight)
@@ -76,6 +79,7 @@ struct MonitorGapSettings: MonitorSettingsType {
             uuidKey: .monitorDisplayUUID,
             displayIdKey: .monitorDisplayId
         )
+        try container.encodeIfPresent(adaptiveSizing, forKey: .adaptiveSizing)
         try container.encodeIfPresent(innerGap, forKey: .innerGap)
         try container.encodeIfPresent(outerGapLeft, forKey: .outerGapLeft)
         try container.encodeIfPresent(outerGapRight, forKey: .outerGapRight)

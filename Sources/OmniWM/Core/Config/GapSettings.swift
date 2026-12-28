@@ -79,6 +79,10 @@ final class GapSettings {
         MonitorSettingsStore.remove(for: monitor, from: &monitorOverrides)
     }
 
+    func adaptiveSizing(for monitor: Monitor) -> Bool {
+        AdaptiveSizing.enabled(width: monitor.frame.width, override: settings(for: monitor)?.adaptiveSizing)
+    }
+
     func resolved(for monitor: Monitor) -> ResolvedGapSettings {
         let override = settings(for: monitor)
         return ResolvedGapSettings(

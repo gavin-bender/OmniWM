@@ -54,12 +54,21 @@ extension NiriLayoutHandler {
         let keepsSizes = controller.settings.niri.keepSizesOnSettingsChange
         controller.workspaceManager.withEngineMutationScope {
             for monitor in controller.workspaceManager.monitors {
-                let resolved = controller.settings.niri.resolved(for: monitor)
+                var resolved = controller.settings.niri.resolved(for: monitor)
+                if controller.settings.gaps.adaptiveSizing(for: monitor) {
+                    resolved.adaptiveSizing = true
+                    resolved.alwaysCenterSingleColumn = true
+                    resolved.fitsVisibleContainerCount = false
+                    resolved.singleWindowFit = AdaptiveSizing.singleWindow(
+                        resolved.singleWindowFit,
+                        explicit: controller.settings.niri.settings(for: monitor)?.singleWindowFit != nil
+                    )
+                }
                 let previous = engine.effectiveSettings(for: monitor.id)
                 if rebalanceChangedSpans, previous.defaultContainerPrimarySpan != resolved.defaultContainerPrimarySpan {
                     changedSpanMonitors.append(monitor.id)
                 }
-                if keepsSizes,
+                if keepsSizes, previous.adaptiveSizing == resolved.adaptiveSizing,
                    previous.visibleContainerCount != resolved.visibleContainerCount
                    || previous.fitsVisibleContainerCount != resolved.fitsVisibleContainerCount
                 {

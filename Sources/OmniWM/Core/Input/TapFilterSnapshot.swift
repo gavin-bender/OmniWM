@@ -28,6 +28,7 @@ struct TapFilterSnapshot: Sendable {
     var ownsRightResizePress = false
     var capturesNativeResizeBaseline = false
     var niriResizeFrames: [CGDirectDisplayID: [CGRect]] = [:]
+    var dwindleResizeFrames: [CGDirectDisplayID: [CGRect]] = [:]
     var suppressNativeSpaceSwitchGestures = false
     var claimedOtherButtonMask: UInt32 = 0
     var scrollModifier: CGEventFlags = []

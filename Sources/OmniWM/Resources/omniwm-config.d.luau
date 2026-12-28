@@ -367,6 +367,7 @@ export type OmniWMSettings = {
         useGlobalGaps: boolean?,
     } }?,
     monitorGapOverrides: { {
+        adaptiveSizing: boolean?,
         fullscreenUsesOuterGaps: boolean?,
         id: string,
         innerGap: number?,

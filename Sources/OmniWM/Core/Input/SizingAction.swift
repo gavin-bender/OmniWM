@@ -21,6 +21,7 @@ enum SizingAction: Equatable, Hashable {
     case setContainerPrimarySpan(NiriSizeChange)
     case setWindowPrimarySpan(NiriSizeChange)
     case setWindowSecondarySpan(NiriSizeChange)
+    case resetFocusedWindowSize
     case balanceSizes
     case setVisibleContainers(Int)
     case setCenterFocusedColumn(CenterFocusedColumn)
@@ -37,6 +38,7 @@ extension SizingAction {
         case .cycleWindowPrimarySpanBackward: "Cycle Window Primary Span Backward"
         case .cycleWindowSecondarySpanForward: "Cycle Window Secondary Span Forward"
         case .cycleWindowSecondarySpanBackward: "Cycle Window Secondary Span Backward"
+        case .resetFocusedWindowSize: "Reset Focused Window Size"
         case .balanceSizes: "Balance Sizes"
         case let .setVisibleContainers(count): Self.visibleContainersTitle(count)
         case let .setCenterFocusedColumn(mode): Self.centerFocusedColumnTitle(mode)
@@ -88,6 +90,7 @@ extension SizingAction {
              .cycleWindowPrimarySpanBackward,
              .cycleWindowSecondarySpanForward,
              .cycleWindowSecondarySpanBackward,
+             .resetFocusedWindowSize,
              .balanceSizes,
              .setVisibleContainers,
              .setCenterFocusedColumn,
@@ -117,6 +120,7 @@ extension SizingAction {
              .setContainerPrimarySpan,
              .setWindowPrimarySpan,
              .setWindowSecondarySpan,
+             .resetFocusedWindowSize,
              .balanceSizes,
              .setVisibleContainers,
              .setCenterFocusedColumn,
@@ -131,6 +135,7 @@ extension SizingAction {
         case .resizeContainerPrimarySpan,
              .resizeWindowPrimarySpan,
              .resizeWindowSecondarySpan,
+             .resetFocusedWindowSize,
              .undo,
              .redo:
             nil
@@ -175,6 +180,7 @@ extension SizingAction {
         switch self {
         case .cycleSizeForward,
              .cycleSizeBackward,
+             .resetFocusedWindowSize,
              .balanceSizes,
              .setVisibleContainers,
              .setCenterFocusedColumn,

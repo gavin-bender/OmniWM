@@ -35,7 +35,9 @@ extension DwindleLayoutEngine {
                     steps: steps,
                     memberIndex: memberIndex,
                     isActiveMember: member.token == tile.activeToken,
-                    tabbedFrame: tile.freeFrame
+                    tabbedFrame: tile.freeFrame,
+                    requestedWidth: tile.freeFrame == nil ? member.requestedWidth : tile.requestedTabbedSize?.width,
+                    requestedHeight: tile.freeFrame == nil ? member.requestedHeight : tile.requestedTabbedSize?.height
                 )
             }
         }
@@ -194,6 +196,17 @@ extension DwindleLayoutEngine {
         tile.freeFrame = first.placement.tabbedFrame
         for member in members.dropFirst() {
             tile.insertAfterActive(DwindleTileMember(token: member.token, isFullscreen: false))
+        }
+        if tile.freeFrame != nil {
+            if let width = first.placement.requestedWidth, let height = first.placement.requestedHeight {
+                tile.requestedTabbedSize = CGSize(width: width, height: height)
+            }
+        } else {
+            for member in members {
+                tile.setPreferredSize(
+                    for: member.token, width: member.placement.requestedWidth, height: member.placement.requestedHeight
+                )
+            }
         }
         let activeToken = members.first(where: \.placement.isActiveMember)?.token ?? first.token
         tile.activate(activeToken)

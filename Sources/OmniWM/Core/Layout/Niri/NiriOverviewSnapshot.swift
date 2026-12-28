@@ -70,10 +70,9 @@ extension NiriLayoutEngine {
                 )
                 return overviewColumn(
                     column,
-                    placement: NiriContainerPlacement(
-                        canonicalRect: rect,
-                        renderedRect: rect,
-                        secondarySpanOverride: nil
+                    placement: columnPlacement(
+                        column, canonical: rect, rendered: rect, context: context,
+                        adaptive: effectiveSettings(in: workspaceId).adaptiveSizing
                     ),
                     context: context, viewPosition: viewportPosition
                 )

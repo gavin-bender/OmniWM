@@ -29,7 +29,7 @@ On the starting display, Niri makes room as you drag. Pause over a column to sta
 
 ## Resize a window
 
-Drag a tiled window's edge or corner to resize it. Niri and Dwindle adjust the layout while you drag, and the change finishes when you release. Hold `Option` during an edge drag to resize around the center. Trackpad and keyboard resizing also update the real windows directly.
+In Niri and Dwindle, drag a tiled window’s edge or corner to resize it from the center. Hold `Option` and drag inside a tiled window to do the same from anywhere in it. If the pointer is over empty desktop space, Option-drag resizes the focused tile on that display. An explicitly configured mouse move gesture takes precedence if it uses the same modifier.
 
 To resize from inside a tile, choose **Right-Drag Resize Modifier** under **Settings → Mouse & Trackpad → Mouse & Focus**. Hold that modifier and right-drag inside the tile. Where you start the drag chooses the corner, and keyboard focus stays where it was. In Dwindle, the gesture uses the opposite edge if the chosen one has no movable split. Choose **Off** to disable the gesture.
 

@@ -31,7 +31,7 @@ extension DwindleLayoutEngine {
 
         let edgeGap: CGFloat = switch measurement {
         case .gappedFrames: settings.innerGap
-        case .structuralRects: 0
+        case .structuralRects: state.adaptiveBounds == nil ? 0 : settings.innerGap
         }
         var bestCandidate: DwindleNavigationCandidate?
 
@@ -126,7 +126,10 @@ extension DwindleLayoutEngine {
         projection: DwindleTreeProjection,
         measurement: DwindleNeighborMeasurement
     ) -> CGRect {
-        switch measurement {
+        if position.node.adaptiveMeasure != nil, let placed = position.node.cachedFrame {
+            return placed
+        }
+        return switch measurement {
         case .gappedFrames:
             DwindleGapCalculator.applyGaps(
                 nodeRect: position.rect,

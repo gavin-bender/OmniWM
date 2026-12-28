@@ -164,19 +164,20 @@ extension NiriLayoutEngine {
         startLocation: CGPoint,
         in workspaceId: WorkspaceDescriptor.ID,
         orientation: Monitor.Orientation,
-        viewOffset: CGFloat? = nil
+        viewOffset: CGFloat? = nil,
+        centersOnWindow: Bool = false
     ) -> Bool {
         guard let target = interactiveResizeTarget(windowId: windowId, in: workspaceId) else { return false }
         beginInteractiveResize(
             target: target, edges: edges, startLocation: startLocation,
-            orientation: orientation, viewOffset: viewOffset
+            orientation: orientation, viewOffset: viewOffset, centersOnWindow: centersOnWindow
         )
         return true
     }
 
     func beginInteractiveResize(
         target: borrowing InteractiveResizeTarget, edges: ResizeEdge, startLocation: CGPoint,
-        orientation: Monitor.Orientation, viewOffset: CGFloat?
+        orientation: Monitor.Orientation, viewOffset: CGFloat?, centersOnWindow: Bool = false
     ) {
         let workspaceId = target.workspaceId
         let columnIndex = target.columnIndex
@@ -188,12 +189,16 @@ extension NiriLayoutEngine {
             column: column,
             edges: edges,
             workspaceId: workspaceId,
-            orientation: orientation
+            orientation: orientation, centersOnWindow: centersOnWindow
         )
         let isLeadingPrimaryEdge = switch orientation {
         case .horizontal: edges.contains(.left)
         case .vertical: edges.contains(.bottom)
         }
+        let frame = windowNode.renderedFrame ?? windowNode.frame
+        let secondaryCenter = centersOnWindow && baseline.window != nil
+            ? frame.map { orientation == .horizontal ? $0.midY : $0.midX }
+            : nil
         interactiveResize = InteractiveResize(
             windowId: windowNode.id,
             workspaceId: workspaceId,
@@ -203,7 +208,9 @@ extension NiriLayoutEngine {
             startMouseLocation: startLocation,
             columnIndex: columnIndex,
             orientation: orientation,
-            originalViewOffset: isLeadingPrimaryEdge ? viewOffset : nil
+            originalViewOffset: isLeadingPrimaryEdge || centersOnWindow ? viewOffset : nil,
+            centersOnWindow: centersOnWindow,
+            secondaryCenter: secondaryCenter
         )
 
         NiriLayoutTrace.record(
@@ -215,7 +222,7 @@ extension NiriLayoutEngine {
 
     private func interactiveResizeBaseline(
         _ windowNode: NiriWindow, column: NiriContainer, edges: ResizeEdge,
-        workspaceId: WorkspaceDescriptor.ID, orientation: Monitor.Orientation
+        workspaceId: WorkspaceDescriptor.ID, orientation: Monitor.Orientation, centersOnWindow: Bool
     ) -> (containerSpan: CGFloat?, window: InteractiveResize.WindowBaseline?) {
         let originalContainerSpan: CGFloat?
         let originalWindowBaseline: InteractiveResize.WindowBaseline?
@@ -224,12 +231,19 @@ extension NiriLayoutEngine {
             originalContainerSpan = edges.hasHorizontal
                 ? interactiveResizeStartWidth(for: column, window: windowNode, workspaceId: workspaceId)
                 : nil
-            originalWindowBaseline = edges.hasVertical ? .weight(windowNode.size) : nil
+            if edges.hasVertical, centersOnWindow || effectiveSettings(in: workspaceId).adaptiveSizing,
+               let height = windowNode.renderedFrame?.height ?? windowNode.frame?.height {
+                originalWindowBaseline = .fixedPixels(height)
+            } else {
+                originalWindowBaseline = edges.hasVertical ? .weight(windowNode.size) : nil
+            }
         case .vertical:
             originalContainerSpan = edges.hasVertical
                 ? interactiveResizeStartHeight(for: column, window: windowNode, workspaceId: workspaceId)
                 : nil
-            if edges.hasHorizontal,
+            if edges.hasHorizontal, centersOnWindow, let frame = windowNode.renderedFrame ?? windowNode.frame {
+                originalWindowBaseline = .fixedPixels(frame.width)
+            } else if edges.hasHorizontal,
                let singleWindowContext = singleWindowLayoutContext(
                    in: workspaceId,
                    excluding: projectionExclusions(in: workspaceId)
@@ -267,10 +281,15 @@ extension NiriLayoutEngine {
             return false
         }
 
+        let multiplier: CGFloat = resize.centersOnWindow ? 2 : 1
         let delta = CGPoint(
-            x: currentLocation.x - resize.startMouseLocation.x,
-            y: currentLocation.y - resize.startMouseLocation.y
+            x: multiplier * (currentLocation.x - resize.startMouseLocation.x),
+            y: multiplier * (currentLocation.y - resize.startMouseLocation.y)
         )
+        if resize.centersOnWindow {
+            guard delta != .zero || resize.hasMoved else { return false }
+            interactiveResize?.hasMoved = true
+        }
 
         let context = ResizeUpdateContext(resize: resize, delta: delta, monitorFrame: monitorFrame, gaps: gaps)
         switch resize.orientation {

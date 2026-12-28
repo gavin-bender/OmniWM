@@ -98,7 +98,7 @@ extension DwindleLayoutEngine {
         _ = tile.activate(token)
         let member = tile.remove(at: memberIndex)
         state.leafByToken.removeValue(forKey: token)
-        let newTile = DwindleTile(token: member.token, fullscreen: member.isFullscreen)
+        let newTile = DwindleTile(members: [member], activeIndex: 0)
         if state.tabbedMembers != nil, let frame = tile.freeFrame ?? leaf.cachedContentFrame {
             // Give the new group a distinct position even when the original filled the display.
             let edge: CGRectEdge = switch direction {

@@ -10,6 +10,7 @@ final class DwindleWorkspaceState {
     var leafByToken: [WindowToken: DwindleNode] = [:]
     var excludedTokens: Set<WindowToken> = []
     var tabbedMembers: Set<WindowToken>?
+    var adaptiveBounds: CGRect?
     var tileCount = 0
     var selectedNodeId: DwindleNodeId?
     var preselection: Direction?

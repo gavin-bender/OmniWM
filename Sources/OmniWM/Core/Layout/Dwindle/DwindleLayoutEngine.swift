@@ -16,6 +16,7 @@ final class DwindleLayoutEngine {
             if member.isFullscreen {
                 return fullscreenArea
             }
+            if settings.adaptiveSizing { return rect }
             return DwindleGapCalculator.applyGaps(
                 nodeRect: rect,
                 tilingArea: tilingArea,

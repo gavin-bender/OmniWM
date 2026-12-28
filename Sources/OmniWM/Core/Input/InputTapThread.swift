@@ -402,10 +402,13 @@ extension InputTapThread {
         scriptGeometryWindowID: UInt32 = 0,
         captureWindowFrames: () -> [WindowToken: CGRect]
     ) -> Bool {
-        if modifiers.isDisjoint(with: MouseEventHandler.relevantModifierFlags),
-           snapshot.niriResizeFrames.values.contains(where: { frames in
-               frames.contains { !ResizeConfiguration.handleEdges(at: location, in: $0).isEmpty }
-           }),
+        let isEdgePress = [snapshot.niriResizeFrames, snapshot.dwindleResizeFrames].contains { displays in
+            displays.values.contains { frames in
+                frames.contains { !ResizeConfiguration.handleEdges(at: location, in: $0).isEmpty }
+            }
+        }
+        if MouseEventHandler.modifierFlagsMatch(modifiers, required: .maskAlternate)
+            || modifiers.isDisjoint(with: MouseEventHandler.relevantModifierFlags) && isEdgePress,
            evaluateAuthoritativeTapOnMain(
                type: .leftMouseDown, location: location, modifiers: modifiers, buttonNumber: 0, scrollPayload: nil,
                clickCount: clickCount

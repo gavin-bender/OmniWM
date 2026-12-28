@@ -26,10 +26,11 @@ extension LayoutRefreshController {
     func publishAcceptedLayoutSurfaces(_ plan: WorkspaceLayoutPlan, controller: WMController) {
         if plan.isActiveWorkspace {
             let display = plan.monitor.displayId
-            let frames = controller.workspaceManager.activeLayoutKind(for: plan.workspaceId) == .niri
-                ? plan.diff.frameChanges.map(\.frame) : []
+            let layout = controller.workspaceManager.activeLayoutKind(for: plan.workspaceId)
+            let frames = plan.diff.frameChanges.map(\.frame)
             controller.mouseEventHandler.inputTapThread.updateFilterSnapshot {
-                $0.niriResizeFrames[display] = frames
+                $0.niriResizeFrames[display] = layout == .niri ? frames : []
+                $0.dwindleResizeFrames[display] = layout == .dwindle ? frames : []
             }
         }
         controller.surfaceReconciler.applyAcceptedNativeFullscreenSlots(

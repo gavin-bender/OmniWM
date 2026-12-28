@@ -46,9 +46,13 @@ extension DwindleLayoutEngine {
         focusedToken: WindowToken?,
         bootstrapScreen: CGRect? = nil,
         bootstrapBorderSafeFillScreen: CGRect? = nil,
-        bootstrapFullscreenScreen: CGRect? = nil
+        bootstrapFullscreenScreen: CGRect? = nil,
+        fallbackPlacements: [WindowToken: PersistedDwindlePlacement] = [:]
     ) -> Set<WindowToken> {
         assertSanctionedMutation()
+        if let bootstrapScreen {
+            ensureState(for: workspaceId).adaptiveBounds = settings.adaptiveSizing ? bootstrapScreen : nil
+        }
         let existingWindows: Set<WindowToken> = existingState(for: workspaceId).map { Set($0.leafByToken.keys) } ?? []
         let newWindows = Set(tokens)
 
@@ -83,7 +87,16 @@ extension DwindleLayoutEngine {
 
         for token in toAdd {
             let newNode = addWindow(token: token, to: workspaceId, activeWindowFrame: activeFrame)
-            if shouldBootstrapIncrementally, let bootstrapScreen {
+            // Saved paths can conflict when windows return in batches. A new
+            // window's preferred size is still valid outside its old branch.
+            if let placement = fallbackPlacements[token], placement.tabbedFrame == nil,
+               placement.requestedWidth != nil || placement.requestedHeight != nil,
+               let state = existingState(for: workspaceId), state.tabbedMembers == nil {
+                state.leafByToken[token]?.tile?.setPreferredSize(
+                    for: token, width: placement.requestedWidth, height: placement.requestedHeight
+                )
+            }
+            if shouldBootstrapIncrementally || (settings.adaptiveSizing && toAdd.count > 1), let bootstrapScreen {
                 let frames = calculateLayout(
                     for: workspaceId,
                     screen: bootstrapScreen,

@@ -121,10 +121,12 @@ struct PersistedDwindleSplitStep: Codable, Equatable, Sendable {
 }
 
 struct PersistedDwindlePlacement: Codable, Equatable, Sendable {
-    let steps: [PersistedDwindleSplitStep]
+    var steps: [PersistedDwindleSplitStep]
     let memberIndex: Int
     let isActiveMember: Bool
     var tabbedFrame: CGRect? = nil
+    var requestedWidth: CGFloat?
+    var requestedHeight: CGFloat?
 
     func preservingPrunedSteps(of stored: PersistedDwindlePlacement?) -> PersistedDwindlePlacement {
         guard let stored, (tabbedFrame == nil) == (stored.tabbedFrame == nil), steps.count < stored.steps.count else { return self }
@@ -133,7 +135,9 @@ struct PersistedDwindlePlacement: Codable, Equatable, Sendable {
             guard let index = remaining.firstIndex(of: step) else { return self }
             remaining = remaining[(index + 1)...]
         }
-        return PersistedDwindlePlacement(steps: stored.steps, memberIndex: memberIndex, isActiveMember: isActiveMember, tabbedFrame: tabbedFrame)
+        var result = self
+        result.steps = stored.steps
+        return result
     }
 }
 

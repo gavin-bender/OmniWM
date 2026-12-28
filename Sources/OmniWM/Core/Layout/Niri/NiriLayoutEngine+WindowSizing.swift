@@ -191,6 +191,32 @@ extension NiriLayoutEngine {
         )
     }
 
+    func resetWindowSize(
+        _ window: NiriWindow, in workspaceId: WorkspaceDescriptor.ID, orientation: Monitor.Orientation
+    ) -> Bool {
+        assertSanctionedMutation()
+        guard !isExcludedFromProjection(window.token, in: workspaceId), window.sizingMode != .fullscreen,
+              let column = findColumn(containing: window, in: workspaceId) else { return false }
+
+        let normal = initialContainerSizingState(in: workspaceId)
+        let targets = column.isTabbed ? projectedWindows(in: column, workspaceId: workspaceId) : [window]
+        let hasSecondaryOverride = targets.contains {
+            orientation == .horizontal ? $0.height != .auto(weight: 1) || $0.savedHeight != nil
+                : $0.windowWidth != .auto(weight: 1)
+        }
+        let workspace = ensureState(for: workspaceId)
+        guard containerSizingState(for: column) != normal || hasSecondaryOverride || window.sizingMode == .maximized
+                || workspace.shrinkToFitColumnIds.contains(column.id) else { return false }
+
+        _ = releaseShrinkToFit(column, in: workspace)
+        column.fittedWidth = nil
+        column.fittedHeight = nil
+        applyContainerSizingState(normal, to: column)
+        resetWindowSecondarySpan(window, in: workspaceId, orientation: orientation)
+        window.sizingMode = .normal
+        return true
+    }
+
     func resetWindowSecondarySpan(
         _ window: NiriWindow,
         in workspaceId: WorkspaceDescriptor.ID,

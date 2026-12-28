@@ -244,7 +244,11 @@ extension NiriLayoutEngine {
             secondarySpanOverride: placement.secondarySpanOverride
         )
 
-        var pos = containerFrames.secondaryStart(gap: secondaryGap)
+        let start = containerFrames.secondaryStart(gap: secondaryGap)
+        var pos = start + centeredResizeStackOffset(
+            windows: windows, spans: resolvedSpans, frames: layoutFrames,
+            start: start, gap: secondaryGap, isTabbed: isTabbed
+        )
 
         let windowSpan = windows.span
         for i in windowSpan.indices {
@@ -277,6 +281,25 @@ extension NiriLayoutEngine {
                 pos += span + secondaryGap
             }
         }
+    }
+
+    private func centeredResizeStackOffset(
+        windows: [NiriWindow], spans: [NiriAxisSolver.Output], frames: NiriLayoutFrames,
+        start: CGFloat, gap: CGFloat, isTabbed: Bool
+    ) -> CGFloat {
+        guard let resize = interactiveResize, let center = resize.secondaryCenter,
+              let index = windows.firstIndex(where: { $0.id == resize.windowId }) else { return 0 }
+        let offsets = isTabbed ? 0 : spans[..<index].reduce(0) { $0 + $1.value + gap }
+        let span = isTabbed ? (spans.map(\.value).max() ?? 0)
+            : spans.reduce(0) { $0 + $1.value } + gap * CGFloat(windows.count - 1)
+        let target = center - (start + offsets + spans[index].value / 2)
+        let workingFrame = frames.viewFrame
+        let low = (frames.orientation == .horizontal ? workingFrame.minY : workingFrame.minX) + gap
+        let high = (frames.orientation == .horizontal ? workingFrame.maxY : workingFrame.maxX) - gap
+        let lowerBound = low - start
+        let upperBound = high - start - span
+        guard lowerBound <= upperBound else { return 0 }
+        return target.clamped(to: lowerBound ... upperBound)
     }
 
     func resolveWindowSpans(

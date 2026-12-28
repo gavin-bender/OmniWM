@@ -44,6 +44,7 @@ extension WMController {
     }
 
     func updateMonitorGapSettings() {
+        niriLayoutHandler.refreshResolvedMonitorSettings()
         workspaceManager.invalidateNiriCachedPrimarySpans()
         workspaceManager.invalidateAllLayouts()
         layoutRefreshController.requestRelayout(reason: .monitorSettingsChanged)

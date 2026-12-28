@@ -66,6 +66,22 @@ extension DwindleLayoutHandler {
         controller.publishManagedFullscreenChange()
     }
 
+    func resetWindowSize(_ token: WindowToken, in workspaceId: WorkspaceDescriptor.ID) -> Bool {
+        guard let controller, let monitor = controller.workspaceManager.monitor(for: workspaceId) else { return false }
+        let screen = controller.layoutRefreshController.buildMonitorSnapshot(
+            for: monitor, workspaceId: workspaceId
+        ).visibleFrame
+        var changed = false
+        withDwindleContext(in: workspaceId, recordingHistory: true) { engine, wsId in
+            changed = engine.resetPreferredSize(for: token, in: wsId, tabbedScreen: screen)
+            if changed { recordLayoutOperation(.windowSizeChanged(token: token), in: wsId) }
+        }
+        if changed {
+            controller.layoutRefreshController.requestLayoutCommandRelayout(affectedWorkspaceIds: [workspaceId])
+        }
+        return changed
+    }
+
     func cycleSize(forward: Bool) {
         guard let controller else { return }
         withDwindleContext(recordingHistory: true) { engine, wsId in

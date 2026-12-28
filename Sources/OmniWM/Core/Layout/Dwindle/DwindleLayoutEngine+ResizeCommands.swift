@@ -19,7 +19,7 @@ extension DwindleLayoutEngine {
 
         var current = selected
         while let parent = current.parent {
-            guard case let .split(orientation, ratio) = parent.kind else {
+            guard let orientation = parent.splitOrientation, let ratio = parent.resizeRatio else {
                 current = parent
                 continue
             }
@@ -37,7 +37,7 @@ extension DwindleLayoutEngine {
                     excludedTokens: state.excludedTokens
                 )
                 guard clampedRatio != ratio else { return false }
-                parent.kind = .split(orientation: orientation, ratio: clampedRatio)
+                setUserSplit(parent, orientation: orientation, ratio: clampedRatio)
                 return true
             }
 
@@ -76,7 +76,7 @@ extension DwindleLayoutEngine {
         }
 
         guard let split = preferred ?? fallback,
-              case let .split(orientation, ratio) = split.kind
+              let orientation = split.splitOrientation, let ratio = split.resizeRatio
         else { return false }
 
         let grows = direction == .right || direction == .up
@@ -88,7 +88,7 @@ extension DwindleLayoutEngine {
         )
         let movesTowardDirection = grows ? clampedRatio > ratio : clampedRatio < ratio
         guard movesTowardDirection else { return false }
-        split.kind = .split(orientation: orientation, ratio: clampedRatio)
+        setUserSplit(split, orientation: orientation, ratio: clampedRatio)
         return true
     }
 
@@ -101,7 +101,7 @@ extension DwindleLayoutEngine {
 
         var current = selected
         while let parent = current.parent {
-            guard case let .split(orientation, ratio) = parent.kind else {
+            guard let orientation = parent.splitOrientation, let ratio = parent.resizeRatio else {
                 current = parent
                 continue
             }
@@ -118,16 +118,41 @@ extension DwindleLayoutEngine {
                 excludedTokens: state.excludedTokens
             )
             guard clampedRatio != ratio else { return false }
-            parent.kind = .split(orientation: orientation, ratio: clampedRatio)
+            setUserSplit(parent, orientation: orientation, ratio: clampedRatio)
             return true
         }
         return false
+    }
+
+    func resetPreferredSize(
+        for token: WindowToken, in workspaceId: WorkspaceDescriptor.ID, tabbedScreen: CGRect
+    ) -> Bool {
+        assertSanctionedMutation()
+        guard let state = existingState(for: workspaceId), !state.excludedTokens.contains(token),
+              let tile = state.leafByToken[token]?.tile, let member = tile.member(for: token),
+              !member.isFullscreen, interactiveResize == nil, interactiveMove == nil else { return false }
+        if state.tabbedMembers != nil {
+            return resetTabbedSize(for: token, tile: tile, screen: tabbedScreen)
+        }
+        guard member.requestedWidth != nil || member.requestedHeight != nil else { return false }
+        tile.setPreferredSize(for: token, width: nil, height: nil)
+        return true
     }
 
     @discardableResult
     func balanceSizes(in workspaceId: WorkspaceDescriptor.ID) -> Bool {
         assertSanctionedMutation()
         guard let state = existingState(for: workspaceId) else { return false }
+        if state.tabbedMembers == nil {
+            var changed = false
+            for leaf in state.root.collectAllLeaves() {
+                guard let tile = leaf.tile, let member = visibleMember(in: tile, excluding: state.excludedTokens),
+                      member.requestedWidth != nil || member.requestedHeight != nil else { continue }
+                tile.setPreferredSize(for: member.token, width: nil, height: nil)
+                changed = true
+            }
+            return changed
+        }
         return balanceSizesRecursive(state.root, excludedTokens: state.excludedTokens)
     }
 
@@ -185,7 +210,8 @@ extension DwindleLayoutEngine {
         guard let state = existingState(for: workspaceId),
               let selected = selectedNode(in: workspaceId),
               let ancestor = firstVisibleSplitAncestor(from: selected, excluding: state.excludedTokens),
-              case let .split(orientation, currentRatio) = ancestor.split.kind else { return false }
+              let orientation = ancestor.split.splitOrientation,
+              let currentRatio = ancestor.split.resizeRatio else { return false }
 
         let presets = DwindleSettings.splitRatioPresets
         let isFirst = ancestor.child.isFirstChild(of: ancestor.split)
@@ -200,7 +226,7 @@ extension DwindleLayoutEngine {
             excludedTokens: state.excludedTokens
         )
         guard newRatio != currentRatio else { return false }
-        ancestor.split.kind = .split(orientation: orientation, ratio: newRatio)
+        setUserSplit(ancestor.split, orientation: orientation, ratio: newRatio)
         return true
     }
 }

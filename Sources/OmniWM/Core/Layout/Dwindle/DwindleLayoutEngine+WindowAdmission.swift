@@ -35,12 +35,14 @@ extension DwindleLayoutEngine {
             targetNode = state.root.descendToFirstLeaf()
         }
 
+        let placement = state.preselection == nil
+            ? adaptiveInsertion(in: state, near: targetNode, token: token) : nil
         let newLeaf = splitLeaf(
-            targetNode,
+            placement?.0 ?? targetNode,
             newWindow: token,
             state: state,
             activeWindowFrame: activeWindowFrame,
-            preselectedDirection: state.preselection
+            preselectedDirection: state.preselection ?? placement?.1
         )
         state.preselection = nil
 

@@ -108,7 +108,31 @@ extension NiriLayoutEngine {
         case .vertical:
             context.container.hasManualSingleWindowHeightOverride
         }
+        if context.adaptiveSizing, context.fit.mode == .custom {
+            let window = context.window
+            var size = context.fit.frame(in: workingFrame).size
+            if orientation == .horizontal {
+                if hasManualPrimaryOverride || context.container.width.isFixed {
+                    size.width = context.container.resolvedHorizontalSize(in: workingFrame, primaryGap: gaps.horizontal).width
+                }
+                if case let .fixed(height) = window.height { size.height = height }
+            } else {
+                if hasManualPrimaryOverride || context.container.height.isFixed {
+                    size.height = context.container.currentHeightForSizing(workingAreaHeight: workingFrame.height, gaps: gaps.vertical)
+                }
+                if case let .fixed(width) = window.windowWidth { size.width = width }
+            }
+            size.width = window.constraints.clampWidth(min(workingFrame.width, size.width))
+            size.height = window.constraints.clampHeight(min(workingFrame.height, size.height))
+            return centeredSingleWindowRect(in: workingFrame, size: size, scale: scale)
+        }
+        let manualHeight: CGFloat? = if orientation == .horizontal, case let .fixed(height) = context.window.height {
+            min(workingFrame.height, context.window.constraints.clampHeight(height))
+        } else {
+            nil
+        }
         let hasManualSecondaryOverride = orientation == .vertical && context.window.windowWidth != .default
+            || manualHeight != nil
         guard hasManualPrimaryOverride || hasManualSecondaryOverride else {
             let baseFrame = context.fit.usesFullscreenLayoutFrame
                 ? borderSafeFillFrame ?? fullscreenLayoutFrame ?? workingFrame
@@ -120,7 +144,10 @@ extension NiriLayoutEngine {
         let boundedSize: CGSize
         switch orientation {
         case .horizontal:
-            boundedSize = context.container.resolvedHorizontalSize(in: workingFrame, primaryGap: gaps.horizontal)
+            let width = hasManualPrimaryOverride
+                ? context.container.resolvedHorizontalSize(in: workingFrame, primaryGap: gaps.horizontal).width
+                : context.fit.frame(in: workingFrame).width
+            boundedSize = CGSize(width: width, height: manualHeight ?? workingFrame.height)
         case .vertical:
             let windowWidth = resolvedSingleWindowWidth(
                 for: context,

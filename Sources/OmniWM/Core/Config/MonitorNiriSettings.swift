@@ -174,8 +174,9 @@ struct ResolvedNiriSettings: Equatable {
     let visibleContainerCount: Int
     let defaultContainerPrimarySpan: Double?
     var centerFocusedColumn: CenterFocusedColumn
-    let alwaysCenterSingleColumn: Bool
-    let singleWindowFit: SingleWindowFit
+    var adaptiveSizing = false
+    var alwaysCenterSingleColumn: Bool
+    var singleWindowFit: SingleWindowFit
     let infiniteLoop: Bool
     var edgeOverscroll: NiriEdgeOverscroll = .disabled
     var edgePeekShare: CGFloat?

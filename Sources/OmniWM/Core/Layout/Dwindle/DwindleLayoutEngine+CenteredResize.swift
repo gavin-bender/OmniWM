@@ -235,7 +235,7 @@ extension DwindleLayoutEngine {
         innerGap: CGFloat,
         excludedTokens: borrowing Set<WindowToken>
     ) -> CGFloat? {
-        guard case let .split(orientation, ratio) = split.kind,
+        guard let orientation = split.splitOrientation, let ratio = split.resizeRatio,
               let rect = split.cachedFrame,
               let minimums = centeredMinimums(for: split, innerGap: innerGap, excludedTokens: excludedTokens)
         else { return nil }
@@ -294,8 +294,8 @@ extension DwindleLayoutEngine {
             else if node.id == horizontalSingle?.splitId { change = horizontalSingle }
             else if node.id == verticalSingle?.splitId { change = verticalSingle }
             else { change = nil }
-            if let change, node.splitRatio != change.ratio {
-                node.kind = .split(orientation: change.orientation, ratio: change.ratio)
+            if let change, node.resizeRatio != change.ratio {
+                setUserSplit(node, orientation: change.orientation, ratio: change.ratio)
                 changed = true
             }
             ancestor = node.parent
@@ -471,7 +471,7 @@ extension DwindleLayoutEngine {
                   of: parent, projection: projection, excludedTokens: excludedTokens, segment: &segment
               )
         else { return nil }
-        guard case let .split(parentOrientation, ratio) = parent.kind,
+        guard let parentOrientation = parent.splitOrientation, let ratio = parent.resizeRatio,
               parentOrientation == projection.orientation,
               splitHasTwoVisibleBranches(parent, excluding: excludedTokens)
         else { return parentExtent }

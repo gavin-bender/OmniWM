@@ -72,9 +72,9 @@ extension DwindleLayoutEngine {
             for: split,
             innerGap: innerGap,
             excludedTokens: excludedTokens,
-            bounds: settings.resizeRatioRange(from: referenceRatio ?? split.splitRatio ?? settings.defaultSplitRatio)
+            bounds: settings.resizeRatioRange(from: referenceRatio ?? split.resizeRatio ?? settings.defaultSplitRatio)
         ) else {
-            return split.splitRatio ?? settings.clampedRatio(ratio)
+            return split.resizeRatio ?? settings.clampedRatio(ratio)
         }
         return min(max(ratio, range.lowerBound), range.upperBound)
     }

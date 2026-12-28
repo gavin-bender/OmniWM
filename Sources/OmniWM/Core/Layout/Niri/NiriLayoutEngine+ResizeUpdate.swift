@@ -28,6 +28,14 @@ extension NiriLayoutEngine {
         let delta = context.delta
         let monitorFrame = context.monitorFrame
         let gaps = context.gaps
+        if resize.edges.hasVertical, case let .fixedPixels(height)? = resize.originalWindowBaseline {
+            let dy = resize.edges.contains(.bottom) ? -delta.y : delta.y
+            column.applyWindowHeight(
+                windowNode, projectedWindows: projectedWindows(in: column, workspaceId: resize.workspaceId),
+                pixels: height + dy, availableSpan: monitorFrame.height, gaps: gaps.vertical
+            )
+            return true
+        }
         var changed = false
         if resize.edges.hasVertical,
            case let .weight(originalHeight)? = resize.originalWindowBaseline
@@ -148,9 +156,18 @@ extension NiriLayoutEngine {
         guard span != currentSpan else { return false }
         beginManualPrimarySpanResize(column, in: resize.workspaceId, orientation: resize.orientation)
         applyPrimarySpanResize(span, to: column, orientation: resize.orientation)
-        if leadingEdge, let originalOffset = resize.originalViewOffset {
+        if let originalOffset = resize.originalViewOffset {
+            let displacement = span - originalSpan
             viewportState { state in
-                state.jumpOffset(to: originalOffset + span - originalSpan)
+                // The viewport is relative to the selected column. Resizing an
+                // earlier column also moves the selection's layout position.
+                let shift: CGFloat
+                if resize.centersOnWindow {
+                    shift = (state.activeColumnIndex > resize.columnIndex ? -1 : 1) * displacement / 2
+                } else {
+                    shift = displacement
+                }
+                state.jumpOffset(to: originalOffset + shift)
             }
         }
         return true

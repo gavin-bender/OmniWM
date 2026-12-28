@@ -5,6 +5,21 @@ import AppKit
 import Foundation
 
 extension MouseEventHandler {
+    // AppKit also accepts presses just outside a window. Keep this hit area
+    // separate from ordinary focus and leave ambiguous gaps to the event tap.
+    func adaptiveResizeHandle(at location: CGPoint, in strip: PressedStrip) -> WindowToken? {
+        guard strip.layoutKind == .dwindle, let controller, let engine = controller.dwindleEngine,
+              engine.existingState(for: strip.workspaceId)?.adaptiveBounds != nil
+        else { return nil }
+        let frames = engine.presentedFrames(in: strip.workspaceId, at: controller.animationClock.now())
+        var match: WindowToken?
+        for (token, frame) in frames where Self.isNativeResizePress(at: location, in: frame) {
+            guard match == nil else { return nil }
+            match = token
+        }
+        return match
+    }
+
     func captureNativeResizeStart(
         for token: WindowToken?, at location: CGPoint,
         windowServerFramesAtMouseDown: [WindowToken: CGRect]?
@@ -73,6 +88,7 @@ extension MouseEventHandler {
             updateNativeDwindleResize(&drag, entry: entry, observedFrame: observedFrame, renderOnChange: false)
             guard wasResizing || drag.dwindleResizeWorkspaceId != nil else { return false }
             if let workspaceId = drag.dwindleResizeWorkspaceId {
+                controller.dwindleEngine?.commitFreeResize()
                 controller.layoutRefreshController.renderDwindleInteractiveResize(for: workspaceId)
             }
             finishNativeDwindleResize(&drag)
@@ -396,6 +412,9 @@ extension MouseEventHandler {
             currentLocation: Self.nativeResizeLocation(combinedEdges, from: start, to: observedFrame),
             edges: edges
         ), renderOnChange {
+            // macOS already presents the dragged window. Only a shared divider needs
+            // live writes to other windows. Settle a free edge once on mouse-up.
+            guard engine.interactiveResize?.movesSharedDivider == true else { return }
             controller.layoutRefreshController.renderDwindleInteractiveResize(for: workspaceId)
         }
     }

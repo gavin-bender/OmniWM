@@ -144,6 +144,13 @@ extension ActionCatalog {
                 category: .layout,
                 binding: KeyBinding(keyCode: UInt32(kVK_ANSI_B), modifiers: UInt32(optionKey | shiftKey))
             ),
+            action(
+                id: "resetFocusedWindowSize",
+                command: .sizing(.resetFocusedWindowSize),
+                category: .layout,
+                binding: KeyBinding(keyCode: UInt32(kVK_ANSI_R), modifiers: UInt32(optionKey | cmdKey)),
+                keywords: ["reset size", "normal size", "default width", "default height"]
+            ),
             action(id: "moveToRoot", command: .dwindle(.moveToRoot), category: .layout, binding: .unassigned),
             action(id: "toggleSplit", command: .dwindle(.toggleSplit), category: .layout, binding: .unassigned),
             action(id: "swapSplit", command: .dwindle(.swapSplit), category: .layout, binding: .unassigned)

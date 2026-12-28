@@ -1066,6 +1066,247 @@ final class NativeResizeAdoptionTests: NiriInteractionTestCase {
         }
     }
 
+    func testOptionDragOverEmptyDesktopResizesTheFocusedTile() throws {
+        let screen = CGRect(x: 0, y: 0, width: 7680, height: 2160)
+        let fixture = try makeFixture(.dwindle, windowCount: 1, screen: screen, pid: 834_984)
+        let blocker = blockRefreshes(fixture)
+        defer { unblockRefreshes(fixture, blocker: blocker) }
+        let token = fixture.tokens[0]
+        let initial = try fixture.frame(token)
+        _ = fixture.manager.setManagedFocus(token, in: fixture.workspaceId)
+        let handler = fixture.handler
+        handler.tabWindowStackAtPoint = { _ in [] }
+        handler.pressedMouseButtonsProvider = { MouseEventHandler.MouseButton.left.pressedMask }
+        let press = CGPoint(x: initial.maxX + 100, y: initial.midY)
+        XCTAssertTrue(handler.receiveTapMouseDown(at: press, modifiers: .maskAlternate, authoritative: true))
+        let end = CGPoint(x: press.x + 75, y: press.y)
+        handler.dispatchQueuedMouseDragged(at: end, button: .left)
+        XCTAssertEqual(try fixture.frame(token), initial.insetBy(dx: -75, dy: 0))
+        handler.pressedMouseButtonsProvider = { 0 }
+        handler.receiveTapMouseUp(at: end)
+        XCTAssertEqual(try fixture.frame(token), initial.insetBy(dx: -75, dy: 0))
+    }
+
+    func testManagedEdgeAndOptionInteriorResizeFromCenter() throws {
+        let screen = CGRect(x: 0, y: 0, width: 7680, height: 2160)
+        for (index, layout) in [LayoutType.niri, .dwindle].enumerated() {
+            for (option, pid) in [(false, 834_980 + index), (true, 834_982 + index)] {
+                let fixture = try makeFixture(layout, windowCount: 1, screen: screen, pid: pid_t(pid))
+                let blocker = blockRefreshes(fixture)
+                defer { unblockRefreshes(fixture, blocker: blocker) }
+                let handler = fixture.handler
+                let token = fixture.tokens[0]
+                let frame = try fixture.frame(token)
+                handler.tabWindowStackAtPoint = { _ in [(token.windowId, frame)] }
+                handler.pressedMouseButtonsProvider = { MouseEventHandler.MouseButton.left.pressedMask }
+                let previous = MouseEventHandler._instance
+                MouseEventHandler._instance = handler
+                defer { MouseEventHandler._instance = previous }
+                var snapshot = handler.inputTapThread.filterSnapshot
+                snapshot.niriResizeFrames[fixture.monitor.displayId] = layout == .niri ? [frame] : []
+                snapshot.dwindleResizeFrames[fixture.monitor.displayId] = layout == .dwindle ? [frame] : []
+                let start = option ? frame.center : CGPoint(x: frame.maxX - 2, y: frame.midY)
+                XCTAssertTrue(handler.inputTapThread.evaluateLeftMouseDown(
+                    at: start, modifiers: option ? .maskAlternate : [], timestamp: 0, snapshot: snapshot
+                ) {
+                    XCTFail("The tap should take ownership before the app can resize the window")
+                    return [:]
+                })
+                let end = CGPoint(x: start.x - 90, y: start.y - (option ? 60 : 0))
+                handler.dispatchQueuedMouseDragged(at: end, button: .left)
+                let live = try fixture.frame(token)
+                XCTAssertEqual(live.minX, frame.minX + 90, accuracy: 1)
+                XCTAssertEqual(live.maxX, frame.maxX - 90, accuracy: 1)
+                XCTAssertEqual(live.height, frame.height - (option ? 120 : 0), accuracy: 1)
+                XCTAssertEqual(live.midY, frame.midY, accuracy: 1)
+                handler.pressedMouseButtonsProvider = { 0 }
+                handler.receiveTapMouseUp(at: end)
+                XCTAssertEqual(try fixture.frame(token).size, live.size)
+                XCTAssertFalse(handler.state.isResizing)
+                XCTAssertTrue(try fixture.entry(token).mode == .tiling)
+            }
+        }
+    }
+
+    func testAdaptiveOptionDragKeepsBothAxesCenteredAndRemembersSize() throws {
+        let screen = CGRect(x: 0, y: 0, width: 7680, height: 2160)
+        for count in [1, 2] {
+            let fixture = try makeFixture(.dwindle, windowCount: count, screen: screen, pid: pid_t(834_993 + count))
+            let blocker = blockRefreshes(fixture)
+            defer { unblockRefreshes(fixture, blocker: blocker) }
+            let handler = fixture.handler
+            handler.state.moveTap = try XCTUnwrap(CFMachPortCreate(kCFAllocatorDefault, nil, nil, nil))
+            handler.pressedMouseButtonsProvider = { MouseEventHandler.MouseButton.left.pressedMask }
+            let token = fixture.tokens[0]
+            let start = try fixture.frame(token)
+            let initialFrames = try fixture.frames()
+            // In the two-window case the right edge faces the shared divider.
+            let press = CGPoint(x: start.maxX + 2, y: start.maxY + 2)
+            handler.nativeWindowFrameProvider = { _ in start }
+            XCTAssertFalse(handler.dispatchMouseDown(at: press, modifiers: .maskAlternate))
+            XCTAssertEqual(handler.state.nativeResizeStart?.token, token)
+
+            FrameEffectTraceContext.beginCapture(generation: 1)
+            FrameApplyTrace.shared.beginCapture()
+            defer {
+                FrameApplyTrace.shared.endCapture()
+                FrameEffectTraceContext.endCapture()
+            }
+            var observed = start
+            var pointer = press
+            for amount: CGFloat in [100, -80, 0, 160] {
+                observed = start.insetBy(dx: -amount, dy: -amount / 2)
+                pointer = CGPoint(x: press.x + amount, y: press.y + amount / 2)
+                handler.dispatchMouseDragged(at: pointer)
+                fixture.updateDrag(token, at: observed)
+                XCTAssertEqual(try fixture.frame(token), observed)
+                for neighbor in fixture.tokens.dropFirst() {
+                    XCTAssertEqual(try fixture.frame(neighbor), initialFrames[neighbor])
+                }
+                XCTAssertTrue(fixture.tokens.allSatisfy { frameDecisions(for: $0).isEmpty })
+            }
+            handler.pressedMouseButtonsProvider = { 0 }
+            handler.receiveTapMouseUp(at: pointer)
+            let settled = try fixture.frame(token)
+            XCTAssertEqual(settled.size, observed.size)
+            XCTAssertEqual(settled.midY, start.midY, accuracy: 1)
+            if count == 1 { XCTAssertEqual(settled.midX, start.midX, accuracy: 1) }
+            XCTAssertEqual(try fixture.entry(token).mode, .tiling)
+            XCTAssertNil(fixture.controller.dwindleEngine?.interactiveResize)
+            let saved = fixture.controller.dwindleEngine?.persistedPlacements(in: fixture.workspaceId)[token]
+            XCTAssertEqual(saved?.requestedWidth, observed.width)
+            XCTAssertEqual(saved?.requestedHeight, observed.height)
+        }
+    }
+
+    func testAdaptiveNativeCornerDoesNotWriteOrRecenterUntilMouseUp() throws {
+        let screen = CGRect(x: 0, y: 0, width: 7680, height: 2160)
+        let fixture = try makeFixture(.dwindle, screen: screen, pid: 834_990)
+        let blocker = blockRefreshes(fixture)
+        defer { unblockRefreshes(fixture, blocker: blocker) }
+        let (left, right) = (fixture.tokens[0], fixture.tokens[1])
+        let start = try fixture.frame(left)
+        let neighbor = try fixture.frame(right)
+        XCTAssertEqual(start.size, AdaptiveSizing.preferred)
+        let press = CGPoint(x: start.minX + 1, y: start.minY + 1)
+        try fixture.beginDrag(left, at: press, draggedTo: CGPoint(x: press.x - 12, y: press.y - 8))
+        FrameEffectTraceContext.beginCapture(generation: 1)
+        FrameApplyTrace.shared.beginCapture()
+        defer {
+            FrameApplyTrace.shared.endCapture()
+            FrameEffectTraceContext.endCapture()
+        }
+        var observed = start
+        for amount: CGFloat in [12, 230, 230, 100, 825] {
+            observed = grown(start, left: amount, bottom: min(amount, 420))
+            fixture.updateDrag(left, at: observed)
+            XCTAssertEqual(try fixture.frame(left), observed)
+            XCTAssertEqual(try fixture.frame(right), neighbor)
+            XCTAssertTrue(frameDecisions(for: left).isEmpty)
+            XCTAssertTrue(frameDecisions(for: right).isEmpty)
+        }
+        fixture.handler.dispatchMouseUp(at: CGPoint(x: observed.minX + 1, y: observed.minY + 1))
+        let settled = try fixture.frame(left)
+        let other = try fixture.frame(right)
+        XCTAssertEqual(settled.size, observed.size)
+        XCTAssertEqual(other.size, neighbor.size)
+        XCTAssertEqual(settled.midY, start.midY, accuracy: 1)
+        XCTAssertEqual(settled.union(other).midX, start.union(neighbor).midX, accuracy: 1)
+        XCTAssertEqual(frameDecisions(for: left).count, 1, FrameApplyTrace.shared.dump())
+        XCTAssertEqual(frameDecisions(for: right).count, 1, FrameApplyTrace.shared.dump())
+        XCTAssertEqual(try fixture.entry(left).mode, .tiling)
+        XCTAssertNil(fixture.controller.dwindleEngine?.interactiveResize)
+    }
+
+    func testQueuedAdaptiveResizeWaitsForDragAndMatchingEdge() throws {
+        let screen = CGRect(x: 0, y: 0, width: 7680, height: 2160)
+        let fixture = try makeFixture(.dwindle, screen: screen, pid: 834_992)
+        let blocker = blockRefreshes(fixture)
+        defer { unblockRefreshes(fixture, blocker: blocker) }
+        let handler = fixture.handler
+        handler.state.moveTap = try XCTUnwrap(CFMachPortCreate(kCFAllocatorDefault, nil, nil, nil))
+        handler.pressedMouseButtonsProvider = { MouseEventHandler.MouseButton.left.pressedMask }
+        let token = fixture.tokens[0]
+        let start = try fixture.frame(token)
+        let press = CGPoint(x: start.midX, y: start.maxY + 2)
+        let release = CGPoint(x: press.x, y: press.y + 180)
+        let intake = fixture.controller.eventIntake
+        intake.open(sink: fixture.controller.eventInterpreter)
+        defer { intake.close() }
+        MouseEventHandler._instance = handler
+        handler.syncTapFilterSnapshot()
+        let tap = handler.inputTapThread
+        tap.evaluateLeftMouseDown(at: press, modifiers: [], timestamp: 10, snapshot: tap.filterSnapshot) {
+            [token: ScreenCoordinateSpace.toWindowServer(rect: start)]
+        }
+        intake.drainNow()
+        XCTAssertEqual(handler.state.nativeResizeStart?.token, token)
+        fixture.updateDrag(token, at: grown(start, right: 60))
+        XCTAssertNil(handler.state.nativeTitleBarDrag)
+        handler.dispatchMouseDragged(at: release)
+        XCTAssertNil(handler.state.nativeTitleBarDrag)
+        let observed = grown(start, top: 180)
+        fixture.updateDrag(token, at: observed)
+        XCTAssertEqual(fixture.controller.dwindleEngine?.interactiveResize?.token, token)
+        XCTAssertEqual(try fixture.frame(token), observed)
+        handler.pressedMouseButtonsProvider = { 0 }
+        handler.receiveTapMouseUp(at: release)
+        XCTAssertEqual(try fixture.frame(token).size, observed.size)
+        XCTAssertEqual(try fixture.frame(token).midY, start.midY, accuracy: 1)
+    }
+
+    func testAdaptiveOutsideEdgeWithoutAnnotatedTargetKeepsWindowTiled() throws {
+        let screen = CGRect(x: 0, y: 0, width: 7680, height: 2160)
+        let fixture = try makeFixture(.dwindle, screen: screen, pid: 834_991)
+        let blocker = blockRefreshes(fixture)
+        defer { unblockRefreshes(fixture, blocker: blocker) }
+        let handler = fixture.handler
+        handler.state.moveTap = try XCTUnwrap(CFMachPortCreate(kCFAllocatorDefault, nil, nil, nil))
+        handler.pressedMouseButtonsProvider = { MouseEventHandler.MouseButton.left.pressedMask }
+        let token = fixture.tokens[0]
+        let start = try fixture.frame(token)
+        let neighbor = try fixture.frame(fixture.tokens[1])
+        let press = CGPoint(x: start.minX - 3, y: start.midY)
+        let release = CGPoint(x: press.x - 300, y: press.y)
+        handler.nativeWindowFrameProvider = { _ in start }
+        XCTAssertFalse(handler.dispatchMouseDown(at: press, modifiers: []))
+        XCTAssertEqual(handler.state.nativeResizeStart?.token, token)
+        handler.dispatchMouseDragged(at: release)
+        let observed = grown(start, left: 300)
+        fixture.updateDrag(token, at: observed)
+        XCTAssertEqual(fixture.controller.dwindleEngine?.interactiveResize?.token, token)
+        XCTAssertFalse(try XCTUnwrap(handler.state.nativeTitleBarDrag).dwindleLiveDrag)
+        XCTAssertEqual(try fixture.frame(token), observed)
+        XCTAssertEqual(try fixture.frame(fixture.tokens[1]), neighbor)
+
+        let decision = WindowDecision(
+            disposition: .floating, source: .heuristic, layoutDecisionKind: .fallbackLayout,
+            workspaceName: nil, ruleEffects: .none, admissionHints: .none, ruleProvenance: .none,
+            heuristicReasons: [.accessoryWithoutClose], deferredReason: nil
+        )
+        let entry = try fixture.entry(token)
+        var now = ContinuousClock.now
+        fixture.controller.floatDemotionTracker.now = { now }
+        for _ in 0 ..< 3 {
+            XCTAssertEqual(fixture.controller.trackedModePreservingAutomaticFallbackState(
+                decision: decision, existingEntry: entry, context: .automatic
+            ), .tiling)
+            now = now.advanced(by: .seconds(1))
+        }
+        XCTAssertEqual(fixture.controller.trackedModePreservingAutomaticFallbackState(
+            decision: decision, existingEntry: entry, context: .explicitRuleApply
+        ), .floating)
+
+        handler.dispatchMouseUp(at: release)
+        XCTAssertNil(fixture.controller.dwindleEngine?.interactiveResize)
+        XCTAssertFalse(fixture.controller.axManager.isNativeTitleBarDragActive(for: token))
+        XCTAssertEqual(try fixture.entry(token).mode, .tiling)
+        let settled = try fixture.frame(token)
+        XCTAssertEqual(settled.size, observed.size)
+        let group = try settled.union(fixture.frame(fixture.tokens[1]))
+        XCTAssertEqual(group.midX, start.union(neighbor).midX, accuracy: 1)
+    }
+
     func testDwindleNativeResizeWritesOnlyNeighborsBeforeMouseUp() throws {
         let fixture = try makeFixture(.dwindle, pid: 834_081)
         let blocker = blockRefreshes(fixture)
@@ -5049,6 +5290,7 @@ final class NativeResizeAdoptionTests: NiriInteractionTestCase {
         stacked: Bool = false,
         portrait: Bool = false,
         windowCount: Int = 2,
+        screen: CGRect? = nil,
         pid: pid_t
     ) throws -> Fixture {
         let controller = WindowAdmissionTestSupport.controller(prefix: "NativeResizeAdoptionTests")
@@ -5059,7 +5301,7 @@ final class NativeResizeAdoptionTests: NiriInteractionTestCase {
             controller.surfaceReconciler.cleanup()
             controller.axManager.cleanup()
         }
-        let frame = portrait ? CGRect(x: 0, y: 0, width: 900, height: 1600) : workingFrame
+        let frame = screen ?? (portrait ? CGRect(x: 0, y: 0, width: 900, height: 1600) : workingFrame)
         let monitor = Monitor(
             id: .init(displayId: 83_401),
             displayId: 83_401,

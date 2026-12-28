@@ -124,7 +124,15 @@ extension DwindleLayoutEngine {
         focused: WindowToken? = nil
     ) -> DwindleLayoutSnapshot? {
         assertSanctionedMutation()
-        let state = ensureState(for: workspaceId)
+        _ = ensureState(for: workspaceId)
+        return existingLayoutSnapshot(in: workspaceId, focused: focused)
+    }
+
+    func existingLayoutSnapshot(
+        in workspaceId: WorkspaceDescriptor.ID,
+        focused: WindowToken? = nil
+    ) -> DwindleLayoutSnapshot? {
+        guard let state = existingState(for: workspaceId) else { return nil }
         let selected = selectedNode(in: workspaceId)?.windowToken
         var snapshot = DwindleLayoutSnapshot(
             selected: selected, focused: focused ?? selected, preselection: state.preselection

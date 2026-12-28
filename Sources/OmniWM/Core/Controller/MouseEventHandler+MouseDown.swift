@@ -36,7 +36,8 @@ extension MouseEventHandler {
         button: MouseButton,
         windowIdUnderPointer: Int?,
         windowServerFramesAtMouseDown: [WindowToken: CGRect]?,
-        strip: PressedStrip? = nil
+        strip: PressedStrip? = nil,
+        authoritative: Bool = false
     ) -> Bool {
         guard let controller else { return false }
         guard canHandleManagedMouseInteraction(controller: controller) else { return false }
@@ -54,6 +55,12 @@ extension MouseEventHandler {
         guard !state.isMoving, !state.isResizing else { return false }
 
         guard var strip = strip ?? pressedStrip(at: location) else { return false }
+        if authoritative, button == .left {
+            if beginCenteredMouseResize(at: location, modifiers: modifiers, in: strip) { return true }
+            // The tap will queue any unclaimed Option press with the frame from
+            // WindowServer at mouse-down. Avoid adopting against a later frame.
+            if Self.modifierFlagsMatch(modifiers, required: .maskAlternate) { return false }
+        }
         let nativeDwindleResize = keepsNativeDwindleResizePress(
             at: location, modifiers: modifiers, button: button, in: &strip, windowId: windowIdUnderPointer
         )
@@ -102,6 +109,90 @@ extension MouseEventHandler {
         return false
     }
 
+    private func beginCenteredMouseResize(
+        at location: CGPoint, modifiers: CGEventFlags, in strip: PressedStrip
+    ) -> Bool {
+        let option = Self.modifierFlagsMatch(modifiers, required: .maskAlternate)
+        guard option || modifiers.isDisjoint(with: Self.relevantModifierFlags),
+              strip.layoutKind != .tabbed, let controller else { return false }
+        let workspace = strip.workspaceId
+        let manager = controller.workspaceManager
+        guard manager.monitor(for: workspace)?.visibleFrame.contains(location) == true,
+              !hasPendingNativeFullscreenTransition(at: location),
+              !isPointerDisplayShowingFullscreenSpace(at: location) else { return false }
+        let border = tabWindowBorderId()
+        let front = tabWindowStackAtPoint(location).first { $0.id != border }
+        let target: (WindowToken, CGRect)?
+        if let front, let entry = manager.entry(forWindowId: front.id) {
+            target = (entry.token, front.frame)
+        } else if front == nil {
+            target = centeredResizeTargetBesideWindow(at: location, in: strip)
+                ?? (option ? centeredResizeFocusedTarget(in: strip) : nil)
+        } else {
+            return false
+        }
+
+        guard let (token, frame) = target, let entry = manager.entry(for: token),
+              entry.workspaceId == workspace, entry.mode == .tiling, entry.layoutReason == .standard,
+              controller.isManagedWindowDisplayable(entry),
+              manager.cachedConstraints(for: token)?.isFixed != true else { return false }
+        let handle = ResizeConfiguration.handleEdges(at: location, in: frame)
+        let edges = option && handle.isEmpty ? ResizeConfiguration.interiorEdges(at: location, in: frame) : handle
+        guard !edges.isEmpty else { return false }
+
+        let source = MouseInputState.InteractionSource.mouse(.left)
+        let started: Bool
+        switch strip.layoutKind {
+        case .niri:
+            guard let engine = controller.niriEngine,
+                  let window = engine.findNode(for: token, in: workspace) else { return false }
+            started = beginNiriResize(
+                window: window, engine: engine, wsId: workspace, at: location, source: source,
+                handleEdges: edges, centersOnWindow: true
+            )
+        case .dwindle:
+            guard let engine = controller.dwindleEngine else { return false }
+            started = beginDwindleResize(
+                token: token, engine: engine, wsId: workspace, at: location, source: source,
+                centeredHandle: edges
+            )
+        case .tabbed:
+            return false
+        }
+        if started { controller.axEventHandler.noteMouseFocusIntent(token: token) }
+        return started
+    }
+
+    private func centeredResizeTargetBesideWindow(
+        at location: CGPoint, in strip: PressedStrip
+    ) -> (WindowToken, CGRect)? {
+        if strip.layoutKind == .niri { return nearbyNiriHandle(at: location, in: strip.workspaceId) }
+        guard let controller, let engine = controller.dwindleEngine else { return nil }
+        let frames = engine.presentedFrames(in: strip.workspaceId, at: controller.animationClock.now())
+        let hits = frames.filter { !ResizeConfiguration.handleEdges(at: location, in: $0.value).isEmpty }
+        guard hits.count == 1, let (token, frame) = hits.first else { return nil }
+        let inside = CGPoint(
+            x: location.x.clamped(to: frame.minX + 1 ... max(frame.minX + 1, frame.maxX - 1)),
+            y: location.y.clamped(to: frame.minY + 1 ... max(frame.minY + 1, frame.maxY - 1))
+        )
+        return frontTiledWindow(at: inside, in: strip.workspaceId)?.0 == token ? (token, frame) : nil
+    }
+
+    private func centeredResizeFocusedTarget(in strip: PressedStrip) -> (WindowToken, CGRect)? {
+        guard let controller,
+              let token = controller.workspaceManager.lastFocusedToken(in: strip.workspaceId) else { return nil }
+        let frame: CGRect?
+        if strip.layoutKind == .dwindle {
+            frame = controller.dwindleEngine?.presentedFrame(
+                for: token, in: strip.workspaceId, at: controller.animationClock.now()
+            )
+        } else {
+            let window = controller.niriEngine?.findNode(for: token, in: strip.workspaceId)
+            frame = window?.renderedFrame ?? window?.frame
+        }
+        return frame.map { (token, $0) }
+    }
+
     private func keepsNativeDwindleResizePress(
         at location: CGPoint, modifiers: CGEventFlags, button: MouseButton,
         in strip: inout PressedStrip, windowId: Int?
@@ -109,7 +200,8 @@ extension MouseEventHandler {
         guard button == .left, Self.modifierFlagsMatch(modifiers, required: .maskAlternate),
               strip.layoutKind == .dwindle, let controller, let engine = controller.dwindleEngine else { return false }
         let now = controller.animationClock.now()
-        guard let token = engine.hitTestFocusableWindow(point: location, in: strip.workspaceId, at: now),
+        guard let token = engine.hitTestFocusableWindow(point: location, in: strip.workspaceId, at: now)
+            ?? adaptiveResizeHandle(at: location, in: strip),
               windowId == nil || windowId == token.windowId,
               let frame = engine.presentedFrame(for: token, in: strip.workspaceId, at: now),
               Self.isNativeResizePress(at: location, in: frame)
@@ -135,8 +227,11 @@ extension MouseEventHandler {
         captureNativeCrossDisplayMove(
             for: focusIntentToken, pressLocation: location, windowServerFrames: windowServerFramesAtMouseDown
         )
+        let resizeToken = focusIntentToken ?? (windowIdUnderPointer == nil
+            ? adaptiveResizeHandle(at: location, in: strip)
+            : nil)
         captureNativeResizeStart(
-            for: focusIntentToken,
+            for: resizeToken,
             at: location,
             windowServerFramesAtMouseDown: windowServerFramesAtMouseDown
         )
@@ -145,7 +240,7 @@ extension MouseEventHandler {
         } else {
             controller.axEventHandler.noteUnmanagedPointerClick()
         }
-        state.nativeTitleBarDragFallbackToken = exactToken == nil ? focusIntentToken : nil
+        state.nativeTitleBarDragFallbackToken = exactToken == nil ? resizeToken : nil
         state.liveDragTracedDecline = nil
         MouseTrace.record(
             "title-bar press windowUnderPointer=\(windowIdUnderPointer.map(String.init) ?? "nil") "

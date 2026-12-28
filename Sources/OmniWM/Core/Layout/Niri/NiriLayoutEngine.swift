@@ -201,6 +201,7 @@ final class NiriLayoutEngine {
         let container: NiriContainer
         let window: NiriWindow
         let fit: SingleWindowFit
+        var adaptiveSizing = false
     }
 
     func singleWindowLayoutContext(
@@ -236,7 +237,8 @@ final class NiriLayoutEngine {
         return SingleWindowLayoutContext(
             container: column,
             window: window,
-            fit: fit
+            fit: fit,
+            adaptiveSizing: effectiveSettings(in: workspaceId).adaptiveSizing
         )
     }
 
@@ -460,14 +462,12 @@ extension NiriLayoutEngine {
             applyContainerSizingState(initialState, to: column)
             return
         }
-        let resolvedWidth = resolvedContainerResetPrimarySpan(in: workspaceId)
-        applyContainerSizingState(
-            initialContainerSizingState(
-                for: resolvedWidth.proportion,
-                presetWidthIndex: resolvedWidth.presetWidthIdx
-            ),
-            to: column
-        )
+        applyContainerSizingState(initialContainerSizingState(in: workspaceId), to: column)
+    }
+
+    func initialContainerSizingState(in workspaceId: WorkspaceDescriptor.ID) -> NiriContainerSizingState {
+        let resolved = resolvedContainerResetPrimarySpan(in: workspaceId)
+        return initialContainerSizingState(for: resolved.proportion, presetWidthIndex: resolved.presetWidthIdx)
     }
 
     func copyContainerSizingState(from sourceColumn: NiriContainer, to targetColumn: NiriContainer) {

@@ -11,10 +11,21 @@ typealias DwindleTileId = UUID
 struct DwindleTileMember: Equatable {
     var token: WindowToken
     var isFullscreen: Bool
+    var requestedWidth: CGFloat?
+    var requestedHeight: CGFloat?
 }
 
 final class DwindleTile {
-    var freeFrame: CGRect?
+    // A tab change must not lose the group's size while it is on a smaller display.
+    var requestedTabbedSize: CGSize?
+    var freeFrame: CGRect? {
+        didSet {
+            guard let old = oldValue, let frame = freeFrame, var request = requestedTabbedSize else { return }
+            if old.width != frame.width { request.width = frame.width }
+            if old.height != frame.height { request.height = frame.height }
+            requestedTabbedSize = request == frame.size ? nil : request
+        }
+    }
     var observedNativePlacement: (token: WindowToken, frame: CGRect)?
     let id: DwindleTileId
     private(set) var members: [DwindleTileMember]
@@ -51,11 +62,19 @@ final class DwindleTile {
     ) {
         for index in members.indices {
             let member = restored[range.lowerBound + index]
+            members[index].requestedWidth = member.requestedWidth
+            members[index].requestedHeight = member.requestedHeight
             if members[index].isFullscreen != member.isFullscreen {
                 members[index].isFullscreen = member.isFullscreen
             }
             if member.token == activeToken { activeIndex = index }
         }
+    }
+
+    func setPreferredSize(for token: WindowToken, width: CGFloat?, height: CGFloat?) {
+        guard let index = memberIndex(for: token) else { return }
+        members[index].requestedWidth = width
+        members[index].requestedHeight = height
     }
 
     var activeMember: DwindleTileMember {
@@ -261,6 +280,7 @@ final class DwindleNode {
     var cachedFrame: CGRect?
     var cachedContentFrame: CGRect?
 
+    var adaptiveMeasure: AdaptiveMeasure?
     var projectedVisibleLeafCount = 0
     var projectedMinSize = CGSize(width: 1, height: 1)
 
@@ -300,6 +320,9 @@ final class DwindleNode {
         if case let .split(orientation, _) = kind { return orientation }
         return nil
     }
+
+    /// Automatic fitting moves the visible divider without rewriting the saved split.
+    var resizeRatio: CGFloat? { adaptiveMeasure?.dividerRatio ?? splitRatio }
 
     var splitRatio: CGFloat? {
         if case let .split(_, ratio) = kind { return ratio }

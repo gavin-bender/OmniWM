@@ -184,7 +184,7 @@ extension NiriLayoutEngine {
         in workspaceId: WorkspaceDescriptor.ID,
         wasSingleWindow: Bool
     ) {
-        guard !wasSingleWindow,
+        guard !wasSingleWindow, !effectiveSettings(in: workspaceId).adaptiveSizing,
               let survivor = singleWindowLayoutContext(in: workspaceId)?.container else { return }
         survivor.hasManualSingleWindowWidthOverride = false
         survivor.hasManualSingleWindowHeightOverride = false

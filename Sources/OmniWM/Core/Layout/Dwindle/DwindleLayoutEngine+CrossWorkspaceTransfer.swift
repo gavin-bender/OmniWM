@@ -13,6 +13,12 @@ struct DwindleTransferredTile {
         self.excludedTokens = excludedTokens
     }
 
+    init(member: DwindleTileMember, excluded: Bool) {
+        var moved = member
+        moved.isFullscreen = false
+        self.init(tile: DwindleTile(members: [moved], activeIndex: 0), excludedTokens: excluded ? [member.token] : [])
+    }
+
     init(token: WindowToken, excluded: Bool = false) {
         self.init(tile: DwindleTile(token: token), excludedTokens: excluded ? [token] : [])
     }
@@ -50,7 +56,8 @@ extension DwindleLayoutEngine {
             return nil
         }
         guard wholeTile || tile.members.count == 1 else {
-            return DwindleTransferredTile(token: token, excluded: state.excludedTokens.contains(token))
+            guard let index = tile.memberIndex(for: token) else { return nil }
+            return DwindleTransferredTile(member: tile.members[index], excluded: state.excludedTokens.contains(token))
         }
         return DwindleTransferredTile(
             tile: tile,
@@ -73,7 +80,7 @@ extension DwindleLayoutEngine {
         seedMovementFramesFromPresentedLeaves(in: state)
         guard wholeTile || tile.members.count == 1 else {
             let detached = detachTransferredMember(token, at: memberIndex, in: tile, state: state)
-            return DwindleTransferredTile(token: detached.member.token, excluded: detached.excluded)
+            return DwindleTransferredTile(member: detached.member, excluded: detached.excluded)
         }
         return detachTransferredTile(leaf, tile: consume tile, token: token, in: workspaceId, state: state)
     }
@@ -232,13 +239,17 @@ extension DwindleLayoutEngine {
             }
             leaf.kind = .leaf(tile: incoming.tile)
         } else {
-            guard incoming.tile.members.count == 1 else { return nil }
+            guard incoming.tile.members.count == 1, let index = tile.memberIndex(for: partnerToken) else { return nil }
             let incomingToken = incoming.tile.activeToken
             let excluded = state.excludedTokens.remove(partnerToken) != nil
-            outgoing = DwindleTransferredTile(token: partnerToken, excluded: excluded)
+            outgoing = DwindleTransferredTile(member: tile.members[index], excluded: excluded)
             state.leafByToken.removeValue(forKey: partnerToken)
             state.pendingMovementFrameSeeds.removeValue(forKey: partnerToken)
             tile.rekey(from: partnerToken, to: incomingToken)
+            let incomingMember = incoming.tile.activeMember
+            tile.setPreferredSize(
+                for: incomingToken, width: incomingMember.requestedWidth, height: incomingMember.requestedHeight
+            )
         }
         for member in leaf.tile?.members ?? [] {
             state.leafByToken[member.token] = leaf

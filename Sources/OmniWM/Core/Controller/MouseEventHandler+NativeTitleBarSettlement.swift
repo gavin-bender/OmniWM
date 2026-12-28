@@ -100,6 +100,22 @@ extension MouseEventHandler {
         return true
     }
 
+    private func confirmsAdaptiveResize(
+        _ entry: WindowState, observed: CGRect, controller: WMController
+    ) -> Bool {
+        guard let start = state.nativeResizeStart, start.token == entry.token, start.wasDragged,
+              Self.isNativeResizePress(at: start.location, in: start.frame),
+              controller.workspaceManager.activeLayoutKind(for: entry.workspaceId) == .dwindle,
+              controller.dwindleEngine?.existingState(for: entry.workspaceId)?.adaptiveBounds != nil
+        else { return false }
+        let edges = Self.nativeResizeEdges(from: start.frame, to: observed, allowsCentred: true)
+        let inset = NiriLayoutEngine.doubleClickEdgeInset
+        return edges.contains(.left) && start.location.x < start.frame.minX + inset
+            || edges.contains(.right) && start.location.x >= start.frame.maxX - inset
+            || edges.contains(.bottom) && start.location.y < start.frame.minY + inset
+            || edges.contains(.top) && start.location.y >= start.frame.maxY - inset
+    }
+
     private func adoptNativeTitleBarFallback(_ entry: WindowState, controller: WMController) -> Bool {
         guard !controller.niriLayoutHandler.hasScrollAnimation(for: entry.workspaceId) else {
             return false
@@ -112,14 +128,18 @@ extension MouseEventHandler {
             && state.nativeResizeStart?.wasDragged == true
         let onNiriStrip = controller.isNiriStrip(entry.workspaceId)
         let keepsBaseline = hasResizeStart || onNiriStrip
-        if !released || state.moveTap != nil,
+        // A pointer over the desktop can lack an annotated target for the
+        // entire drag. A matching frame change on the pressed edge identifies it.
+        let waitsForTarget = state.moveTap != nil
+            && !confirmsAdaptiveResize(entry, observed: observedFrame, controller: controller)
+        if !released || waitsForTarget,
            state.nativeResizeStart?.token == entry.token,
-           state.nativeResizeStart?.wasDragged == false || state.moveTap != nil
+           state.nativeResizeStart?.wasDragged == false || waitsForTarget
         {
             state.nativeResizeStart?.hasDeferredFrameChange = true
             return true
         }
-        guard state.moveTap == nil else { return false }
+        guard !waitsForTarget else { return false }
         state.awaitsNativeTitleBarDragTarget = false
         state.nativeTitleBarDragFallbackToken = nil
         state.nativeTitleBarDragFallbackReleased = false

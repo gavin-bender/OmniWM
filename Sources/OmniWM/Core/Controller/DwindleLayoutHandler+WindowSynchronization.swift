@@ -19,20 +19,24 @@ extension DwindleLayoutHandler {
             previousTargetFrames: &previousTargetFrames
         )
         let windowTokens = snapshot.windows.map(\.token)
-        restoreInitialDwindlePlacementsIfNeeded(
+        let fallbackPlacements = restoreInitialDwindlePlacementsIfNeeded(
             windowTokens: windowTokens,
             engine: engine,
             workspaceId: snapshot.workspaceId
         )
         let isTabbed = controller?.workspaceManager.activeLayoutKind(for: snapshot.workspaceId) == .tabbed
         let previousSelection = engine.projectedActiveToken(in: snapshot.workspaceId)
+        for window in snapshot.windows {
+            engine.updateWindowConstraints(for: window.token, constraints: window.constraints)
+        }
         let removedTokens = engine.syncWindows(
             windowTokens,
             in: snapshot.workspaceId,
             focusedToken: snapshot.preferredFocusToken,
             bootstrapScreen: snapshot.monitor.workingFrame,
             bootstrapBorderSafeFillScreen: snapshot.monitor.borderSafeFillFrame,
-            bootstrapFullscreenScreen: snapshot.monitor.fullscreenLayoutFrame
+            bootstrapFullscreenScreen: snapshot.monitor.fullscreenLayoutFrame,
+            fallbackPlacements: fallbackPlacements
         )
 
         if isTabbed {
@@ -44,10 +48,6 @@ extension DwindleLayoutHandler {
                       frame.intersection(snapshot.monitor.workingFrame).width > 40 else { return nil }
                 return frame
             }
-        }
-
-        for window in snapshot.windows {
-            engine.updateWindowConstraints(for: window.token, constraints: window.constraints)
         }
 
         let newFrames = engine.calculateLayout(
@@ -76,16 +76,17 @@ extension DwindleLayoutHandler {
         windowTokens: [WindowToken],
         engine: DwindleLayoutEngine,
         workspaceId: WorkspaceDescriptor.ID
-    ) {
-        guard let manager = controller?.workspaceManager else { return }
+    ) -> [WindowToken: PersistedDwindlePlacement] {
+        guard let manager = controller?.workspaceManager else { return [:] }
         var placements: [WindowToken: PersistedDwindlePlacement] = [:]
         for token in windowTokens {
             guard let placement = manager.withEntry(token, { $0.restoreIntent?.dwindlePlacement }) ?? nil
             else { continue }
             placements[token] = placement
         }
-        engine.restoreInitialPlacements(placements, matching: windowTokens, in: workspaceId) { token in
+        let restored = engine.restoreInitialPlacements(placements, matching: windowTokens, in: workspaceId) { token in
             manager.withEntry(token) { $0.restoreIntent?.isOffSavedDwindlePath == true } == true
         }
+        return restored ? [:] : placements
     }
 }

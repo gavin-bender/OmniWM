@@ -57,11 +57,16 @@ extension WMController {
         for monitor: Monitor, scale: CGFloat? = nil, workspaceId: WorkspaceDescriptor.ID? = nil
     ) -> ResolvedDwindleSettings {
         let resolved = settings.dwindle.resolved(for: monitor)
+        let adaptive = settings.gaps.adaptiveSizing(for: monitor)
         return ResolvedDwindleSettings(
+            adaptiveSizing: adaptive,
             smartSplit: resolved.smartSplit,
             defaultSplitRatio: resolved.defaultSplitRatio,
             splitWidthMultiplier: resolved.splitWidthMultiplier,
-            singleWindowFit: resolved.singleWindowFit,
+            singleWindowFit: adaptive ? AdaptiveSizing.singleWindow(
+                resolved.singleWindowFit,
+                explicit: settings.dwindle.settings(for: monitor)?.singleWindowFit != nil
+            ) : resolved.singleWindowFit,
             useGlobalGaps: resolved.useGlobalGaps,
             innerGap: usesImmersiveLayout(on: monitor, workspaceId: workspaceId)
                 ? 0 : max(resolved.innerGap, borderClearance(scale: scale ?? backingScaleFactor(for: monitor)))

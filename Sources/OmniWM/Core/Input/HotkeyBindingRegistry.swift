@@ -137,7 +137,7 @@ enum HotkeyBindingRegistry {
         return staticBindings + workspaceNumberBindings
     }
 
-    static let idsGivenTheirDefaultWhenMissing: Set<String> = ["undo", "redo"]
+    static let idsGivenTheirDefaultWhenMissing: Set<String> = ["undo", "redo", "resetFocusedWindowSize"]
 
     private static func triggerForMissingEntry(_ binding: HotkeyBinding, taken: [HotkeyTrigger]) -> HotkeyTrigger {
         if binding.command.isPresentationLocal { return binding.binding }

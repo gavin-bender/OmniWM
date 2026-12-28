@@ -90,6 +90,7 @@ struct MonitorDwindleSettings: MonitorSettingsType {
 }
 
 struct ResolvedDwindleSettings: Equatable {
+    var adaptiveSizing = false
     let smartSplit: Bool
     let defaultSplitRatio: CGFloat
     let splitWidthMultiplier: CGFloat

@@ -78,7 +78,8 @@ extension MouseEventHandler {
         windowIdUnderPointer: Int? = nil,
         windowServerFramesAtMouseDown: [WindowToken: CGRect]? = nil,
         scriptGeometryPress: ScriptGeometryPressCapture? = nil,
-        strip: PressedStrip? = nil
+        strip: PressedStrip? = nil,
+        authoritative: Bool = false
     ) -> Bool {
         guard !isInputSuppressed else {
             handleInputSuppressionBegan()
@@ -118,7 +119,8 @@ extension MouseEventHandler {
             button: button,
             windowIdUnderPointer: windowIdUnderPointer,
             windowServerFramesAtMouseDown: windowServerFramesAtMouseDown,
-            strip: strip
+            strip: strip,
+            authoritative: authoritative
         )
         if button == .left, let scriptGeometryPress {
             beginScriptGeometryPress(scriptGeometryPress, windowServerFrames: windowServerFramesAtMouseDown)
@@ -271,7 +273,8 @@ extension MouseEventHandler {
             button: button,
             windowServerFramesAtMouseDown: queuedLeftPress?.windowServerFrames,
             scriptGeometryPress: scriptGeometryPress,
-            strip: strip
+            strip: strip,
+            authoritative: authoritative
         )
         if !blocked, let queuedLeftPress, state.awaitsNativeTitleBarDragTarget {
             state.nativeTitleBarDragPressTimestamp = queuedLeftPress.timestamp

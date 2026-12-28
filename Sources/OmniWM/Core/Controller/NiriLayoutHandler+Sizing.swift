@@ -280,6 +280,14 @@ extension NiriLayoutHandler {
         }
     }
 
+    func resetWindowSize(target: WindowTarget) -> Bool {
+        performWindowSizing(on: target) { engine, window, context, _ in
+            guard engine.resetWindowSize(window, in: context.workspaceId, orientation: context.orientation)
+            else { return nil }
+            return .windowSizeChanged(token: window.token)
+        }
+    }
+
     @discardableResult
     func resetWindowSecondarySpan(target: WindowTarget = .focused) -> Bool {
         performWindowSizing(on: target) { engine, windowNode, context, _ in

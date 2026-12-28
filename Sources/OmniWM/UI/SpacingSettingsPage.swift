@@ -28,6 +28,26 @@ struct SpacingSettingsPage: View {
                 }
             )
 
+            Section("Adaptive Sizing") {
+                if let monitor = selected {
+                    Picker("Window sizing", selection: Binding<Bool?>(
+                        get: { monitor.settings(in: settings.gaps.monitorOverrides)?.adaptiveSizing },
+                        set: { choice in updateGapSetting(for: monitor) { $0.adaptiveSizing = choice } }
+                    )) {
+                        Text("Auto").tag(nil as Bool?)
+                        Text("On").tag(true as Bool?)
+                        Text("Off").tag(false as Bool?)
+                    }
+                    if let display = monitor.monitor {
+                        SettingsCaption(settings.gaps.adaptiveSizing(for: display)
+                            ? "Active on this display. Windows prefer 1920 × 1080 points."
+                            : "Inactive on this display. Windows use the usual layout sizes.")
+                    }
+                } else {
+                    SettingsCaption("Auto centers windows at 1920 × 1080 points on desktops at least 3840 points wide. Select a display above to override Auto.")
+                }
+            }
+
             Section("Layout") {
                 if let monitor = selected {
                     let overrides = monitor.settings(in: settings.gaps.monitorOverrides)

@@ -86,7 +86,11 @@ extension DwindleLayoutEngine {
                   members.upperBound <= request.members.count, (0 ..< members.count).contains(active)
             else { return nil }
             for index in members {
-                snapshot.members.append(DwindleTileMember(token: request.members[index], isFullscreen: false))
+                let token = request.members[index]
+                var member = state.leafByToken[token]?.tile?.members.first { $0.token == token }
+                    ?? DwindleTileMember(token: token, isFullscreen: false)
+                member.isFullscreen = false
+                snapshot.members.append(member)
             }
             let tokens = request.members[members]
             let existing = state.leafByToken[tokens[tokens.startIndex]]?.tile

@@ -16,11 +16,12 @@ extension DwindleLayoutEngine {
         touchMovedTab: WindowToken? = nil
     ) -> [WindowToken: CGRect] {
         guard let state = existingState(for: workspaceId) else { return [:] }
+        let calculationSettings = calculationSettings ?? settings
+        state.adaptiveBounds = calculationSettings.adaptiveSizing ? screen : nil
         if state.tabbedMembers != nil {
             return tabbedFrames(state: state, screen: screen, fullscreen: fullscreenScreen ?? screen,
                                 barTop: tabBarTop ?? screen.maxY, touchMovedTab: touchMovedTab)
         }
-        let calculationSettings = calculationSettings ?? settings
         let excludedTokens = state.excludedTokens
         prepareProjectedLayoutFacts(
             for: state.root,
@@ -32,12 +33,18 @@ extension DwindleLayoutEngine {
 
         var output: [WindowToken: CGRect] = [:]
         output.reserveCapacity(state.root.projectedVisibleLeafCount)
-        let tilingArea = screen
+        let tilingArea: CGRect
+        if calculationSettings.adaptiveSizing {
+            let measure = measureAdaptive(state.root, excluding: excludedTokens, gap: calculationSettings.innerGap)
+            tilingArea = AdaptiveSizing.centered(measure.size, in: screen)
+        } else {
+            tilingArea = screen
+        }
         let borderSafeFillArea = borderSafeFillScreen ?? fullscreenScreen ?? screen
         let fullscreenArea = fullscreenScreen ?? screen
 
         let calculation = LayoutCalculation(
-            tilingArea: tilingArea,
+            tilingArea: state.root.projectedVisibleLeafCount == 1 ? screen : tilingArea,
             fullscreenArea: fullscreenArea,
             excludedTokens: excludedTokens,
             settings: calculationSettings
@@ -77,13 +84,33 @@ extension DwindleLayoutEngine {
                     settings: calculation.settings
                 )
             }
-            leaf.cachedFrame = rect
-            let content = contentFrame(
+            var fitted = rect
+            if calculation.settings.adaptiveSizing, !active.isFullscreen,
+               (calculation.settings.singleWindowFit.mode == .custom
+                   || active.requestedWidth != nil || active.requestedHeight != nil
+                   || interactiveResize?.pointerEdges != nil) {
+                let bounds = calculation.tilingArea
+                let limits = constraints(for: active.token)
+                let rail = tile.members.count(where: { !calculation.excludedTokens.contains($0.token) }) > 1
+                    ? tabRailWidth : 0
+                let minimum = minimumSize(for: tile, excluding: calculation.excludedTokens)
+                let size = CGSize(
+                    width: max(minimum.width, limits.clampWidth(active.requestedWidth ?? rect.width) + rail),
+                    height: max(minimum.height, limits.clampHeight(active.requestedHeight ?? rect.height))
+                )
+                fitted = anchoredResizeFrame(AdaptiveSizing.centered(size, in: bounds), for: active.token)
+            }
+            if !calculation.settings.adaptiveSizing { leaf.adaptiveMeasure = nil }
+            leaf.cachedFrame = fitted
+            var content = contentFrame(
                 for: tile,
                 member: active,
-                tileFrame: rect,
+                tileFrame: fitted,
                 excludedTokens: calculation.excludedTokens
             )
+            if !calculation.settings.adaptiveSizing, !active.isFullscreen {
+                content = preferredContentFrame(content, for: active)
+            }
             leaf.cachedContentFrame = content
             output[active.token] = content
         }

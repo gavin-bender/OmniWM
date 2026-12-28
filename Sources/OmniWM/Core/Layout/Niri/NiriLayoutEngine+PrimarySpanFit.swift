@@ -15,10 +15,17 @@ extension NiriLayoutEngine {
         let workspace = ensureState(for: workspaceId)
         let manualCountKey: ReferenceWritableKeyPath<NiriWorkspaceState, Int?> = orientation == .horizontal
             ? \.manualWidthColumnCount : \.manualHeightColumnCount
+        let settings = workspace.attachedMonitorId.map(effectiveSettings(for:)) ?? effectiveSettings(in: workspaceId)
+        if settings.adaptiveSizing {
+            workspace[keyPath: manualCountKey] = nil
+            fitAdaptiveColumns(
+                in: workspaceId, workingFrame: workingFrame, gaps: gaps, orientation: orientation, motion: motion
+            )
+            return
+        }
         let hasPreviousFit = columns.contains {
             orientation == .horizontal ? $0.fittedWidth != nil : $0.fittedHeight != nil
         }
-        let settings = workspace.attachedMonitorId.map(effectiveSettings(for:)) ?? effectiveSettings(in: workspaceId)
         let keepsSpans = !settings.fitsVisibleContainerCount
         if keepsSpans, !hasPreviousFit, workspace.shrinkToFitColumnIds.isEmpty { return }
         let visibleCount = settings.visibleContainerCount
@@ -59,6 +66,40 @@ extension NiriLayoutEngine {
             ? primarySpanFitTargets(projected, rawSpans: rawSpans, availableSpan: availableSpan, context: context)
             : rawSpans
         applyPrimarySpanFitTargets(projected, targets: targets, fits: fits, manual: manual, context: context)
+    }
+
+    private func fitAdaptiveColumns(
+        in workspaceId: WorkspaceDescriptor.ID,
+        workingFrame: CGRect,
+        gaps: CGFloat,
+        orientation: Monitor.Orientation,
+        motion: MotionSnapshot?
+    ) {
+        let projected = projectedColumns(in: workspaceId).filter { !$0.windows.isEmpty }
+        let available = orientation == .horizontal ? workingFrame.width : workingFrame.height
+        let preferred = orientation == .horizontal ? AdaptiveSizing.preferred.width : AdaptiveSizing.preferred.height
+        // Keep a near-full row visible and let additional columns scroll.
+        let capacity = max(1, ((available - gaps) / (preferred * AdaptiveSizing.minimumFitFraction + gaps)).rounded(.down))
+        let slots = min(capacity, CGFloat(max(1, projected.count)))
+        let automatic = max(1, min(preferred, (available - (slots + 1) * gaps) / slots))
+        for item in projected {
+            let column = item.column
+            let manual = orientation == .horizontal
+                ? column.hasManualSingleWindowWidthOverride || column.isFullWidth || column.width.isFixed
+                : column.hasManualSingleWindowHeightOverride || column.isFullHeight || column.height.isFixed
+            guard !manual else {
+                if orientation == .horizontal { column.fittedWidth = nil } else { column.fittedHeight = nil }
+                continue
+            }
+            let target = constrainedProjectedPrimarySpan(
+                automatic, for: item, workingFrame: workingFrame, gap: gaps, orientation: orientation
+            )
+            if orientation == .horizontal {
+                applyPrimarySpanFitWidth(target, fitted: true, to: column, in: workspaceId, motion: motion)
+            } else {
+                applyPrimarySpanFitHeight(target, fitted: true, to: column, in: workspaceId, motion: motion)
+            }
+        }
     }
 
     private func applyPrimarySpanFitTargets(

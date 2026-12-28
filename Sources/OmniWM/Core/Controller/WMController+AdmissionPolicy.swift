@@ -135,6 +135,10 @@ extension WMController {
         if existingEntry.mode == .tiling,
            trackedMode == .floating
         {
+            if dwindleEngine?.interactiveResize?.token == existingEntry.token {
+                floatDemotionTracker.clearSample(for: existingEntry.token)
+                return .tiling
+            }
             return floatDemotionTracker.mode(for: existingEntry.token, decision: decision)
         }
 

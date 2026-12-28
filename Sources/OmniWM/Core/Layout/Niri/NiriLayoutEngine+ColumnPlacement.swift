@@ -14,7 +14,9 @@ extension NiriLayoutEngine {
     ) -> CGRect? {
         let workspaceId = selection.workspaceId
         let state = selection.state
-        guard excludedTokensByWorkspace[workspaceId]?.isEmpty != false,
+        // The full-height keyboard shortcut cannot represent independently centered stacks.
+        guard !effectiveSettings(in: workspaceId).adaptiveSizing,
+              excludedTokensByWorkspace[workspaceId]?.isEmpty != false,
               interactiveMove?.workspaceId != workspaceId,
               interactiveResize?.workspaceId != workspaceId,
               liveColumnMove?.workspaceId != workspaceId,
@@ -216,6 +218,7 @@ extension NiriLayoutEngine {
         case .vertical: context.area.workingFrame.height * 0.25
         }
         let pass = NiriColumnLayoutPass(
+            adaptiveSizing: effectiveSettings(in: selection.workspaceId).adaptiveSizing,
             context: context,
             viewport: NiriLayoutViewport(
                 area: context.area, orientation: context.orientation, workspaceOffset: 0,
@@ -282,10 +285,9 @@ extension NiriLayoutEngine {
         layoutContainer(
             container: column.column,
             windows: column.windows,
-            placement: NiriContainerPlacement(
-                canonicalRect: visibility.canonicalRect,
-                renderedRect: renderedRect,
-                secondarySpanOverride: nil
+            placement: columnPlacement(
+                column, canonical: visibility.canonicalRect, rendered: renderedRect,
+                context: pass.context, adaptive: pass.adaptiveSizing
             ),
             context: NiriContainerLayoutContext(
                 frames: pass.context.frames,
@@ -297,6 +299,43 @@ extension NiriLayoutEngine {
         if visibility.isEdgeHidden {
             recordEdgeHiddenFrames(column, visibility: visibility, pass: pass, result: &result.edgeHiddenFrames)
         }
+    }
+
+    func columnPlacement(
+        _ column: NiriProjectedColumn, canonical: CGRect, rendered: CGRect,
+        context: NiriCalculationContext, adaptive: Bool
+    ) -> NiriContainerPlacement {
+        guard adaptive else {
+            return NiriContainerPlacement(canonicalRect: canonical, renderedRect: rendered, secondarySpanOverride: nil)
+        }
+        var rect = canonical
+        let horizontal = context.orientation == .horizontal
+        let gap = context.secondaryGap
+        var span = gap
+        for window in column.windows {
+            let size = horizontal ? window.height : window.windowWidth
+            let target: CGFloat
+            switch size {
+            case let .fixed(value): target = value
+            case let .preset(index):
+                target = resolvePresetSpan(
+                    presetWindowSecondarySpans, index: index,
+                    availableSpace: horizontal ? rect.height : rect.width, gap: gap
+                ) ?? (horizontal ? rect.height : rect.width)
+            case .auto:
+                target = horizontal ? AdaptiveSizing.preferred.height : AdaptiveSizing.preferred.width
+            }
+            let resolved = horizontal ? window.constraints.clampHeight(target) : window.constraints.clampWidth(target)
+            span = column.column.isTabbed ? max(span, resolved + 2 * gap) : span + resolved + gap
+        }
+        let inset = max(0, ((horizontal ? rect.height : rect.width) - span) / 2)
+        rect = rect.insetBy(dx: horizontal ? 0 : inset, dy: horizontal ? inset : 0)
+            .roundedToPhysicalPixels(scale: context.area.scale)
+        let displayed = rendered.offsetBy(dx: rect.minX - canonical.minX, dy: rect.minY - canonical.minY)
+        return NiriContainerPlacement(
+            canonicalRect: rect, renderedRect: CGRect(origin: displayed.origin, size: rect.size),
+            secondarySpanOverride: nil
+        )
     }
 
     private func recordEdgeHiddenFrames(

@@ -192,6 +192,10 @@ extension MouseEventHandler {
 
     private func finishNiriResize() {
         guard let controller, let engine = controller.niriEngine, let resize = engine.interactiveResize else { return }
+        if resize.centersOnWindow, !resize.hasMoved {
+            engine.clearInteractiveResize()
+            return
+        }
         let workspaceId = resize.workspaceId
         let resizedToken = (engine.findNode(by: resize.windowId, in: workspaceId) as? NiriWindow)?.token
         guard let monitor = controller.workspaceManager.monitor(for: workspaceId), let resizedToken else {
@@ -247,7 +251,7 @@ extension MouseEventHandler {
 
         guard state.isResizing else { return }
         guard shouldAcceptInteractionButton(button) else { return }
-        if button == .left, state.resizeLayout == .niri {
+        if button == .left {
             updateManagedResize(at: location)
         }
         completeActiveResize()

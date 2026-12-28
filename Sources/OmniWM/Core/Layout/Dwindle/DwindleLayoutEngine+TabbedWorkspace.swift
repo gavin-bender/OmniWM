@@ -19,7 +19,7 @@ extension DwindleLayoutEngine {
             eligible.contains($0) && (entering || known.contains($0))
         } ?? eligible.first(where: known.contains) ?? additions[0]
         guard let tile = state.leafByToken[destination]?.tile else { return }
-        if tile.freeFrame == nil { tile.freeFrame = initialFrame(destination) }
+        if tile.freeFrame == nil, !settings.adaptiveSizing { tile.freeFrame = initialFrame(destination) }
         for token in additions where state.leafByToken[token]?.tile !== tile {
             groupWindow(token, into: destination, in: workspaceId)
         }
@@ -43,10 +43,15 @@ extension DwindleLayoutEngine {
             guard let tile = leaf.tile else { continue }
             if let frame = tile.freeFrame {
                 let normalized = FloatingFrameGeometry.normalizedOrigin(for: frame, in: source)
-                let origin = FloatingFrameGeometry.origin(from: normalized, windowSize: frame.size, in: destination)
-                tile.freeFrame = tabbedBar.contentFrame(
-                    fitting: CGRect(origin: origin, size: frame.size), in: destination, grouped: tile.isGrouped
+                // Retain the requested size across a temporary move to a smaller display.
+                let requested = tile.requestedTabbedSize ?? frame.size
+                let remember = state.adaptiveBounds != nil || tile.requestedTabbedSize != nil
+                let origin = FloatingFrameGeometry.origin(from: normalized, windowSize: requested, in: destination)
+                let fitted = tabbedBar.contentFrame(
+                    fitting: CGRect(origin: origin, size: requested), in: destination, grouped: tile.isGrouped
                 )
+                tile.freeFrame = fitted
+                tile.requestedTabbedSize = remember && fitted.size != requested ? requested : nil
             }
             tile.observedNativePlacement = nil
             leaf.clearAnimations()
@@ -54,6 +59,34 @@ extension DwindleLayoutEngine {
             leaf.cachedFrame = nil
         }
         state.pendingMovementFrameSeeds.removeAll(keepingCapacity: true)
+    }
+
+    func resetTabbedSize(for token: WindowToken, tile: DwindleTile, screen: CGRect) -> Bool {
+        let standard = defaultTabbedFrame(for: token, in: screen, adaptive: settings.adaptiveSizing)
+        let target = if let frame = tile.freeFrame {
+            CGRect(
+                x: frame.midX - standard.width / 2, y: frame.midY - standard.height / 2,
+                width: standard.width, height: standard.height
+            )
+        } else {
+            standard
+        }
+        guard tile.freeFrame != target || tile.requestedTabbedSize != nil else { return false }
+        tile.freeFrame = target
+        tile.requestedTabbedSize = nil
+        tile.observedNativePlacement = nil
+        return true
+    }
+
+    private func defaultTabbedFrame(for token: WindowToken, in screen: CGRect, adaptive: Bool) -> CGRect {
+        guard adaptive else {
+            return screen.insetBy(dx: screen.width * 0.1, dy: screen.height * 0.1)
+        }
+        let limits = constraints(for: token)
+        return AdaptiveSizing.centered(CGSize(
+            width: limits.clampWidth(AdaptiveSizing.preferred.width),
+            height: limits.clampHeight(AdaptiveSizing.preferred.height)
+        ), in: screen)
     }
 
     func tabbedFrames(
@@ -64,7 +97,9 @@ extension DwindleLayoutEngine {
             guard let tile = leaf.tile, let active = visibleMember(in: tile, excluding: state.excludedTokens) else {
                 continue
             }
-            let free = tile.freeFrame ?? screen.insetBy(dx: screen.width * 0.1, dy: screen.height * 0.1)
+            let free = tile.freeFrame ?? defaultTabbedFrame(
+                for: active.token, in: screen, adaptive: state.adaptiveBounds != nil
+            )
             let grouped = tile.members.count(where: { !state.excludedTokens.contains($0.token) }) > 1
             let content: CGRect
             if active.isFullscreen {

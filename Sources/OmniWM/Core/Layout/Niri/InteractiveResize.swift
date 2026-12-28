@@ -21,6 +21,13 @@ struct ResizeEdge: OptionSet, Hashable, CustomStringConvertible {
         return present.isEmpty ? "none" : present.joined(separator: "+")
     }
 
+    var includingOppositeEdges: Self {
+        var edges = self
+        if hasHorizontal { edges.formUnion([.left, .right]) }
+        if hasVertical { edges.formUnion([.top, .bottom]) }
+        return edges
+    }
+
     var hasHorizontal: Bool {
         !intersection([.left, .right]).isEmpty
     }
@@ -99,6 +106,10 @@ struct InteractiveResize {
     let orientation: Monitor.Orientation
 
     let originalViewOffset: CGFloat?
+
+    var centersOnWindow = false
+    var secondaryCenter: CGFloat?
+    var hasMoved = false
 }
 
 struct ResizeConfiguration {
@@ -117,6 +128,17 @@ struct ResizeConfiguration {
         if dx <= edgeTolerance, point.y >= frame.minY, point.y <= frame.maxY { return horizontal }
         if dy <= edgeTolerance, point.x >= frame.minX, point.x <= frame.maxX { return vertical }
         return []
+    }
+
+    /// Corners and edges use the outer thirds. From the center, either axis
+    /// can be dragged. The side of the midpoint determines the drag direction.
+    static func interiorEdges(at point: CGPoint, in frame: CGRect) -> ResizeEdge {
+        let horizontal: ResizeEdge = point.x < frame.midX ? .left : .right
+        let vertical: ResizeEdge = point.y < frame.midY ? .bottom : .top
+        var edges: ResizeEdge = []
+        if abs(point.x - frame.midX) > frame.width / 6 { edges.insert(horizontal) }
+        if abs(point.y - frame.midY) > frame.height / 6 { edges.insert(vertical) }
+        return edges.isEmpty ? [horizontal, vertical] : edges
     }
 
     var minWindowWeight: CGFloat = 0.3
