@@ -182,6 +182,7 @@ struct SettingsExport: Equatable {
         var opacity: Double?
         var backgroundEffect: QuakeTerminalBackgroundEffect
         var backgroundBlurRadius: Int?
+        var transparentPopOutTitleBar: Bool?
         var monitorMode: QuakeTerminalMonitorMode?
         var provider: QuakeTerminalProvider?
         var kitty: KittyQuakeSettings?
