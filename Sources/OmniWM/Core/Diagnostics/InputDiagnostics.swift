@@ -30,6 +30,7 @@ struct HotkeyHealthFacts: Sendable, Equatable {
 struct InputHealthSnapshot: Sendable, Equatable {
     let hotkey: HotkeyHealthFacts
     let mouseTapInstalled: Bool
+    let mouseTapInputSuppressed: Bool
     let secureInput: SecureInputHealthFacts
     let liveModifierFlags: UInt
     let mouseTapDisableCount: Int
@@ -47,7 +48,8 @@ struct InputHealthSnapshot: Sendable, Equatable {
             "bindings=\(hotkey.bindingCount) sideSpecific=\(hotkey.sideSpecificCount) "
                 +
                 "registrationFailures=\(hotkey.registrationFailureCount) suppressedKeys=\(hotkey.suppressedHotkeyCount)",
-            "mouseTapInstalled=\(mouseTapInstalled) modifierFlags=\(InputDiagnostics.modifierLabel(liveModifierFlags))",
+            "mouseTapInstalled=\(mouseTapInstalled) inputSuppressed=\(mouseTapInputSuppressed) "
+                + "modifierFlags=\(InputDiagnostics.modifierLabel(liveModifierFlags))",
             "secureInput observed=\(secureInput.observed) live=\(secureInput.live) "
                 + "subscribed=\(secureInput.subscribed) notifications=\(secureInput.notifications)",
             "tapDisables mouse=\(mouseTapDisableCount) hyper=\(hyperTapDisableCount) "
@@ -118,6 +120,7 @@ enum InputDiagnostics {
         return InputHealthSnapshot(
             hotkey: controller.hotkeys.hotkeyHealthFacts(),
             mouseTapInstalled: MouseEventHandler._instance?.state.eventTap != nil,
+            mouseTapInputSuppressed: controller.mouseEventHandler.inputTapThread.filterSnapshot.isInputSuppressed,
             secureInput: controller.secureInputMonitor.healthFacts(),
             liveModifierFlags: NSEvent.modifierFlags.rawValue,
             mouseTapDisableCount: counters.mouseDisableCount,

@@ -33,6 +33,20 @@ final class MouseInteractionCleanupTests: NiriInteractionTestCase {
     }
 
     @MainActor
+    func testLockAndUnlockPublishMouseTapSuppressionWithoutAGesture() {
+        let controller = makeController()
+        let tap = controller.mouseEventHandler.inputTapThread
+        controller.mouseEventHandler.syncTapFilterSnapshot()
+        XCTAssertFalse(tap.filterSnapshot.isInputSuppressed)
+
+        controller.isLockScreenActive = true
+        XCTAssertTrue(tap.filterSnapshot.isInputSuppressed)
+
+        controller.isLockScreenActive = false
+        XCTAssertFalse(tap.filterSnapshot.isInputSuppressed)
+    }
+
+    @MainActor
     func testInputSuppressionReconcilesResizeEngineAndLocalState() throws {
         let fixture = try makeFixture(pid: 1_022)
         XCTAssertTrue(beginResize(fixture.engine, window: fixture.window, in: fixture.workspace))

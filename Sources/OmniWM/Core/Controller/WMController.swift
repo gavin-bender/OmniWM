@@ -81,6 +81,9 @@ final class WMController {
             } else {
                 layoutRefreshController.awaitPostUnlockTopologySample()
             }
+            // The event-tap thread reads a snapshot. Lock transitions can
+            // finish without changing any of the mouse handler's gesture state.
+            mouseEventHandler.syncTapFilterSnapshot()
         }
     }
 

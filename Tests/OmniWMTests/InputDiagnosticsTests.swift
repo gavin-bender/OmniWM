@@ -27,6 +27,7 @@ final class InputDiagnosticsTests: XCTestCase {
         let snapshot = InputHealthSnapshot(
             hotkey: facts,
             mouseTapInstalled: true,
+            mouseTapInputSuppressed: true,
             secureInput: SecureInputHealthFacts(observed: false, live: true, subscribed: true, notifications: 4),
             liveModifierFlags: NSEvent.ModifierFlags([.command, .shift]).rawValue,
             mouseTapDisableCount: 3,
@@ -38,6 +39,7 @@ final class InputDiagnosticsTests: XCTestCase {
         XCTAssertTrue(text.contains("hyperActive=true"))
         XCTAssertTrue(text.contains("systemHyperTrigger=CapsLock enabled=true failure=none"))
         XCTAssertTrue(text.contains("bindings=42 sideSpecific=0 registrationFailures=1 suppressedKeys=2"))
+        XCTAssertTrue(text.contains("inputSuppressed=true"))
         XCTAssertTrue(text.contains("modifierFlags=cmd+shift"))
         XCTAssertTrue(text.contains("secureInput observed=false live=true subscribed=true notifications=4"))
         XCTAssertTrue(text.contains("tapDisables mouse=3 hyper=0 last=never"))
@@ -171,6 +173,7 @@ final class InputDiagnosticsTests: XCTestCase {
         let snapshot = InputHealthSnapshot(
             hotkey: facts,
             mouseTapInstalled: false,
+            mouseTapInputSuppressed: false,
             secureInput: SecureInputHealthFacts(observed: false, live: false, subscribed: false, notifications: 0),
             liveModifierFlags: 0,
             mouseTapDisableCount: 0,
