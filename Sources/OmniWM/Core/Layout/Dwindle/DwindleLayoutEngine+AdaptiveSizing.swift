@@ -30,13 +30,15 @@ struct AdaptiveMeasure {
 }
 
 extension DwindleLayoutEngine {
-    func measureAdaptive(_ node: DwindleNode, excluding hidden: Set<WindowToken>, gap: CGFloat) -> AdaptiveMeasure {
+    func measureAdaptive(
+        _ node: DwindleNode, excluding hidden: Set<WindowToken>, settings: DwindleSettings
+    ) -> AdaptiveMeasure {
         let measure: AdaptiveMeasure
         if let tile = node.tile, let member = visibleMember(in: tile, excluding: hidden) {
             let limits = constraints(for: member.token)
             let minimum = minimumSize(for: tile, excluding: hidden)
-            let width = limits.clampWidth(member.requestedWidth ?? AdaptiveSizing.preferred.width)
-            let height = limits.clampHeight(member.requestedHeight ?? AdaptiveSizing.preferred.height)
+            let width = limits.clampWidth(member.requestedWidth ?? settings.adaptiveWindowSize.width)
+            let height = limits.clampHeight(member.requestedHeight ?? settings.adaptiveWindowSize.height)
             let rail = tile.members.count(where: { !hidden.contains($0.token) }) > 1 ? tabRailWidth : 0
             let size = CGSize(width: max(minimum.width, width + rail), height: max(minimum.height, height))
             measure = AdaptiveMeasure(
@@ -48,9 +50,9 @@ extension DwindleLayoutEngine {
                 )
             )
         } else if let axis = node.splitOrientation, let first = node.firstChild(), let second = node.secondChild() {
-            let a = measureAdaptive(first, excluding: hidden, gap: gap)
-            let b = measureAdaptive(second, excluding: hidden, gap: gap)
-            measure = a.joined(b, along: axis, gap: gap)
+            let a = measureAdaptive(first, excluding: hidden, settings: settings)
+            let b = measureAdaptive(second, excluding: hidden, settings: settings)
+            measure = a.joined(b, along: axis, gap: settings.innerGap)
         } else {
             measure = AdaptiveMeasure(size: .zero)
         }
@@ -65,12 +67,12 @@ extension DwindleLayoutEngine {
         guard let bounds = state.adaptiveBounds, state.tabbedMembers == nil else { return nil }
         let limits = constraints(for: token)
         let added = AdaptiveMeasure(size: CGSize(
-            width: limits.clampWidth(AdaptiveSizing.preferred.width),
-            height: limits.clampHeight(AdaptiveSizing.preferred.height)
+            width: limits.clampWidth(settings.adaptiveWindowSize.width),
+            height: limits.clampHeight(settings.adaptiveWindowSize.height)
         ))
         let gap = settings.innerGap
-        let current = measureAdaptive(state.root, excluding: state.excludedTokens, gap: gap)
-        // Permit the small reduction needed for gaps and system UI on a 4 × 2 display.
+        let current = measureAdaptive(state.root, excluding: state.excludedTokens, settings: settings)
+        // Permit the small reduction needed for gaps and system UI.
         let widthLimit = max(current.size.width, bounds.width / AdaptiveSizing.minimumFitFraction)
         let heightLimit = max(current.size.height, bounds.height / AdaptiveSizing.minimumFitFraction)
         let origin = selected.cachedFrame ?? bounds

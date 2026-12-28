@@ -12,6 +12,7 @@ final class LayoutSectionsSettingsExportTests: XCTestCase {
         let tree = try SettingsLuauFixture.fields(in: data)
 
         XCTAssertEqual(tree["gaps"], .record([
+            "adaptiveWindowSize": .string("2560x1440"),
             "size": .integer(16),
             "fullscreenUsesOuterGaps": .boolean(false),
             "outer": .record(["left": .integer(0), "right": .integer(0), "top": .integer(0), "bottom": .integer(0)])

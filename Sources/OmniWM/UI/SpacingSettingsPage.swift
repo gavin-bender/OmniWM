@@ -30,6 +30,7 @@ struct SpacingSettingsPage: View {
 
             Section("Adaptive Sizing") {
                 if let monitor = selected {
+                    let row = monitor.settings(in: settings.gaps.monitorOverrides)?.id.uuidString
                     Picker("Window sizing", selection: Binding<Bool?>(
                         get: { monitor.settings(in: settings.gaps.monitorOverrides)?.adaptiveSizing },
                         set: { choice in updateGapSetting(for: monitor) { $0.adaptiveSizing = choice } }
@@ -38,13 +39,29 @@ struct SpacingSettingsPage: View {
                         Text("On").tag(true as Bool?)
                         Text("Off").tag(false as Bool?)
                     }
+                    .settingsField(.monitorGapOverrides, row: row, leaf: "adaptiveSizing")
                     if let display = monitor.monitor {
-                        SettingsCaption(settings.gaps.adaptiveSizing(for: display)
-                            ? "Active on this display. Windows prefer 1920 × 1080 points."
-                            : "Inactive on this display. Windows use the usual layout sizes.")
+                        let size = settings.gaps.adaptiveWindowSize.label
+                        SettingsCaption(
+                            settings.gaps.adaptiveSizing(for: display)
+                                ? "Active on this display. Windows prefer \(size) points."
+                                : "Inactive on this display. Windows use the usual layout sizes."
+                        )
                     }
                 } else {
-                    SettingsCaption("Auto centers windows at 1920 × 1080 points on desktops at least 3840 points wide. Select a display above to override Auto.")
+                    Picker("Preferred Window Size", selection: Bindable(settings.gaps).adaptiveWindowSize) {
+                        ForEach(AdaptiveWindowSize.allCases, id: \.self) { size in
+                            Text(size.label).tag(size)
+                        }
+                    }
+                    .settingsField(.gapsAdaptiveWindowSize)
+                    .id("Preferred Window Size")
+                    .onChange(of: settings.gaps.adaptiveWindowSize) { _, _ in
+                        controller.updateMonitorGapSettings()
+                    }
+                    SettingsCaption(
+                        "Size in points for Niri, Dwindle, and Window Tabs. Auto turns on at \(Int(AdaptiveSizing.automaticWidth)) points wide."
+                    )
                 }
             }
 

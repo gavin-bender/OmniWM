@@ -210,6 +210,7 @@ export type OmniWMSettings = {
         raiseOnMouseFocus: boolean?,
     }?,
     gaps: {
+        adaptiveWindowSize: ("1920x1080" | "2560x1440")?,
         fullscreenUsesOuterGaps: boolean?,
         outer: {
             bottom: number?,

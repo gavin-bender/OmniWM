@@ -175,6 +175,7 @@ struct ResolvedNiriSettings: Equatable {
     let defaultContainerPrimarySpan: Double?
     var centerFocusedColumn: CenterFocusedColumn
     var adaptiveSizing = false
+    var adaptiveWindowSize = AdaptiveWindowSize.standard.size
     var alwaysCenterSingleColumn: Bool
     var singleWindowFit: SingleWindowFit
     let infiniteLoop: Bool

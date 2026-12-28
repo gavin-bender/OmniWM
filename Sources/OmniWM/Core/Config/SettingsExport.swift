@@ -110,6 +110,7 @@ struct SettingsExport: Equatable {
     }
 
     struct Gaps: Codable, Equatable {
+        var adaptiveWindowSize: AdaptiveWindowSize
         var size: Double
         var fullscreenUsesOuterGaps: Bool
         var outer: OuterGaps

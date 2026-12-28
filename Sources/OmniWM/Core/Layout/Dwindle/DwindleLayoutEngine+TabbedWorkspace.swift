@@ -62,7 +62,9 @@ extension DwindleLayoutEngine {
     }
 
     func resetTabbedSize(for token: WindowToken, tile: DwindleTile, screen: CGRect) -> Bool {
-        let standard = defaultTabbedFrame(for: token, in: screen, adaptive: settings.adaptiveSizing)
+        let preferred = settings.adaptiveSizing ? settings.adaptiveWindowSize : nil
+        let standard = defaultTabbedFrame(for: token, in: screen, preferredSize: preferred)
+        guard tile.freeFrame != nil || tile.requestedTabbedSize != nil else { return false }
         let target = if let frame = tile.freeFrame {
             CGRect(
                 x: frame.midX - standard.width / 2, y: frame.midY - standard.height / 2,
@@ -78,19 +80,20 @@ extension DwindleLayoutEngine {
         return true
     }
 
-    private func defaultTabbedFrame(for token: WindowToken, in screen: CGRect, adaptive: Bool) -> CGRect {
-        guard adaptive else {
+    private func defaultTabbedFrame(for token: WindowToken, in screen: CGRect, preferredSize: CGSize?) -> CGRect {
+        guard let preferredSize else {
             return screen.insetBy(dx: screen.width * 0.1, dy: screen.height * 0.1)
         }
         let limits = constraints(for: token)
         return AdaptiveSizing.centered(CGSize(
-            width: limits.clampWidth(AdaptiveSizing.preferred.width),
-            height: limits.clampHeight(AdaptiveSizing.preferred.height)
+            width: limits.clampWidth(preferredSize.width),
+            height: limits.clampHeight(preferredSize.height)
         ), in: screen)
     }
 
     func tabbedFrames(
-        state: DwindleWorkspaceState, screen: CGRect, fullscreen: CGRect, barTop: CGFloat, touchMovedTab: WindowToken?
+        state: DwindleWorkspaceState, screen: CGRect, fullscreen: CGRect, barTop: CGFloat,
+        touchMovedTab: WindowToken?, preferredSize: CGSize?
     ) -> [WindowToken: CGRect] {
         var frames: [WindowToken: CGRect] = [:]
         for leaf in state.root.collectAllLeaves() {
@@ -98,7 +101,7 @@ extension DwindleLayoutEngine {
                 continue
             }
             let free = tile.freeFrame ?? defaultTabbedFrame(
-                for: active.token, in: screen, adaptive: state.adaptiveBounds != nil
+                for: active.token, in: screen, preferredSize: preferredSize
             )
             let grouped = tile.members.count(where: { !state.excludedTokens.contains($0.token) }) > 1
             let content: CGRect
@@ -109,7 +112,7 @@ extension DwindleLayoutEngine {
             } else {
                 content = tabbedBar.settledWindowFrame(free, in: screen, barTop: barTop, grouped: grouped)
             }
-            tile.freeFrame = free
+            if preferredSize == nil { tile.freeFrame = free }
             leaf.cachedFrame = tabbedBar.tileFrame(around: content, grouped: grouped && !active.isFullscreen)
             leaf.cachedContentFrame = content
             frames[active.token] = content

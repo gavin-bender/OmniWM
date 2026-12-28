@@ -132,6 +132,7 @@ extension SettingsSearchIndex {
         setting("Status Menu Items", section: .menuBar, tab: "statusMenu", anchor: "Show OmniWM Items"),
         setting("Layout", section: .layouts, tab: "spacing", anchor: "Layout"),
         setting("Inner Gaps", section: .layouts, tab: "spacing", anchor: "Inner Gaps"),
+        setting("Preferred Window Size", section: .layouts, tab: "spacing", anchor: "Preferred Window Size"),
         setting("Outer Margins", section: .layouts, tab: "spacing", anchor: "Outer Margins"),
         setting("Left", section: .layouts, tab: "spacing", anchor: "Left"),
         setting("Right", section: .layouts, tab: "spacing", anchor: "Right"),

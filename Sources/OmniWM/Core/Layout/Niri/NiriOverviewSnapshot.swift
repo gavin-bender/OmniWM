@@ -63,6 +63,7 @@ extension NiriLayoutEngine {
             )
             let activeIndex = projectedActiveColumnIndex(state: state, columns: columns, in: workspaceId)
             viewportPosition = prepared[activeIndex].position + state.viewOffset
+            let settings = effectiveSettings(in: workspaceId)
             snapshots = columns.enumerated().map { index, column in
                 let preparedColumn = prepared[index]
                 let rect = context.area.canonicalContainerRect(
@@ -72,7 +73,7 @@ extension NiriLayoutEngine {
                     column,
                     placement: columnPlacement(
                         column, canonical: rect, rendered: rect, context: context,
-                        adaptive: effectiveSettings(in: workspaceId).adaptiveSizing
+                        preferredSize: settings.adaptiveSizing ? settings.adaptiveWindowSize : nil
                     ),
                     context: context, viewPosition: viewportPosition
                 )

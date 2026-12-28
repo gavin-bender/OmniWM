@@ -11,22 +11,23 @@ extension DwindleLayoutEngine {
     }
 
     func persistedPlacements(in workspaceId: WorkspaceDescriptor.ID) -> [WindowToken: PersistedDwindlePlacement] {
-        guard let root = root(for: workspaceId) else { return [:] }
+        guard let state = existingState(for: workspaceId) else { return [:] }
         var placements: [WindowToken: PersistedDwindlePlacement] = [:]
-        collectPlacements(from: root, steps: [], into: &placements)
+        collectPlacements(from: state.root, steps: [], tabbed: state.tabbedMembers != nil, into: &placements)
         return placements
     }
 
     private func collectPlacements(
         from node: DwindleNode,
         steps: [PersistedDwindleSplitStep],
+        tabbed: Bool,
         into placements: inout [WindowToken: PersistedDwindlePlacement]
     ) {
         switch node.kind {
         case let .split(orientation, ratio):
             for (childIndex, child) in node.children.enumerated() {
                 let step = PersistedDwindleSplitStep(orientation: orientation, ratio: ratio, childIndex: childIndex)
-                collectPlacements(from: child, steps: steps + [step], into: &placements)
+                collectPlacements(from: child, steps: steps + [step], tabbed: tabbed, into: &placements)
             }
         case let .leaf(tile):
             guard let tile else { return }
@@ -36,6 +37,7 @@ extension DwindleLayoutEngine {
                     memberIndex: memberIndex,
                     isActiveMember: member.token == tile.activeToken,
                     tabbedFrame: tile.freeFrame,
+                    hasAutomaticTabbedFrame: tabbed && tile.freeFrame == nil ? true : nil,
                     requestedWidth: tile.freeFrame == nil ? member.requestedWidth : tile.requestedTabbedSize?.width,
                     requestedHeight: tile.freeFrame == nil ? member.requestedHeight : tile.requestedTabbedSize?.height
                 )
@@ -59,7 +61,7 @@ extension DwindleLayoutEngine {
         var placedTokens: [PlacedToken] = []
         for token in tokens where seenTokens.insert(token).inserted {
             guard let placement = placements[token], placement.memberIndex >= 0 else { continue }
-            guard (placement.tabbedFrame != nil) == (state.tabbedMembers != nil) else { continue }
+            guard placement.isTabbed == (state.tabbedMembers != nil) else { continue }
             placedTokens.append(PlacedToken(token: token, placement: placement, order: placedTokens.count))
         }
         let placedTokenSet = Set(placedTokens.map(\.token))

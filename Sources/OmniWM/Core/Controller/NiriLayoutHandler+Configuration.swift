@@ -57,11 +57,13 @@ extension NiriLayoutHandler {
                 var resolved = controller.settings.niri.resolved(for: monitor)
                 if controller.settings.gaps.adaptiveSizing(for: monitor) {
                     resolved.adaptiveSizing = true
+                    resolved.adaptiveWindowSize = controller.settings.gaps.adaptiveWindowSize.size
                     resolved.alwaysCenterSingleColumn = true
                     resolved.fitsVisibleContainerCount = false
                     resolved.singleWindowFit = AdaptiveSizing.singleWindow(
                         resolved.singleWindowFit,
-                        explicit: controller.settings.niri.settings(for: monitor)?.singleWindowFit != nil
+                        explicit: controller.settings.niri.settings(for: monitor)?.singleWindowFit != nil,
+                        preferred: resolved.adaptiveWindowSize
                     )
                 }
                 let previous = engine.effectiveSettings(for: monitor.id)

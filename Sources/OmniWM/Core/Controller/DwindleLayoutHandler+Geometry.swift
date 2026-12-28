@@ -39,6 +39,7 @@ extension DwindleLayoutHandler {
         to engine: DwindleLayoutEngine
     ) {
         engine.settings.adaptiveSizing = settings.adaptiveSizing
+        engine.settings.adaptiveWindowSize = settings.adaptiveWindowSize
         engine.settings.smartSplit = settings.smartSplit
         engine.settings.defaultSplitRatio = settings.defaultSplitRatio
         engine.settings.splitWidthMultiplier = settings.splitWidthMultiplier
@@ -54,6 +55,7 @@ extension DwindleLayoutHandler {
     ) -> DwindleSettings {
         var settings = engine.settings
         settings.adaptiveSizing = resolved.adaptiveSizing
+        settings.adaptiveWindowSize = resolved.adaptiveWindowSize
         settings.smartSplit = resolved.smartSplit
         settings.defaultSplitRatio = resolved.defaultSplitRatio
         settings.splitWidthMultiplier = resolved.splitWidthMultiplier

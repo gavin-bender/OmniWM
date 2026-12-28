@@ -1187,7 +1187,7 @@ final class NativeResizeAdoptionTests: NiriInteractionTestCase {
         let (left, right) = (fixture.tokens[0], fixture.tokens[1])
         let start = try fixture.frame(left)
         let neighbor = try fixture.frame(right)
-        XCTAssertEqual(start.size, AdaptiveSizing.preferred)
+        XCTAssertEqual(start.size, AdaptiveWindowSize.qhd.size)
         let press = CGPoint(x: start.minX + 1, y: start.minY + 1)
         try fixture.beginDrag(left, at: press, draggedTo: CGPoint(x: press.x - 12, y: press.y - 8))
         FrameEffectTraceContext.beginCapture(generation: 1)

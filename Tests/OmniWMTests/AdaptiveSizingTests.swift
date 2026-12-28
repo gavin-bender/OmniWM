@@ -9,12 +9,14 @@ import XCTest
 @MainActor
 final class AdaptiveSizingTests: XCTestCase {
     private let screen = CGRect(x: -7680, y: 40, width: 7680, height: 2100)
+    private let fullHD = AdaptiveWindowSize.fullHD.size
     private let ws = WorkspaceDescriptor.ID()
     private let tokens = (1 ... 10).map { WindowToken(pid: 970, windowId: $0) }
 
     private func makeDwindle() -> DwindleLayoutEngine {
         let engine = DwindleLayoutEngine()
         engine.settings.adaptiveSizing = true
+        engine.settings.adaptiveWindowSize = fullHD
         engine.settings.singleWindowFit = .init(mode: .custom)
         engine.settings.innerGap = 12
         return engine
@@ -31,10 +33,23 @@ final class AdaptiveSizingTests: XCTestCase {
         XCTAssertTrue(row.hasOverrides)
         let saved = try JSONEncoder().encode(row)
         XCTAssertEqual(try JSONDecoder().decode(MonitorGapSettings.self, from: saved).adaptiveSizing, false)
-        XCTAssertEqual(AdaptiveSizing.singleWindow(.fullScreen, explicit: true), .fullScreen)
-        XCTAssertEqual(AdaptiveSizing.singleWindow(.fullScreen, explicit: false).mode, .custom)
+        XCTAssertEqual(AdaptiveSizing.singleWindow(.fullScreen, explicit: true, preferred: fullHD), .fullScreen)
+        XCTAssertEqual(AdaptiveSizing.singleWindow(.fullScreen, explicit: false, preferred: fullHD).mode, .custom)
         let custom = SingleWindowFit(mode: .custom, width: 1600, height: 900)
-        XCTAssertEqual(AdaptiveSizing.singleWindow(custom, explicit: false), custom)
+        XCTAssertEqual(AdaptiveSizing.singleWindow(custom, explicit: false, preferred: fullHD), custom)
+    }
+
+    func testAdaptiveWindowSizeDefaultsAndRoundTripsThroughSettings() throws {
+        let old = Data("return { gaps = { size = 12 } }".utf8)
+        var defaults = try SettingsLuauFixture.decode(old)
+        XCTAssertEqual(defaults.gaps.adaptiveWindowSize, .qhd)
+        XCTAssertEqual(defaults.gaps.size, 12)
+        defaults.gaps.adaptiveWindowSize = .fullHD
+        let edited = try SettingsLuauFixture.editing(old, to: defaults)
+        let settings = GapSettings()
+        settings.apply(try SettingsLuauFixture.decode(edited).gaps)
+        XCTAssertEqual(settings.adaptiveWindowSize, .fullHD)
+        XCTAssertEqual(settings.export(), defaults.gaps)
     }
 
     func testMonitorOverridesStayLocalAndResetToAuto() throws {
@@ -72,6 +87,7 @@ final class AdaptiveSizingTests: XCTestCase {
             id: .init(displayId: 970_101), displayId: 970_101, frame: screen,
             visibleFrame: screen, hasNotch: false, name: "Adaptive Immersive"
         )
+        let preferred = CGSize(width: 2560, height: 1440)
         controller.settings.workspaceBar.enabled = false
         controller.settings.gaps.outerGapLeft = 24
         controller.settings.gaps.outerGapRight = 24
@@ -95,9 +111,9 @@ final class AdaptiveSizingTests: XCTestCase {
 
         _ = engine.setPreselection(.right, in: workspace)
         _ = engine.addWindow(token: tokens[0], to: workspace, activeWindowFrame: nil)
-        XCTAssertEqual(frames()[tokens[0]]?.size, AdaptiveSizing.preferred)
+        XCTAssertEqual(frames()[tokens[0]]?.size, preferred)
         XCTAssertTrue(controller.toggleImmersiveMode())
-        XCTAssertEqual(frames()[tokens[0]]?.size, AdaptiveSizing.preferred)
+        XCTAssertEqual(frames()[tokens[0]]?.size, preferred)
         XCTAssertTrue(controller.toggleImmersiveMode())
 
         let tile = try XCTUnwrap(engine.tile(containing: tokens[0], in: workspace))
@@ -109,7 +125,7 @@ final class AdaptiveSizingTests: XCTestCase {
         let normalLeft = try XCTUnwrap(normal[tokens[0]])
         let normalRight = try XCTUnwrap(normal[tokens[1]])
         XCTAssertEqual(normalLeft.size, requested)
-        XCTAssertEqual(normalRight.size, AdaptiveSizing.preferred)
+        XCTAssertEqual(normalRight.size, preferred)
         XCTAssertEqual(normalRight.minX - normalLeft.maxX, 16)
         let saved = engine.persistedPlacements(in: workspace)
 
@@ -118,7 +134,7 @@ final class AdaptiveSizingTests: XCTestCase {
         let immersiveLeft = try XCTUnwrap(immersive[tokens[0]])
         let immersiveRight = try XCTUnwrap(immersive[tokens[1]])
         XCTAssertEqual(immersiveLeft.size, requested)
-        XCTAssertEqual(immersiveRight.size, AdaptiveSizing.preferred)
+        XCTAssertEqual(immersiveRight.size, preferred)
         XCTAssertEqual(immersiveRight.minX, immersiveLeft.maxX)
         XCTAssertEqual(immersiveLeft.union(immersiveRight).midX, screen.midX)
         XCTAssertEqual(engine.persistedPlacements(in: workspace), saved)
@@ -188,8 +204,8 @@ final class AdaptiveSizingTests: XCTestCase {
         }
         _ = engine.syncWindows(Array(tokens.prefix(2)), in: ws, focusedToken: nil, bootstrapScreen: screen)
         let pair = engine.calculateLayout(for: ws, screen: screen)
-        XCTAssertEqual(pair[tokens[0]]?.size, AdaptiveSizing.preferred)
-        XCTAssertEqual(pair[tokens[1]]?.size, AdaptiveSizing.preferred)
+        XCTAssertEqual(pair[tokens[0]]?.size, fullHD)
+        XCTAssertEqual(pair[tokens[1]]?.size, fullHD)
     }
 
     func testConflictingRestorePathsKeepIndividualSizesWithoutReapplyingThem() throws {
@@ -281,7 +297,7 @@ final class AdaptiveSizingTests: XCTestCase {
         XCTAssertTrue(engine.interactiveResizeUpdate(currentLocation: CGPoint(x: 640, y: 0)))
         XCTAssertTrue(engine.interactiveResizeEnd())
         XCTAssertNotNil(engine.stepLayoutHistory(.undo, in: ws))
-        XCTAssertEqual(engine.calculateLayout(for: ws, screen: screen)[tokens[0]]?.size, AdaptiveSizing.preferred)
+        XCTAssertEqual(engine.calculateLayout(for: ws, screen: screen)[tokens[0]]?.size, fullHD)
         XCTAssertNotNil(engine.stepLayoutHistory(.redo, in: ws))
         let wide = CGSize(width: 2560, height: 1080)
         XCTAssertEqual(engine.calculateLayout(for: ws, screen: screen)[tokens[0]], AdaptiveSizing.centered(wide, in: screen))
@@ -290,11 +306,11 @@ final class AdaptiveSizingTests: XCTestCase {
         let original = root.splitRatio
         let expanded = engine.calculateLayout(for: ws, screen: screen)
         XCTAssertEqual(expanded[tokens[0]]?.size, wide)
-        XCTAssertEqual(expanded[tokens[1]]?.size, AdaptiveSizing.preferred)
+        XCTAssertEqual(expanded[tokens[1]]?.size, fullHD)
         XCTAssertEqual(root.splitRatio, original)
         XCTAssertTrue(engine.balanceSizes(in: ws))
         let balanced = engine.calculateLayout(for: ws, screen: screen)
-        for rect in balanced.values { XCTAssertEqual(rect.size, AdaptiveSizing.preferred) }
+        for rect in balanced.values { XCTAssertEqual(rect.size, fullHD) }
         engine.settings.adaptiveSizing = false
         _ = engine.calculateLayout(for: ws, screen: screen)
         XCTAssertEqual(root.resizeRatio, original)
@@ -309,7 +325,7 @@ final class AdaptiveSizingTests: XCTestCase {
         second.setPreferredSize(for: tokens[1], width: 2050, height: 1150)
         XCTAssertTrue(engine.resetPreferredSize(for: tokens[0], in: ws, tabbedScreen: screen))
         let frames = engine.calculateLayout(for: ws, screen: screen)
-        XCTAssertEqual(frames[tokens[0]]?.size, AdaptiveSizing.preferred)
+        XCTAssertEqual(frames[tokens[0]]?.size, fullHD)
         XCTAssertEqual(frames[tokens[1]]?.size, CGSize(width: 2050, height: 1150))
         XCTAssertFalse(engine.resetPreferredSize(for: tokens[0], in: ws, tabbedScreen: screen))
     }
@@ -323,7 +339,7 @@ final class AdaptiveSizingTests: XCTestCase {
         tile.freeFrame = manual
         XCTAssertTrue(engine.resetPreferredSize(for: tokens[0], in: ws, tabbedScreen: screen))
         let frame = try XCTUnwrap(engine.calculateLayout(for: ws, screen: screen)[tokens[0]])
-        XCTAssertEqual(frame.size, AdaptiveSizing.preferred)
+        XCTAssertEqual(frame.size, fullHD)
         XCTAssertEqual(frame.center, manual.center)
         XCTAssertFalse(engine.resetPreferredSize(for: tokens[0], in: ws, tabbedScreen: screen))
     }
@@ -343,8 +359,8 @@ final class AdaptiveSizingTests: XCTestCase {
         engine.addWindow(token: tokens[0], to: ws, activeWindowFrame: nil)
         let frames = engine.calculateLayout(for: ws, screen: screen)
         XCTAssertEqual(frames[tokens[2]]?.width, 2560)
-        XCTAssertEqual(frames[tokens[0]]?.size, AdaptiveSizing.preferred)
-        XCTAssertEqual(frames[tokens[1]]?.size, AdaptiveSizing.preferred)
+        XCTAssertEqual(frames[tokens[0]]?.size, fullHD)
+        XCTAssertEqual(frames[tokens[1]]?.size, fullHD)
         let small = CGRect(x: 0, y: 0, width: 5000, height: 1000)
         let compressed = engine.calculateLayout(for: ws, screen: small)
         XCTAssertEqual(compressed[tokens[2]]?.width, 2560)
@@ -362,7 +378,7 @@ final class AdaptiveSizingTests: XCTestCase {
         let first = try XCTUnwrap(frames[tokens[0]])
         let second = try XCTUnwrap(frames[tokens[1]])
         XCTAssertEqual(first.size, fixed)
-        XCTAssertEqual(second.size, AdaptiveSizing.preferred)
+        XCTAssertEqual(second.size, fullHD)
         XCTAssertEqual(first.midY, second.midY)
         XCTAssertEqual(first.union(second).midX, screen.midX)
     }
@@ -394,8 +410,11 @@ final class AdaptiveSizingTests: XCTestCase {
         engine.selectWorkspaceStyle(tabbed: true, in: ws)
         _ = engine.syncWindows([tokens[0]], in: ws, focusedToken: nil, bootstrapScreen: screen)
         let initial = engine.calculateLayout(for: ws, screen: screen)
-        XCTAssertEqual(initial[tokens[0]], AdaptiveSizing.centered(AdaptiveSizing.preferred, in: screen))
+        XCTAssertEqual(initial[tokens[0]], AdaptiveSizing.centered(fullHD, in: screen))
         let tile = try XCTUnwrap(engine.findNode(for: tokens[0], in: ws)?.tile)
+        engine.settings.adaptiveWindowSize = AdaptiveWindowSize.qhd.size
+        let qhd = engine.calculateLayout(for: ws, screen: screen)
+        XCTAssertEqual(qhd[tokens[0]]?.size, CGSize(width: 2560, height: 1440))
         let moved = CGRect(x: -5400, y: 200, width: 1200, height: 800)
         tile.freeFrame = moved
         XCTAssertEqual(engine.calculateLayout(for: ws, screen: screen)[tokens[0]], moved)
@@ -431,7 +450,28 @@ final class AdaptiveSizingTests: XCTestCase {
         XCTAssertEqual(frames[tokens[1]]?.size, desired.size)
     }
 
-    private func makeNiri() -> NiriLayoutEngine {
+    func testAutomaticTabbedGroupRestoresAtTheCurrentPreferredSize() throws {
+        let engine = makeDwindle()
+        engine.selectWorkspaceStyle(tabbed: true, in: ws)
+        let pair = Array(tokens.prefix(2))
+        _ = engine.syncWindows(pair, in: ws, focusedToken: nil, bootstrapScreen: screen)
+        engine.synchronizeTabbedGroups(
+            tokens: pair, preferred: tokens[1], previousSelection: nil, in: ws, initialFrame: { _ in nil }
+        )
+        XCTAssertEqual(engine.calculateLayout(for: ws, screen: screen)[tokens[1]]?.size, fullHD)
+        let saved = try engine.persistedPlacements(in: ws).mapValues {
+            try JSONDecoder().decode(PersistedDwindlePlacement.self, from: JSONEncoder().encode($0))
+        }
+        let restored = makeDwindle()
+        restored.settings.adaptiveWindowSize = AdaptiveWindowSize.qhd.size
+        restored.selectWorkspaceStyle(tabbed: true, in: ws)
+        XCTAssertTrue(restored.restoreInitialPlacements(saved, matching: pair, in: ws))
+        XCTAssertEqual(restored.inactiveGroupTokens(in: ws), [tokens[0]])
+        let frames = restored.calculateLayout(for: ws, screen: screen)
+        XCTAssertEqual(frames[tokens[1]]?.size, CGSize(width: 2560, height: 1440))
+    }
+
+    private func makeNiri(preferred: AdaptiveWindowSize = .fullHD) -> NiriLayoutEngine {
         let engine = NiriLayoutEngine()
         let monitor = Monitor(
             id: Monitor.ID(displayId: 97), displayId: 97, frame: screen, visibleFrame: screen,
@@ -440,11 +480,37 @@ final class AdaptiveSizingTests: XCTestCase {
         engine.syncWorkspaceAssignments([(workspaceId: ws, monitor: monitor)], orientations: [monitor.id: .horizontal])
         var settings = engine.globalResolvedSettings()
         settings.adaptiveSizing = true
+        settings.adaptiveWindowSize = preferred.size
         settings.alwaysCenterSingleColumn = true
-        settings.singleWindowFit = SingleWindowFit(mode: .custom)
+        settings.singleWindowFit = AdaptiveSizing.singleWindow(.fullScreen, explicit: false, preferred: preferred.size)
         settings.fitsVisibleContainerCount = false
         engine.updateMonitorSettings(settings, for: monitor.id)
         return engine
+    }
+
+    func testNiriUsesQHDInBothAxesAndKeepsManualWidth() throws {
+        let engine = makeNiri(preferred: .qhd)
+        let first = engine.addWindow(token: tokens[0], to: ws, afterSelection: nil)
+        let context = NiriInteractionContext(
+            workspaceId: ws, motion: .disabled, workingFrame: screen, gaps: 12, orientation: .horizontal
+        )
+        var state = ViewportState(selectedNodeId: first.id)
+        func layout() -> [WindowToken: CGRect] {
+            engine.resolvePrimaryContainerSpans(in: ws, workingFrame: screen, gaps: 12, orientation: .horizontal)
+            engine.ensureSelectionVisible(node: first, context: context, state: &state)
+            return engine.calculateLayout(
+                state: state, workspaceId: ws, monitorFrame: screen,
+                gaps: (horizontal: 12, vertical: 12), orientation: .horizontal
+            )
+        }
+        let preferred = CGSize(width: 2560, height: 1440)
+        XCTAssertEqual(layout()[tokens[0]]?.size, preferred)
+        _ = engine.addWindow(token: tokens[1], to: ws, afterSelection: nil)
+        let firstColumn = try XCTUnwrap(engine.findColumn(containing: first, in: ws))
+        engine.applyPrimarySpanResize(2200, to: firstColumn, orientation: .horizontal)
+        let pair = layout()
+        XCTAssertEqual(pair[tokens[0]]?.size, CGSize(width: 2200, height: 1440))
+        XCTAssertEqual(pair[tokens[1]]?.size, preferred)
     }
 
     func testResetNiriSizeRestoresBothAxesAndKeepsOtherColumnsPreferences() throws {
@@ -464,7 +530,7 @@ final class AdaptiveSizingTests: XCTestCase {
             state: ViewportState(selectedNodeId: first.id), workspaceId: ws, monitorFrame: screen,
             gaps: (horizontal: 12, vertical: 12), orientation: .horizontal
         )
-        XCTAssertEqual(frames[tokens[0]]?.size, AdaptiveSizing.preferred)
+        XCTAssertEqual(frames[tokens[0]]?.size, fullHD)
         XCTAssertEqual(frames[tokens[1]]?.size, CGSize(width: 2200, height: 1150))
         XCTAssertFalse(engine.resetWindowSize(first, in: ws, orientation: .horizontal))
     }
@@ -511,12 +577,12 @@ final class AdaptiveSizingTests: XCTestCase {
                 gaps: (horizontal: 12, vertical: 12), orientation: .horizontal
             )
         }
-        XCTAssertEqual(layout()[tokens[0]]?.size, AdaptiveSizing.preferred)
+        XCTAssertEqual(layout()[tokens[0]]?.size, fullHD)
         _ = engine.addWindow(token: tokens[1], to: ws, afterSelection: nil)
         let pair = layout()
         let editor = try XCTUnwrap(pair[tokens[0]])
         let browser = try XCTUnwrap(pair[tokens[1]])
-        XCTAssertEqual(editor.size, AdaptiveSizing.preferred)
+        XCTAssertEqual(editor.size, fullHD)
         XCTAssertNil(engine.hitTestTiled(point: CGPoint(x: editor.midX, y: editor.maxY + 100), in: ws))
         XCTAssertEqual(editor.union(browser).midX, screen.midX, accuracy: 1)
         let third = engine.addWindow(token: tokens[2], to: ws, afterSelection: nil)
@@ -554,6 +620,6 @@ final class AdaptiveSizingTests: XCTestCase {
             gaps: (horizontal: 12, vertical: 12), orientation: .horizontal
         )
         XCTAssertEqual(frames[tokens[0]]?.size, CGSize(width: 2560, height: 1200))
-        XCTAssertEqual(frames[tokens[1]]?.size, AdaptiveSizing.preferred)
+        XCTAssertEqual(frames[tokens[1]]?.size, fullHD)
     }
 }

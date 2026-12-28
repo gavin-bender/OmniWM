@@ -11,6 +11,10 @@ final class GapSettings {
     private nonisolated static let defaults = SettingsExport.Gaps.defaults()
     @ObservationIgnored var onChange: (() -> Void)?
 
+    var adaptiveWindowSize = GapSettings.defaults.adaptiveWindowSize {
+        didSet { onChange?() }
+    }
+
     var size = GapSettings.defaults.size {
         didSet { onChange?() }
     }
@@ -48,6 +52,7 @@ final class GapSettings {
             bottom: outerGapBottom
         )
         return SettingsExport.Gaps(
+            adaptiveWindowSize: adaptiveWindowSize,
             size: size,
             fullscreenUsesOuterGaps: fullscreenUsesOuterGaps,
             outer: outer
@@ -55,6 +60,7 @@ final class GapSettings {
     }
 
     func apply(_ gaps: SettingsExport.Gaps) {
+        adaptiveWindowSize = gaps.adaptiveWindowSize
         size = gaps.size
         outerGapLeft = gaps.outer.left
         outerGapRight = gaps.outer.right

@@ -19,7 +19,8 @@ extension NiriLayoutEngine {
         if settings.adaptiveSizing {
             workspace[keyPath: manualCountKey] = nil
             fitAdaptiveColumns(
-                in: workspaceId, workingFrame: workingFrame, gaps: gaps, orientation: orientation, motion: motion
+                in: workspaceId, workingFrame: workingFrame, gaps: gaps, orientation: orientation,
+                preferredSize: settings.adaptiveWindowSize, motion: motion
             )
             return
         }
@@ -73,11 +74,12 @@ extension NiriLayoutEngine {
         workingFrame: CGRect,
         gaps: CGFloat,
         orientation: Monitor.Orientation,
+        preferredSize: CGSize,
         motion: MotionSnapshot?
     ) {
         let projected = projectedColumns(in: workspaceId).filter { !$0.windows.isEmpty }
         let available = orientation == .horizontal ? workingFrame.width : workingFrame.height
-        let preferred = orientation == .horizontal ? AdaptiveSizing.preferred.width : AdaptiveSizing.preferred.height
+        let preferred = orientation == .horizontal ? preferredSize.width : preferredSize.height
         // Keep a near-full row visible and let additional columns scroll.
         let capacity = max(1, ((available - gaps) / (preferred * AdaptiveSizing.minimumFitFraction + gaps)).rounded(.down))
         let slots = min(capacity, CGFloat(max(1, projected.count)))

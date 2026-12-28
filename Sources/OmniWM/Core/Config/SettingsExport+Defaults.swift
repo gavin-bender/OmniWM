@@ -104,6 +104,7 @@ extension SettingsExport.Routing {
 extension SettingsExport.Gaps {
     static func defaults() -> Self {
         Self(
+            adaptiveWindowSize: .standard,
             size: 16,
             fullscreenUsesOuterGaps: false,
             outer: SettingsExport.OuterGaps(left: 0, right: 0, top: 0, bottom: 0)

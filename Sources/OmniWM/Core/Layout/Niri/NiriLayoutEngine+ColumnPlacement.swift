@@ -217,8 +217,9 @@ extension NiriLayoutEngine {
         case .horizontal: parksFullWidthNeighbors ? 0 : context.area.workingFrame.width * 0.25
         case .vertical: context.area.workingFrame.height * 0.25
         }
+        let settings = effectiveSettings(in: selection.workspaceId)
         let pass = NiriColumnLayoutPass(
-            adaptiveSizing: effectiveSettings(in: selection.workspaceId).adaptiveSizing,
+            adaptiveWindowSize: settings.adaptiveSizing ? settings.adaptiveWindowSize : nil,
             context: context,
             viewport: NiriLayoutViewport(
                 area: context.area, orientation: context.orientation, workspaceOffset: 0,
@@ -287,7 +288,7 @@ extension NiriLayoutEngine {
             windows: column.windows,
             placement: columnPlacement(
                 column, canonical: visibility.canonicalRect, rendered: renderedRect,
-                context: pass.context, adaptive: pass.adaptiveSizing
+                context: pass.context, preferredSize: pass.adaptiveWindowSize
             ),
             context: NiriContainerLayoutContext(
                 frames: pass.context.frames,
@@ -303,9 +304,9 @@ extension NiriLayoutEngine {
 
     func columnPlacement(
         _ column: NiriProjectedColumn, canonical: CGRect, rendered: CGRect,
-        context: NiriCalculationContext, adaptive: Bool
+        context: NiriCalculationContext, preferredSize: CGSize?
     ) -> NiriContainerPlacement {
-        guard adaptive else {
+        guard let preferredSize else {
             return NiriContainerPlacement(canonicalRect: canonical, renderedRect: rendered, secondarySpanOverride: nil)
         }
         var rect = canonical
@@ -323,7 +324,7 @@ extension NiriLayoutEngine {
                     availableSpace: horizontal ? rect.height : rect.width, gap: gap
                 ) ?? (horizontal ? rect.height : rect.width)
             case .auto:
-                target = horizontal ? AdaptiveSizing.preferred.height : AdaptiveSizing.preferred.width
+                target = horizontal ? preferredSize.height : preferredSize.width
             }
             let resolved = horizontal ? window.constraints.clampHeight(target) : window.constraints.clampWidth(target)
             span = column.column.isTabbed ? max(span, resolved + 2 * gap) : span + resolved + gap

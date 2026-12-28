@@ -89,7 +89,7 @@ extension DwindleLayoutEngine {
             let newNode = addWindow(token: token, to: workspaceId, activeWindowFrame: activeFrame)
             // Saved paths can conflict when windows return in batches. A new
             // window's preferred size is still valid outside its old branch.
-            if let placement = fallbackPlacements[token], placement.tabbedFrame == nil,
+            if let placement = fallbackPlacements[token], !placement.isTabbed,
                placement.requestedWidth != nil || placement.requestedHeight != nil,
                let state = existingState(for: workspaceId), state.tabbedMembers == nil {
                 state.leafByToken[token]?.tile?.setPreferredSize(

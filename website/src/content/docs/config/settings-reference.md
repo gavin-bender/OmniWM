@@ -163,6 +163,7 @@ Gaps between tiled windows and screen edges (points).
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `size` | float | `16.0` | Stored inner gap between tiled windows. An enabled focus border may raise the runtime-effective gap without rewriting this value. |
+| `adaptiveWindowSize` | string | `"2560x1440"` | Preferred window size in points for adaptive Niri, Dwindle, and Window Tabs. Use `"1920x1080"` for smaller windows. |
 | `fullscreenUsesOuterGaps` | boolean | `false` | Keep outer gaps in fullscreen layouts and outside animated workspace slides. Slides always exclude reserved workspace-bar and room space. |
 | `outer.left` | float | `0.0` | Outer gap at the left screen edge. |
 | `outer.right` | float | `0.0` | Outer gap at the right screen edge. |

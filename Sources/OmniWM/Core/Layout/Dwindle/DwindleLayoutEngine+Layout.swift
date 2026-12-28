@@ -19,8 +19,11 @@ extension DwindleLayoutEngine {
         let calculationSettings = calculationSettings ?? settings
         state.adaptiveBounds = calculationSettings.adaptiveSizing ? screen : nil
         if state.tabbedMembers != nil {
-            return tabbedFrames(state: state, screen: screen, fullscreen: fullscreenScreen ?? screen,
-                                barTop: tabBarTop ?? screen.maxY, touchMovedTab: touchMovedTab)
+            let preferredSize = calculationSettings.adaptiveSizing ? calculationSettings.adaptiveWindowSize : nil
+            return tabbedFrames(
+                state: state, screen: screen, fullscreen: fullscreenScreen ?? screen,
+                barTop: tabBarTop ?? screen.maxY, touchMovedTab: touchMovedTab, preferredSize: preferredSize
+            )
         }
         let excludedTokens = state.excludedTokens
         prepareProjectedLayoutFacts(
@@ -35,7 +38,7 @@ extension DwindleLayoutEngine {
         output.reserveCapacity(state.root.projectedVisibleLeafCount)
         let tilingArea: CGRect
         if calculationSettings.adaptiveSizing {
-            let measure = measureAdaptive(state.root, excluding: excludedTokens, gap: calculationSettings.innerGap)
+            let measure = measureAdaptive(state.root, excluding: excludedTokens, settings: calculationSettings)
             tilingArea = AdaptiveSizing.centered(measure.size, in: screen)
         } else {
             tilingArea = screen
