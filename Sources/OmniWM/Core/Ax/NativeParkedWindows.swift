@@ -20,6 +20,7 @@ final class NativeParkedWindows {
     private let key = "nativeParkedWindowOrders"
     private var records: [UInt32: Owner] = [:]
     private var unconfirmedOrders: Set<UInt32> = []
+    private var started = false
     private var active = false
     private let previewKey = "nativeParkedWindowPreviews"
     private var previews: [UInt32: ParkedPreview] = [:]
@@ -90,7 +91,8 @@ final class NativeParkedWindows {
     }
 
     func start() {
-        guard !active else { return }
+        guard !started else { return }
+        started = true
         if let data = defaults.data(forKey: key),
            let previous = try? JSONDecoder().decode([UInt32: Owner].self, from: data) {
             records = previous
@@ -99,8 +101,13 @@ final class NativeParkedWindows {
            let previous = try? JSONDecoder().decode([UInt32: ParkedPreview].self, from: data) {
             previews = previous.filter { $0.value.borrowedVisible || records[$0.key] == $0.value.owner }
         }
-        active = available()
-        if active { restoreAll() }
+        activateIfAvailable()
+    }
+
+    func activateIfAvailable() {
+        guard started, !active, available() else { return }
+        active = true
+        restoreAll()
     }
 
     func owns(_ token: WindowToken) -> Bool {
@@ -207,6 +214,7 @@ final class NativeParkedWindows {
     func stop() {
         restoreAll()
         active = false
+        started = false
     }
 
     private func restoreAll() {

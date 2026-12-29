@@ -7,6 +7,43 @@ import XCTest
 
 @MainActor
 final class NativeParkedWindowsTests: XCTestCase {
+    func testHelperLoadedAfterStartupRecoversParkingOnce() throws {
+        let suite = "NativeParkedWindowsTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let token = WindowToken(pid: 7, windowId: 8)
+        let id = UInt32(token.windowId)
+        let identity = NativeParkedWindows.Owner(pid: token.pid, launchDate: Date())
+        defaults.set(try JSONEncoder().encode([id: identity]), forKey: "nativeParkedWindowOrders")
+        var helperAvailable = false
+        var orderedIn = false
+        var orders: [Bool] = []
+        let manager = NativeParkedWindows(
+            defaults: defaults, owner: { _ in identity }, orderedIn: { _ in orderedIn },
+            order: { _, visible in
+                orders.append(visible)
+                orderedIn = visible
+                return true
+            }, available: { helperAvailable }
+        )
+
+        manager.start()
+        XCTAssertTrue(manager.owns(token))
+        XCTAssertTrue(orders.isEmpty)
+
+        helperAvailable = true
+        manager.activateIfAvailable()
+        manager.activateIfAvailable()
+        XCTAssertEqual(orders, [true])
+        XCTAssertFalse(manager.owns(token))
+        manager.hide(token)
+        XCTAssertTrue(manager.canPreview(token))
+        manager.stop()
+        manager.activateIfAvailable()
+        manager.hide(token)
+        XCTAssertEqual(orders, [true, false, true])
+    }
+
     func testKernelStartDateIsStableAcrossParkingRecordRoundTrip() throws {
         let pid = getpid()
         let start = try XCTUnwrap(NativeParkedWindows.kernelStartDate(pid))

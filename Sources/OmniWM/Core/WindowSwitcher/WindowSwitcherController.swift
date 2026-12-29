@@ -207,6 +207,8 @@ extension WindowSwitcherController {
             hold = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(90))
                 guard !Task.isCancelled, let self, isVisible else { return }
+                // The user can reload the Dock helper after OmniWM has launched.
+                self.controller?.axManager.nativeParks.activateIfAvailable()
                 hold = nil
                 render()
             }

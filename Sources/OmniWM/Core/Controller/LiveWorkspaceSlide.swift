@@ -346,8 +346,9 @@ extension WorkspaceSwipePresentation {
         let incoming = participants(flight.destination)
         let ids = (outgoing + incoming).map { UInt32($0.token.windowId) }
         auditRetiredSlides(onlyPending: true)
-        let inventory = SkyLight.shared.queryWindowInfo(windowIds: Set(ids), includeOrderedIn: true) ?? [:]
         let nativeParks = controller.axManager.nativeParks
+        nativeParks.activateIfAvailable()
+        let inventory = SkyLight.shared.queryWindowInfo(windowIds: Set(ids), includeOrderedIn: true) ?? [:]
         let placementMonitors = controller.workspaceManager.monitors.map(HiddenPlacementMonitorContext.init)
         let batchOptedIn = Bundle.main.bundleIdentifier == "com.barut.OmniWM.dev"
             && UserDefaults.standard.bool(forKey: "ExperimentalBatchWorkspaceSwipes")
