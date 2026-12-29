@@ -144,6 +144,22 @@ final class ShellControlCenterDisplaysTests: XCTestCase {
             XCTAssertEqual(widget.invoke(slider.content.action, view: OMNI_VIEW_POPOUT, event: event), [])
         }
 
+        func click(_ label: String, command: String) throws {
+            widget.layoutPopout()
+            let handle = try XCTUnwrap(widget.surface.layout.core.elements {
+                widget.text.string($0.help) == label && widget.text.string($0.action) == command
+            }.first)
+            let frame = CGRect(widget.surface.layout.core.absoluteFrame(of: handle))
+            let point = CGPoint(x: frame.midX, y: frame.midY)
+            widget.surface.press(at: point)
+            widget.surface.releaseFromMouse(
+                visiblePoint: point, at: point, event: ShellEvent(), timestamp: CACurrentMediaTime()
+            )
+            XCTAssertEqual(widget.clicks.last?.action, command)
+            XCTAssertEqual(widget.actions.last.map { $0 & OMNI_ACTION_HANDLER }, 0)
+            XCTAssertEqual(widget.events.last?.event.mouseClick, true)
+        }
+
         XCTAssertEqual(try control("Desktop scale").content.value, 500)
         XCTAssertEqual(try control("Apply desktop scale").content.action, 0)
         try move(0.73, phase: .ended)
@@ -155,16 +171,16 @@ final class ShellControlCenterDisplaysTests: XCTestCase {
         try move(nil, phase: .cancelled)
         XCTAssertTrue(labels().contains("135%"))
 
-        let apply = try control("Apply desktop scale").content.action
-        XCTAssertEqual(widget.invoke(apply, view: OMNI_VIEW_POPOUT), ["desktop-scale 135"])
+        try click("Apply desktop scale", command: "desktop-scale 135")
+        widget.set("desktopScale") {
+            ShellDesktopScale(preset: .scale135, changing: false, canRestore: true, message: nil).write(into: &$0)
+        }
         XCTAssertEqual(try control("Apply desktop scale").content.action, 0)
 
         let largest = try control("Select 200%").content.action
         XCTAssertEqual(widget.invoke(largest, view: OMNI_VIEW_POPOUT), [])
-        let applyLargest = try control("Apply desktop scale").content.action
-        XCTAssertEqual(widget.invoke(applyLargest, view: OMNI_VIEW_POPOUT), ["desktop-scale 200"])
-        let restore = try control("Restore Native Display").content.action
-        XCTAssertEqual(widget.invoke(restore, view: OMNI_VIEW_POPOUT), ["desktop-scale restore"])
+        try click("Apply desktop scale", command: "desktop-scale 200")
+        try click("Restore Native Display", command: "desktop-scale restore")
 
         widget.set("desktopScale") {
             ShellDesktopScale(preset: .threeK, changing: true, canRestore: true, message: nil).write(into: &$0)

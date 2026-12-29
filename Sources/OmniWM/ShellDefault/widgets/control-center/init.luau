@@ -87,10 +87,6 @@ local function desktopScaleCard(ctx, scale)
     local selected = if draft and draft.base == scale.preset and not scale.changing then draft.value else scale.preset
     local index = table.find(presets, selected) or last
     local canApply = not scale.changing and selected ~= scale.preset
-    local function clearDraft(owner)
-        owner.state.desktopScaleDrag = nil
-        owner.state.desktopScaleDraft = nil
-    end
     local rows = { look.heading("Desktop Scale"),
         ui.row{ w = INNER, gap = 8,
             look.text{ text = tostring(presets[1]) .. "%", w = 34, size = 11, color = "secondaryForeground" },
@@ -124,20 +120,15 @@ local function desktopScaleCard(ctx, scale)
             ui.stack{ w = 64, h = 28, radius = look.radius(7), help = "Apply desktop scale",
                 fill = if canApply then "accent/0.18" else "foreground/0.06",
                 hover = if canApply then look.hover else nil,
-                onClick = if canApply then function(owner)
-                    clearDraft(owner)
-                    omniwm.run("desktop-scale " .. tostring(selected))
-                end else nil,
+                -- Display changes require the pointer origin from the native click.
+                onClick = if canApply then "desktop-scale " .. tostring(selected) else nil,
                 look.text{ text = "Apply", size = 12, weight = "semibold",
                     color = if canApply then "accent" else "secondaryForeground" } } } }
     if scale.changing then
         rows[#rows + 1] = look.text{ text = "Changing display scale…", size = 12, color = "secondaryForeground" }
     elseif scale.canRestore then
         rows[#rows + 1] = ui.row{ w = INNER, h = 27, gap = 8, radius = look.radius(6), help = "Restore Native Display",
-            hover = look.hover, onClick = function(owner)
-                clearDraft(owner)
-                omniwm.run("desktop-scale restore")
-            end,
+            hover = look.hover, onClick = "desktop-scale restore",
             look.glyph{ name = "arrow.uturn.backward", w = 16, h = 16, size = 12, color = "secondaryForeground" },
             look.text{ text = "Restore Native Display", size = 12 } }
     end
