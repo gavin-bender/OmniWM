@@ -58,6 +58,11 @@ struct RuntimeCommunityUpdates: Codable, Equatable, Sendable {
     let count: Int
 }
 
+struct RuntimeDesktopScale: Codable, Equatable, Sendable {
+    let displayUUID: String
+    let percent: Int
+}
+
 struct RuntimeState: Codable, Equatable, Sendable {
     var windowRestoreCatalog: PersistedWindowRestoreCatalog?
     var updaterLastCheckedAt: Date?
@@ -81,6 +86,7 @@ struct RuntimeState: Codable, Equatable, Sendable {
     var menuBarHideHold: MenuBarHideHold?
     var statusItemDisplay: CGDirectDisplayID?
     var inactiveDimmingRecords: [InactiveDimmingRecord]?
+    var desktopScale: RuntimeDesktopScale?
 }
 
 @MainActor
@@ -425,6 +431,15 @@ final class RuntimeStateStore {
 }
 
 extension RuntimeStateStore {
+    var desktopScale: RuntimeDesktopScale? {
+        get { state.desktopScale }
+        set {
+            guard state.desktopScale != newValue else { return }
+            state.desktopScale = newValue
+            scheduleSave()
+        }
+    }
+
     var previewCaptureMode: PreviewCaptureMode {
         get { state.previewCaptureMode ?? .limited }
         set {

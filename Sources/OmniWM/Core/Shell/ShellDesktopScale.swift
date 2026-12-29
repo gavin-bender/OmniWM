@@ -23,9 +23,10 @@ struct ShellDesktopScale: Equatable, Sendable, ShellValueWritable {
     let changing: Bool
     let canRestore: Bool
     let message: String?
+    var emergencyShortcut: String? = nil
 
     func write(into writer: inout ShellValueWriter) {
-        writer.map(5)
+        writer.map(6)
         writer.key("preset")
         writer.number(Double(preset.rawValue))
         writer.key("presets")
@@ -37,6 +38,8 @@ struct ShellDesktopScale: Equatable, Sendable, ShellValueWritable {
         writer.bool(canRestore)
         writer.key("message")
         if let message { writer.string(message) } else { writer.null() }
+        writer.key("emergencyShortcut")
+        if let emergencyShortcut { writer.string(emergencyShortcut) } else { writer.null() }
     }
 }
 
@@ -79,7 +82,8 @@ final class ShellDesktopScaleMonitor: ShellDeviceSource {
             let scale = DesktopScale.shared
             guard scale.available else { return nil }
             return ShellDesktopScale(
-                preset: scale.preset, changing: scale.isChanging, canRestore: scale.hasSession, message: scale.message
+                preset: scale.preset, changing: scale.isChanging, canRestore: scale.hasSession,
+                message: scale.message, emergencyShortcut: scale.emergencyShortcut
             )
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in

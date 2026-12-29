@@ -62,14 +62,50 @@ final class DesktopScale {
     private(set) var isChanging = false
     private(set) var message: String?
     private(set) var hasSession = false
+    private(set) var emergencyShortcut: String?
 
     @ObservationIgnored private var session: Process?
     @ObservationIgnored private var input: FileHandle?
     @ObservationIgnored private var watchdog: Task<Void, Never>?
     @ObservationIgnored private var finishing = false
     @ObservationIgnored private var timedOut = false
+    @ObservationIgnored private weak var runtimeState: RuntimeStateStore?
+    @ObservationIgnored private var screenObserver: NSObjectProtocol?
+    @ObservationIgnored private var wakeObserver: NSObjectProtocol?
+    @ObservationIgnored private var displaySleepObservation: DisplaySleepObservation?
+    @ObservationIgnored private var recovery: Task<Void, Never>?
+    @ObservationIgnored private var retryAfter: ContinuousClock.Instant?
 
     private init() {}
+
+    func start(runtimeState: RuntimeStateStore) {
+        self.runtimeState = runtimeState
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.displayEnvironmentChanged() }
+        }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.displayEnvironmentChanged() }
+        }
+        displaySleepObservation = DisplaySleepObservation { [weak self] asleep in
+            if !asleep { self?.displayEnvironmentChanged() }
+        }
+        displayEnvironmentChanged()
+    }
+
+    func shutdown() {
+        cancelRecovery()
+        watchdog?.cancel()
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+        screenObserver = nil
+        wakeObserver = nil
+        displaySleepObservation = nil
+        stop()
+    }
 
     func refreshAvailability() {
         available = session != nil || OmniWMDesktopScaleDisplay() != 0 || message != nil
@@ -77,6 +113,7 @@ final class DesktopScale {
 
     func select(_ target: Preset) {
         guard !isChanging, target != preset else { return }
+        cancelRecovery()
         message = nil
         if let input {
             beginChange()
@@ -89,11 +126,16 @@ final class DesktopScale {
             return
         }
         let display = OmniWMDesktopScaleDisplay()
-        guard display != 0, let executable = Bundle.main.executableURL, target != .native else {
-            message = "Connect only the Odyssey G95NC at 7680 × 2160 and 120 Hz."
+        guard display != 0 else {
+            message = "Connect the Odyssey G95NC in extended mode at 7680 × 2160 and 120 Hz."
             return
         }
+        startSession(target, display: display)
+    }
 
+    private func startSession(_ target: Preset, display: CGDirectDisplayID) {
+        guard let executable = Bundle.main.executableURL, target != .native else { return }
+        message = nil
         let process = Process()
         let commands = Pipe()
         let output = Pipe()
@@ -115,7 +157,7 @@ final class DesktopScale {
         }
         let physical = Display(
             id: display,
-            name: NSScreen.screens.first?.localizedName ?? "Odyssey G95NC",
+            name: NSScreen.screens.first(where: { $0.displayId == display })?.localizedName ?? "Odyssey G95NC",
             uuid: SkyLight.displayUUID(for: display)
         )
         Self.physical.withLock { $0 = physical }
@@ -134,10 +176,7 @@ final class DesktopScale {
                 while let newline = pending.firstIndex(of: 10) {
                     let line = String(decoding: pending[..<newline], as: UTF8.self)
                     pending.removeSubrange(...newline)
-                    if line.hasPrefix("scale="), let scale = Int(line.dropFirst(6)),
-                       let confirmed = Preset(rawValue: scale) {
-                        await self?.confirm(confirmed)
-                    }
+                    await self?.receiveWorkerMessage(line)
                 }
             }
             process.waitUntilExit()
@@ -146,6 +185,8 @@ final class DesktopScale {
     }
 
     func restoreNative() {
+        cancelRecovery()
+        runtimeState?.desktopScale = nil
         guard session != nil, !finishing else { return }
         beginChange()
         stop()
@@ -157,6 +198,37 @@ final class DesktopScale {
 
     nonisolated static func isMirrorSource(_ display: CGDirectDisplayID) -> Bool {
         OmniWMIsDesktopScaleSource(display)
+    }
+
+    private func displayEnvironmentChanged() {
+        refreshAvailability()
+        scheduleRecovery()
+    }
+
+    private func scheduleRecovery() {
+        guard session == nil, recovery == nil, let saved = runtimeState?.desktopScale,
+              let target = Preset(rawValue: saved.percent), target != .native,
+              retryAfter.map({ ContinuousClock.now >= $0 }) ?? true
+        else { return }
+
+        recovery = Task { [weak self] in
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled, let self else { return }
+                let display = OmniWMDesktopScaleDisplay()
+                guard display != 0, SkyLight.displayUUID(for: display) == saved.displayUUID else { continue }
+                recovery = nil
+                retryAfter = ContinuousClock.now + .seconds(20)
+                startSession(target, display: display)
+                return
+            }
+            self?.recovery = nil
+        }
+    }
+
+    private func cancelRecovery() {
+        recovery?.cancel()
+        recovery = nil
     }
 
     private func beginChange() {
@@ -177,19 +249,39 @@ final class DesktopScale {
         input = nil
     }
 
+    private func receiveWorkerMessage(_ line: String) {
+        if line == "emergency-stop" {
+            restoreNative()
+            runtimeState?.flushNow()
+        } else if line == "emergency-shortcut=1" {
+            emergencyShortcut = "⌃⌥⇧Esc"
+        } else if line.hasPrefix("scale="), let scale = Int(line.dropFirst(6)),
+                  let confirmed = Preset(rawValue: scale) {
+            confirm(confirmed)
+        }
+    }
+
     private func confirm(_ preset: Preset) {
         guard !finishing else { return }
         self.preset = preset
+        retryAfter = nil
+        if preset == .native {
+            runtimeState?.desktopScale = nil
+        } else if let uuid = Self.physicalDisplay()?.uuid {
+            runtimeState?.desktopScale = RuntimeDesktopScale(displayUUID: uuid, percent: preset.rawValue)
+        }
         isChanging = false
         watchdog?.cancel()
     }
 
     private func didExit(status: Int32) {
+        let interrupted = (!finishing || timedOut) && preset != .native
         watchdog?.cancel()
         try? input?.close()
         input = nil
         session = nil
         hasSession = false
+        emergencyShortcut = nil
         Self.physical.withLock { $0 = nil }
         preset = .native
         isChanging = false
@@ -201,12 +293,13 @@ final class DesktopScale {
         } else {
             message = switch status {
             case 0: nil
-            case 3: "Connect only the Odyssey G95NC at 7680 × 2160 and 120 Hz."
+            case 3: "Connect the Odyssey G95NC in extended mode at 7680 × 2160 and 120 Hz."
             case 9: "The display connection changed. Native mode was restored."
             default: "Could not apply desktop scaling."
             }
         }
         timedOut = false
         refreshAvailability()
+        if interrupted { scheduleRecovery() }
     }
 }

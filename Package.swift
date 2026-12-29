@@ -42,6 +42,7 @@ let package = Package(
             cSettings: [.unsafeFlags(["-fobjc-arc"]), .treatAllWarnings(as: .error)],
             linkerSettings: [
                 .linkedFramework("AppKit"),
+                .linkedFramework("Carbon"),
                 .linkedFramework("CoreGraphics"),
                 .linkedFramework("IOKit"),
                 .linkedFramework("QuartzCore")

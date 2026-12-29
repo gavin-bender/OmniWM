@@ -2,6 +2,7 @@
 #import "OmniWMDisplayScale.h"
 #import "SkyLightVirtualDisplay.h"
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 #import <IOKit/IOKitLib.h>
 #import <QuartzCore/QuartzCore.h>
 #import <dlfcn.h>
@@ -58,6 +59,34 @@ static volatile sig_atomic_t stopRequested;
 static void requestStop(int signalNumber) {
     (void)signalNumber;
     stopRequested = 1;
+}
+
+static const OSType emergencyHotKeySignature = 0x4F4D4453;
+
+static OSStatus emergencyHotKeyPressed(EventHandlerCallRef next, EventRef event, void *context) {
+    (void)next;
+    (void)context;
+    EventHotKeyID hotKey;
+    if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL,
+                          sizeof(hotKey), NULL, &hotKey) != noErr ||
+        hotKey.signature != emergencyHotKeySignature || hotKey.id != 1) return eventNotHandledErr;
+    if (!stopRequested) {
+        stopRequested = 1;
+        puts("emergency-stop");
+    }
+    return noErr;
+}
+
+static EventHotKeyRef registerEmergencyStop(EventHandlerRef *handler) {
+    EventTargetRef target = GetApplicationEventTarget();
+    EventTypeSpec pressed = {kEventClassKeyboard, kEventHotKeyPressed};
+    if (InstallEventHandler(target, emergencyHotKeyPressed, 1, &pressed, NULL, handler) != noErr) return NULL;
+    EventHotKeyID hotKey = {emergencyHotKeySignature, 1};
+    EventHotKeyRef reference = NULL;
+    if (RegisterEventHotKey(kVK_Escape, controlKey | optionKey | shiftKey, hotKey, target, 0, &reference) != noErr) {
+        return NULL;
+    }
+    return reference;
 }
 
 static id framebufferProperty(io_service_t service, CFStringRef key) {
@@ -124,7 +153,7 @@ static int32_t modeID(CGDisplayModeRef mode) {
 // Mirroring uses session scope. Teardown explicitly restores the starting mode.
 static CGError apply(CGDirectDisplayID physical, CGDisplayModeRef physicalMode,
                      CGDirectDisplayID virtualDisplay, CGDisplayModeRef virtualMode, BOOL mirror,
-                     CGConfigureOption scope) {
+                     const CGPoint *origin) {
     CGDisplayConfigRef config = NULL;
     CGError result = CGBeginDisplayConfiguration(&config);
     if (result != kCGErrorSuccess) return result;
@@ -135,11 +164,15 @@ static CGError apply(CGDirectDisplayID physical, CGDisplayModeRef physicalMode,
     if (result == kCGErrorSuccess && virtualDisplay && (!virtualMode || mirror)) {
         result = CGConfigureDisplayMirrorOfDisplay(config, physical, mirror ? virtualDisplay : kCGNullDirectDisplay);
     }
+    if (result == kCGErrorSuccess && origin) {
+        CGDirectDisplayID desktop = (mirror || virtualMode) ? virtualDisplay : physical;
+        result = CGConfigureDisplayOrigin(config, desktop, origin->x, origin->y);
+    }
     if (result != kCGErrorSuccess) {
         CGCancelDisplayConfiguration(config);
         return result;
     }
-    return CGCompleteDisplayConfiguration(config, scope);
+    return CGCompleteDisplayConfiguration(config, kCGConfigureForSession);
 }
 
 static CGError makePrimary(CGDirectDisplayID physical, CGDirectDisplayID virtualDisplay) {
@@ -147,8 +180,27 @@ static CGError makePrimary(CGDirectDisplayID physical, CGDirectDisplayID virtual
     CGDisplayConfigRef config = NULL;
     CGError result = CGBeginDisplayConfiguration(&config);
     if (result != kCGErrorSuccess) return result;
-    result = CGConfigureDisplayOrigin(config, physical, -(int32_t)CGDisplayBounds(physical).size.width, 0);
+    CGFloat left = 0;
+    for (NSScreen *screen in NSScreen.screens) {
+        NSNumber *number = screen.deviceDescription[@"NSScreenNumber"];
+        if (number && number.unsignedIntValue != virtualDisplay) {
+            left = MIN(left, CGRectGetMinX(CGDisplayBounds(number.unsignedIntValue)));
+        }
+    }
+    result = CGConfigureDisplayOrigin(config, physical, (int32_t)(left - CGDisplayBounds(physical).size.width), 0);
     if (result == kCGErrorSuccess) result = CGConfigureDisplayOrigin(config, virtualDisplay, 0, 0);
+    if (result != kCGErrorSuccess) {
+        CGCancelDisplayConfiguration(config);
+        return result;
+    }
+    return CGCompleteDisplayConfiguration(config, kCGConfigureForSession);
+}
+
+static CGError positionDesktop(CGDirectDisplayID display, CGPoint origin) {
+    CGDisplayConfigRef config = NULL;
+    CGError result = CGBeginDisplayConfiguration(&config);
+    if (result != kCGErrorSuccess) return result;
+    result = CGConfigureDisplayOrigin(config, display, origin.x, origin.y);
     if (result != kCGErrorSuccess) {
         CGCancelDisplayConfiguration(config);
         return result;
@@ -224,8 +276,7 @@ static BOOL mirrorMatchesMode(CGDirectDisplayID physical, CGDirectDisplayID disp
         CGDisplayModeGetPixelWidth(actual) == CGDisplayModeGetPixelWidth(expected) &&
         CGDisplayModeGetPixelHeight(actual) == CGDisplayModeGetPixelHeight(expected) &&
         fabs(CGDisplayModeGetRefreshRate(actual) - 120) < .2 &&
-        CGDisplayMirrorsDisplay(physical) == display && CGDisplayIsInHWMirrorSet(physical) &&
-        CGMainDisplayID() == display;
+        CGDisplayMirrorsDisplay(physical) == display && CGDisplayIsInHWMirrorSet(physical);
     if (actual) CGDisplayModeRelease(actual);
     return matches;
 }
@@ -242,9 +293,20 @@ static BOOL originalDisplayIsAwake(CGDirectDisplayID display, NSString *identity
     return CGDisplayIsOnline(display) && !CGDisplayIsAsleep(display) && [identity isEqual:displayIdentity(display)];
 }
 
+static NSSet<NSNumber *> *otherDesktops(CGDirectDisplayID physical, CGDirectDisplayID source) {
+    NSMutableSet<NSNumber *> *displays = [NSMutableSet set];
+    for (NSScreen *screen in NSScreen.screens) {
+        NSNumber *number = screen.deviceDescription[@"NSScreenNumber"];
+        if (number && number.unsignedIntValue != physical && number.unsignedIntValue != source) {
+            [displays addObject:number];
+        }
+    }
+    return displays;
+}
+
 static BOOL supportedSystem(void) {
     NSOperatingSystemVersion version = NSProcessInfo.processInfo.operatingSystemVersion;
-    return version.majorVersion == 27 && version.minorVersion == 2;
+    return version.majorVersion == 27 && (version.minorVersion == 2 || version.minorVersion == 3);
 }
 
 bool OmniWMIsDesktopScaleSource(uint32_t display) {
@@ -254,11 +316,15 @@ bool OmniWMIsDesktopScaleSource(uint32_t display) {
 
 uint32_t OmniWMDesktopScaleDisplay(void) {
     if (!supportedSystem()) return 0;
-    CGDisplayCount count = 0;
-    CGDirectDisplayID display = CGMainDisplayID();
-    if (CGGetOnlineDisplayList(0, NULL, &count) != kCGErrorSuccess || count != 1 ||
-        !CGDisplayIsOnline(display) || CGDisplayIsAsleep(display) || CGDisplayIsInMirrorSet(display) ||
-        ![NSScreen.screens.firstObject.localizedName isEqualToString:@"Odyssey G95NC"]) return 0;
+    CGDirectDisplayID display = 0;
+    for (NSScreen *screen in NSScreen.screens) {
+        if (![screen.localizedName isEqualToString:@"Odyssey G95NC"]) continue;
+        if (display) return 0;
+        NSNumber *number = screen.deviceDescription[@"NSScreenNumber"];
+        display = number.unsignedIntValue;
+    }
+    if (!display || !CGDisplayIsOnline(display) || CGDisplayIsAsleep(display) ||
+        CGDisplayIsInMirrorSet(display)) return 0;
     CGDisplayModeRef mode = CGDisplayCopyDisplayMode(display);
     if (!mode) return 0;
     BOOL native = CGDisplayModeGetWidth(mode) == 7680 && CGDisplayModeGetHeight(mode) == 2160 &&
@@ -306,6 +372,7 @@ static int serve(CGDirectDisplayID physical, CGDirectDisplayID source, NSTask *o
     while (!stopRequested) {
         @autoreleasepool {
             waitForEvents(.1);
+            if (stopRequested) break;
             if (!owner.running) return 9;
 
             double now = CACurrentMediaTime();
@@ -315,7 +382,8 @@ static int serve(CGDirectDisplayID physical, CGDirectDisplayID source, NSTask *o
                 BOOL intact = asleep || (mirrorMatchesMode(physical, source, active) &&
                     [timing isEqual:odysseyTiming()]);
                 mismatches = intact ? 0 : mismatches + 1;
-                if (mismatches >= 2) return 9;
+                // The panel can disappear and renegotiate its link during wake.
+                if (mismatches >= 5) return 9;
             }
             struct pollfd input = {STDIN_FILENO, POLLIN, 0};
             if (poll(&input, 1, 0) <= 0) continue;
@@ -334,8 +402,15 @@ static int serve(CGDirectDisplayID physical, CGDirectDisplayID source, NSTask *o
             int index = *end == '\0' && scale >= 100 && scale <= 200 ? presetIndex((int)scale) : -1;
             CGDisplayModeRef mode = index >= 0 ? modes[index] : NULL;
             if (!mode) return 2;
-            if (apply(physical, NULL, source, mode, NO, kCGConfigureForSession) != kCGErrorSuccess ||
+            CGPoint origin = CGDisplayBounds(source).origin;
+            if (apply(physical, NULL, source, mode, NO, NULL) != kCGErrorSuccess ||
                 !confirmMode(physical, source, mode, timing)) return 5;
+            // WindowServer can reposition a secondary mirror when its mode changes.
+            // Set the origin after the new mode has settled.
+            if (!CGPointEqualToPoint(CGDisplayBounds(source).origin, origin)) {
+                if (positionDesktop(source, origin) != kCGErrorSuccess ||
+                    !confirmMode(physical, source, mode, timing)) return 5;
+            }
             active = mode;
             mismatches = 0;
             printf("scale=%ld\n", scale);
@@ -355,15 +430,18 @@ static CGDirectDisplayID readSource(NSFileHandle *output) {
 }
 
 static BOOL restore(CGDirectDisplayID physical, CGDisplayModeRef mode, NSString *identity,
-                    NSDictionary *timing) {
+                    NSDictionary *timing, const CGPoint *origin) {
+    BOOL reapplied = NO;
     for (int attempt = 0; attempt < 10; attempt++) {
         if (originalDisplayIsAwake(physical, identity) && !CGDisplayIsInMirrorSet(physical)) {
             CGDisplayModeRef current = CGDisplayCopyDisplayMode(physical);
-            BOOL restored = current && CGMainDisplayID() == physical && modeID(current) == modeID(mode);
+            BOOL restored = current && modeID(current) == modeID(mode) &&
+                (!origin || CGPointEqualToPoint(CGDisplayBounds(physical).origin, *origin));
             if (current) CGDisplayModeRelease(current);
             if (restored && [timing isEqual:odysseyTiming()]) return YES;
-            if (attempt == 1 && !restored) {
-                apply(physical, mode, 0, NULL, NO, kCGConfigureForSession);
+            if (attempt > 0 && !reapplied && !restored) {
+                reapplied = YES;
+                apply(physical, mode, 0, NULL, NO, origin);
             }
         }
         waitForEvents(.1);
@@ -385,6 +463,9 @@ int OmniWMRunDesktopScaleSession(const char *executable, int scale) {
 
         CGDirectDisplayID physical = OmniWMDesktopScaleDisplay();
         if (!physical) return 3;
+        CGPoint originalOrigin = CGDisplayBounds(physical).origin;
+        BOOL wasPrimary = CGMainDisplayID() == physical;
+        NSSet<NSNumber *> *originalPeers = otherDesktops(physical, 0);
         NSDictionary *timing = odysseyTiming();
         NSString *identity = displayIdentity(physical);
         CGDisplayModeRef original = CGDisplayCopyDisplayMode(physical);
@@ -407,6 +488,11 @@ int OmniWMRunDesktopScaleSession(const char *executable, int scale) {
             return 4;
         }
 
+        // The worker owns the shortcut so it can restore the display even
+        // while the main app is busy handling a display change.
+        EventHandlerRef emergencyHandler = NULL;
+        EventHotKeyRef emergencyHotKey = registerEmergencyStop(&emergencyHandler);
+        if (emergencyHotKey) puts("emergency-shortcut=1");
         CGDirectDisplayID source = readSource(output.fileHandleForReading);
         int status = 4;
         if (source) {
@@ -430,16 +516,16 @@ int OmniWMRunDesktopScaleSession(const char *executable, int scale) {
             if (available && !stopRequested) {
                 CGDisplayModeRef initial = modes[initialIndex];
                 status = 5;
-                // WindowServer requires the source to be the main desktop first.
                 if (originalDisplayIsAwake(physical, identity) &&
                     CGDisplaySetDisplayMode(source, initial, NULL) == kCGErrorSuccess) {
                     waitForEvents(.55);
+                    // Replace the Odyssey's desktop without moving the menu bar to
+                    // the scaled source when a different display is already primary.
                     if (!stopRequested && originalDisplayIsAwake(physical, identity) &&
-                        makePrimary(physical, source) == kCGErrorSuccess) {
+                        (!wasPrimary || makePrimary(physical, source) == kCGErrorSuccess)) {
                         waitForEvents(.55);
-                        if (!stopRequested && CGMainDisplayID() == source &&
-                            originalDisplayIsAwake(physical, identity) &&
-                            apply(physical, NULL, source, NULL, YES, kCGConfigureForSession) == kCGErrorSuccess &&
+                        if (!stopRequested && originalDisplayIsAwake(physical, identity) &&
+                            apply(physical, NULL, source, NULL, YES, &originalOrigin) == kCGErrorSuccess &&
                             confirmMode(physical, source, initial, timing)) {
                             printf("scale=%d\n", scale);
                             status = serve(physical, source, owner, modes, initial, timing);
@@ -451,13 +537,18 @@ int OmniWMRunDesktopScaleSession(const char *executable, int scale) {
                 if (modes[index]) CGDisplayModeRelease(modes[index]);
             }
             if (originalDisplayIsAwake(physical, identity) && CGDisplayMirrorsDisplay(physical) == source) {
-                apply(physical, original, source, NULL, NO, kCGConfigureForSession);
+                BOOL samePeers = [originalPeers isEqualToSet:otherDesktops(physical, source)];
+                apply(physical, original, source, NULL, NO, samePeers ? &originalOrigin : NULL);
             }
         }
         [commands.fileHandleForWriting closeFile];
         [owner waitUntilExit];
         waitForEvents(.5);
-        if (!restore(physical, original, identity, timing)) status = 6;
+        if (stopRequested) status = 0;
+        BOOL samePeers = [originalPeers isEqualToSet:otherDesktops(physical, 0)];
+        if (!restore(physical, original, identity, timing, samePeers ? &originalOrigin : NULL)) status = 6;
+        if (emergencyHotKey) UnregisterEventHotKey(emergencyHotKey);
+        if (emergencyHandler) RemoveEventHandler(emergencyHandler);
         CGDisplayModeRelease(original);
         return status;
     }

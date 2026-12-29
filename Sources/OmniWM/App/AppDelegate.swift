@@ -75,7 +75,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func applicationWillTerminate(_: Notification) {
-        DesktopScale.shared.restoreNative()
+        DesktopScale.shared.shutdown()
         BundledBeacon.shared.stop()
         settingsConfigNoticeController = nil
         statusBarController?.cleanup()
@@ -193,6 +193,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         startIPC(settings: settings, controller: controller)
         BundledBeacon.shared.updateTheme(controller.workspaceBarManager.appTheme())
         BundledBeacon.shared.start()
+        DesktopScale.shared.start(runtimeState: runtimeState)
         updateCoordinator.startAutomaticChecks(alongside: controller.checkCommunityUpdates(runtimeState:))
 
         beginLaunchPresentation(runtimeState: runtimeState, controller: controller)

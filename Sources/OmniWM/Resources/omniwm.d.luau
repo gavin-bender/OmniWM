@@ -442,6 +442,7 @@ export type DesktopScale = {
     changing: boolean,
     canRestore: boolean,
     message: string?,
+    emergencyShortcut: string?,
 }
 
 export type NotificationAction = {

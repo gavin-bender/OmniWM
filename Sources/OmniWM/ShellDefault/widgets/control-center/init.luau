@@ -130,7 +130,9 @@ local function desktopScaleCard(ctx, scale)
         rows[#rows + 1] = ui.row{ w = INNER, h = 27, gap = 8, radius = look.radius(6), help = "Restore Native Display",
             hover = look.hover, onClick = "desktop-scale restore",
             look.glyph{ name = "arrow.uturn.backward", w = 16, h = 16, size = 12, color = "secondaryForeground" },
-            look.text{ text = "Restore Native Display", size = 12 } }
+            look.text{ text = "Restore Native Display", size = 12, grow = 1 },
+            look.text{ text = scale.emergencyShortcut or "Shortcut unavailable", size = 11,
+                color = "secondaryForeground" } }
     end
     if scale.message then
         rows[#rows + 1] = look.text{ text = scale.message, size = 12, maxWidth = INNER, wrap = true,
