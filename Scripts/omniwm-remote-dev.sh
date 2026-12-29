@@ -37,13 +37,12 @@ fi
 unlock() { "${ssh_host[@]}" "rmdir '$cache/lock'" || true; }
 trap unlock EXIT
 
-# A receiver-side protect rule keeps build products out of --delete-excluded.
 # Mirror only build inputs; keep Git metadata and local app state out of it.
 sync_inputs=(rsync -rl --safe-links -e 'ssh -T -o BatchMode=yes'
   --exclude=.git --exclude=.DS_Store --exclude=__pycache__)
 echo "Syncing OmniWM build inputs to $host..."
-"${sync_inputs[@]}" -t --delete-excluded \
-  --filter='P /.build/' --filter='P /dist/' --filter='P /Frameworks/' \
+"${sync_inputs[@]}" -t --delete \
+  --exclude='/.build/' --exclude='/dist/' --exclude='/Frameworks/' \
   --include='/Sources/***' --include='/Resources/***' --include='/Scripts/***' --include='/styles/***' \
   --include='/Tests/***' \
   --include='/Package.swift' --include='/Package.resolved' --include='/Info.plist' \

@@ -49,7 +49,7 @@ if [[ -n "$developer_dir" ]]; then
 fi
 
 portable=false
-if ! xcrun --find xcodebuild >/dev/null 2>&1; then
+if ! xcrun --find xcodebuild >/dev/null 2>&1 || ! xcrun --sdk macosx --show-sdk-path >/dev/null 2>&1; then
   # Homelab has extracted Xcode developer tools but not a launchable Xcode.app.
   # Use the native SwiftPM backend with the extracted SDK and tools.
   [[ -x "$developer_dir/Toolchains/XcodeDefault.xctoolchain/usr/bin/ld" && -x "${toolchain:-/nonexistent}/bin/swiftc" ]] ||
