@@ -155,6 +155,11 @@ extension ShellWidgetPackage {
                 next.nightShift.map { $0.write(into: &writer) } ?? writer.null()
             }
         }
+        if changed & ShellDataKey.desktopScale.bit != 0 {
+            setValue(instance, .desktopScale) { writer in
+                next.desktopScale.map { $0.write(into: &writer) } ?? writer.null()
+            }
+        }
         if changed & ShellDataKey.awake.bit != 0 {
             setValue(instance, .awake) { writer in
                 next.awake.map { $0.write(into: &writer) } ?? writer.null()

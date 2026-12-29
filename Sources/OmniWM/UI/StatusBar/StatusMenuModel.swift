@@ -10,6 +10,7 @@ import SwiftUI
 final class StatusMenuModel {
     let settings: SettingsStore
     let communityService: CommunityCatalogService
+    let desktopScale = DesktopScale.shared
     private(set) weak var controller: WMController?
     var cliManager: AppCLIManager?
     var updateCoordinator: (any AppUpdateCoordinating)?
@@ -79,6 +80,7 @@ final class StatusMenuModel {
     func menuWillOpen() {
         menuPresentationGeneration += 1
         controller?.refreshDiagnosticsIssues()
+        desktopScale.refreshAvailability()
         refreshCLIStatus()
     }
 
@@ -124,8 +126,11 @@ final class StatusMenuModel {
         _ = controller?.commandHandler.performCommand(.fullscreen(.managed))
     }
 
-    var hasVisiblePageRows: Bool {
-        [StatusMenuItem.advanced, .diagnostics, .helpLinks].contains { isMenuItemVisible($0) }
+    var visiblePages: [StatusMenuPage] {
+        StatusMenuPage.allCases.filter { page in
+            if page == .desktopScale { return settings.statusMenu.showControls && desktopScale.available }
+            return page.menuItem.map(isMenuItemVisible) ?? false
+        }
     }
 
     func refreshCLIStatus() {

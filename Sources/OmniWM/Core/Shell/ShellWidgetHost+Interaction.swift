@@ -187,6 +187,12 @@ extension ShellWidgetHost {
             feed?.setAmbient(resources.ambientPlayer.state)
         case let .microphone(command): ShellAudio.perform(command)
         case let .brightness(command): resources.devices.brightness.perform(command)
+        case let .desktopScale(command):
+            guard state.name == "control-center", origin.event.mouseClick, origin.anchor != nil else { return }
+            switch command {
+            case let .select(preset): DesktopScale.shared.select(preset)
+            case .restore: DesktopScale.shared.restoreNative()
+            }
         case .toggleLogoLight: resources.devices.logoLight.toggle()
         case let .awake(command): resources.keepAwake(command)
         case let .pomodoroReminder(command):

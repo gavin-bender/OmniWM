@@ -125,6 +125,7 @@ enum ShellAction: Equatable, Sendable {
     case microphone(ShellMicrophoneCommand)
     case brightness(ShellBrightnessCommand)
     case nightShift(ShellNightShiftCommand)
+    case desktopScale(ShellDesktopScaleCommand)
     case awake(ShellAwakeCommand)
     case pomodoroReminder(PomodoroReminderCommand)
     case stopRingtone
@@ -169,6 +170,7 @@ enum ShellAction: Equatable, Sendable {
             return .ringtone(tone)
         },
         "night-shift": { ShellNightShiftCommand(words: $0).map(ShellAction.nightShift) },
+        "desktop-scale": { ShellDesktopScaleCommand(words: $0).map(ShellAction.desktopScale) },
         "media": { ShellMediaCommand(words: $0).map(ShellAction.media) },
         "calendar": { ShellCalendarCommand(words: $0).map(ShellAction.calendar) },
         "reminders": { ShellRemindersCommand(words: $0).map(ShellAction.reminders) },

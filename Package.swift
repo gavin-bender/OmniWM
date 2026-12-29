@@ -38,6 +38,16 @@ let package = Package(
             path: "Frameworks/GhosttyKit.xcframework"
         ),
         .target(
+            name: "OmniWMDisplayScale",
+            cSettings: [.unsafeFlags(["-fobjc-arc"]), .treatAllWarnings(as: .error)],
+            linkerSettings: [
+                .linkedFramework("AppKit"),
+                .linkedFramework("CoreGraphics"),
+                .linkedFramework("IOKit"),
+                .linkedFramework("QuartzCore")
+            ]
+        ),
+        .target(
             name: "OmniWMSystemGestures",
             cSettings: [.treatAllWarnings(as: .error)]
         ),
@@ -172,6 +182,7 @@ let package = Package(
                 "OmniWMIPC",
                 "OmniWMAudioTap",
                 "OmniWMCatalog",
+                "OmniWMDisplayScale",
                 "OmniWMLayerCorners",
                 "OmniWMLauncherSPI",
                 "OmniWMWiFiSPI",

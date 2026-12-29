@@ -126,6 +126,7 @@ extension ShellResources {
             }
         case .selectFocus,
              .powerMode,
+             .desktopScale,
              .ambient,
              .pomodoroReminder,
              .stopRingtone,

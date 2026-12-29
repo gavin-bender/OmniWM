@@ -6,6 +6,17 @@ import OmniWM
 import SwiftUI
 
 @main
+enum OmniWMEntry {
+    @MainActor
+    static func main() {
+        DesktopScaleWorker.runIfRequested(
+            executable: Bundle.main.executableURL?.path ?? CommandLine.arguments[0],
+            arguments: Array(CommandLine.arguments.dropFirst())
+        )
+        OmniWMApp.main()
+    }
+}
+
 struct OmniWMApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var bootstrap: AppBootstrapState

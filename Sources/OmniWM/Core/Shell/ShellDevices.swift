@@ -29,6 +29,7 @@ final class ShellDevices {
     let logoLight: ShellLogoLight
     let brightness: ShellDisplayBrightness
     let nightShift: ShellNightShiftMonitor
+    let desktopScale = ShellDesktopScaleMonitor()
     let spectrum: AudioSpectrumMonitor
 
     init(
@@ -75,6 +76,7 @@ extension ShellDataFeed {
         listen(devices.logoLight, !paused && demands(.logoLight), into: \.logoLight)
         listen(devices.brightness, !paused && demands(.brightness), into: \.brightness)
         listen(devices.nightShift, !paused && demands(.nightShift), into: \.nightShift)
+        listen(devices.desktopScale, !paused && demands(.desktopScale), into: \.desktopScale)
         listen(devices.spectrum, !paused && (demands(.spectrum) || demands(.tempo)), into: \.spectrum)
     }
 
@@ -91,6 +93,7 @@ extension ShellDataFeed {
         listen(devices.logoLight, false, into: \.logoLight)
         listen(devices.brightness, false, into: \.brightness)
         listen(devices.nightShift, false, into: \.nightShift)
+        listen(devices.desktopScale, false, into: \.desktopScale)
         listen(devices.spectrum, false, into: \.spectrum)
     }
 

@@ -79,26 +79,64 @@ local function brightnessCard(ctx, unavailable: string)
     return card{ look.heading("Brightness"), ui.column(rows) }
 end
 
+local function desktopScaleCard(scale)
+    local rows = { look.heading("Desktop Scale") }
+    local presets = { w = INNER, gap = 6 }
+    local columns = math.min(4, #scale.presets)
+    local width = (INNER - presets.gap * (columns - 1)) / math.max(1, columns)
+    for _, percent in scale.presets do
+        local selected = scale.preset == percent
+        local enabled = not (selected or scale.changing)
+        presets[#presets + 1] = ui.stack{ w = width, h = 32, radius = look.radius(7),
+            fill = if selected then "accent/0.18" else "foreground/0.06",
+            hover = if enabled then look.hover else nil,
+            onClick = if enabled then "desktop-scale " .. tostring(percent) else nil,
+            look.text{ text = tostring(percent) .. "%", size = 13,
+                weight = if selected then "semibold" else "regular",
+                color = if selected then "accent" else "foreground" } }
+        if #presets == columns then
+            rows[#rows + 1] = ui.row(presets)
+            presets = { w = INNER, gap = 6 }
+        end
+    end
+    if #presets > 0 then rows[#rows + 1] = ui.row(presets) end
+    if scale.changing then
+        rows[#rows + 1] = look.text{ text = "Changing display scale…", size = 12, color = "secondaryForeground" }
+    elseif scale.canRestore then
+        rows[#rows + 1] = ui.row{ w = INNER, h = 27, gap = 8, radius = look.radius(6),
+            hover = look.hover, onClick = "desktop-scale restore",
+            look.glyph{ name = "arrow.uturn.backward", w = 16, h = 16, size = 12, color = "secondaryForeground" },
+            look.text{ text = "Restore Native Display", size = 12 } }
+    end
+    if scale.message then
+        rows[#rows + 1] = look.text{ text = scale.message, size = 12, maxWidth = INNER, wrap = true,
+            color = "secondaryForeground" }
+    end
+    return card(rows)
+end
+
 local function displaysTab(ctx)
     local unavailable = "Unavailable"
     local nightShift = ctx.data.nightShift
     local available = nightShift and nightShift.available
     local enabled = available and nightShift.enabled
     local nightShiftStatus = if not available then unavailable elseif enabled then "On" else "Off"
-    return ui.column{ w = CONTENT, gap = 8, center = false,
-        brightnessCard(ctx, unavailable),
-        card{ hover = if available then look.hover else nil,
+    local rows = { w = CONTENT, gap = 8, center = false, brightnessCard(ctx, unavailable) }
+    local desktopScale = ctx.data.desktopScale
+    if desktopScale then rows[#rows + 1] = desktopScaleCard(desktopScale) end
+    rows[#rows + 1] = card{ hover = if available then look.hover else nil,
             onClick = if not available then nil elseif enabled then "night-shift off" else "night-shift on",
             ui.row{ w = INNER, gap = 8,
                 look.glyph{ name = "sun.horizon", w = 22, h = 16,
                     color = if enabled then "accent" else "secondaryForeground" },
                 look.text{ text = "Night Shift", size = 13, grow = 1 },
-                look.text{ text = nightShiftStatus, size = 13, color = "secondaryForeground" } } },
-        card{ hover = look.hover, onClick = "brightness settings",
+                look.text{ text = nightShiftStatus, size = 13, color = "secondaryForeground" } } }
+    rows[#rows + 1] = card{ hover = look.hover, onClick = "brightness settings",
             ui.row{ w = INNER, gap = 8,
                 look.glyph{ name = "display", w = 22, h = 16 },
                 look.text{ text = "Displays Settings…", size = 13, grow = 1 },
-                look.glyph{ name = "chevron.right", w = 10, h = 10, color = "secondaryForeground" } } } }
+                look.glyph{ name = "chevron.right", w = 10, h = 10, color = "secondaryForeground" } } }
+    return ui.column(rows)
 end
 
 local function gauge(label: string, row)

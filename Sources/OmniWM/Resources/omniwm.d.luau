@@ -436,6 +436,14 @@ export type NightShift = {
     enabled: boolean,
 }
 
+export type DesktopScale = {
+    preset: number,
+    presets: { number },
+    changing: boolean,
+    canRestore: boolean,
+    message: string?,
+}
+
 export type NotificationAction = {
     id: string,
     title: string,
@@ -832,6 +840,7 @@ export type Data = {
         thermalPressure: ("nominal" | "fair" | "serious" | "critical")?,
     }?,
     nightShift: NightShift?,
+    desktopScale: DesktopScale?,
     wifiNetworks: WiFiNetworks?,
     barWindowLayout: boolean?,
     visibleContainers: number?,

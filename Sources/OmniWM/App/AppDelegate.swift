@@ -75,6 +75,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func applicationWillTerminate(_: Notification) {
+        DesktopScale.shared.restoreNative()
         BundledBeacon.shared.stop()
         settingsConfigNoticeController = nil
         statusBarController?.cleanup()

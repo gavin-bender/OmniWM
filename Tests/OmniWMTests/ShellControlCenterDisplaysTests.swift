@@ -14,7 +14,7 @@ final class ShellControlCenterDisplaysTests: XCTestCase {
         let tab = try XCTUnwrap(widget.renderPopout().first {
             widget.text.string($0.content.help) == "Displays"
         })
-        let demand = ShellDataKey.brightness.bit | ShellDataKey.nightShift.bit
+        let demand = ShellDataKey.brightness.bit | ShellDataKey.nightShift.bit | ShellDataKey.desktopScale.bit
         XCTAssertEqual(renderDependencies(widget) & demand, 0)
         XCTAssertEqual(widget.invoke(tab.content.action, view: OMNI_VIEW_POPOUT), [])
 
@@ -120,6 +120,34 @@ final class ShellControlCenterDisplaysTests: XCTestCase {
         XCTAssertEqual(scroll.layout.height, 240)
         XCTAssertEqual(tree.filter { $0.kind == .slider }.count, displays.count)
         XCTAssertTrue(commands(widget).contains("brightness settings"))
+    }
+
+    func testDisplaysDesktopScaleOffersPresetsAndLocksControlsDuringChanges() throws {
+        let widget = try makeWidget()
+        XCTAssertFalse(widget.strings(OMNI_VIEW_POPOUT).contains("Desktop Scale"))
+
+        widget.set("desktopScale") {
+            ShellDesktopScale(preset: .threeK, changing: false, canRestore: true, message: nil).write(into: &$0)
+        }
+        XCTAssertTrue(widget.strings(OMNI_VIEW_POPOUT).contains("125%"))
+        let choices = commands(widget).filter { $0.hasPrefix("desktop-scale ") }
+        XCTAssertEqual(choices, [
+            "desktop-scale 100", "desktop-scale 105", "desktop-scale 110", "desktop-scale 115",
+            "desktop-scale 120", "desktop-scale 150", "desktop-scale 200", "desktop-scale restore"
+        ])
+        XCTAssertEqual(ShellAction("desktop-scale 105"), .desktopScale(.select(.scale105)))
+        XCTAssertEqual(ShellAction("desktop-scale 110"), .desktopScale(.select(.scale110)))
+        XCTAssertEqual(ShellAction("desktop-scale 115"), .desktopScale(.select(.scale115)))
+        XCTAssertEqual(ShellAction("desktop-scale 120"), .desktopScale(.select(.scale120)))
+        XCTAssertEqual(ShellAction("desktop-scale 150"), .desktopScale(.select(.larger)))
+        XCTAssertEqual(ShellAction("desktop-scale restore"), .desktopScale(.restore))
+        XCTAssertNil(ShellAction("desktop-scale 175"))
+
+        widget.set("desktopScale") {
+            ShellDesktopScale(preset: .threeK, changing: true, canRestore: true, message: nil).write(into: &$0)
+        }
+        XCTAssertFalse(commands(widget).contains { $0.hasPrefix("desktop-scale ") })
+        XCTAssertTrue(widget.strings(OMNI_VIEW_POPOUT).contains("Changing display scale…"))
     }
 
     private func makeWidget(tab: String = "displays") throws -> ShellRenderedWidget {

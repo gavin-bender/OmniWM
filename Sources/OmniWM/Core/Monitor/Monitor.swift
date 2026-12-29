@@ -113,12 +113,29 @@ struct Monitor: Identifiable, Hashable {
     static func current() -> [Monitor] {
         let screens = NSScreen.screens
         var menuBar = MenuBarInsetSample(autoHides: MenuBarInsetSample.autohidePreference == true)
-        let mainDisplayId = Self.mainDisplayId { screens.first { $0.frame.origin == .zero }?.displayId }
+        let physical = DesktopScale.physicalDisplay()
+        let source = physical.flatMap { physical in
+            screens.compactMap(\.displayId).first { $0 != physical.id && DesktopScale.isMirrorSource($0) }
+        }
+        let mirrored = if let physical, let source {
+            CGDisplayMirrorsDisplay(physical.id) == source
+        } else {
+            false
+        }
+        let nativeMainId = Self.mainDisplayId { screens.first { $0.frame.origin == .zero }?.displayId }
+        let mainDisplayId = !mirrored && nativeMainId == source ? physical?.id : nativeMainId
         let monitors = screens.compactMap { screen -> Monitor? in
             guard let displayId = screen.displayId else {
                 FallbackFiringRecorder.shared.note(.monitor, "nsScreenDisplayIdNil")
                 return nil
             }
+            if let physical, let source {
+                if mirrored && displayId == physical.id { return nil }
+                if !mirrored && displayId == source && CGDisplayIsActive(physical.id) != 0 { return nil }
+            }
+            // Workspace restore matches the panel UUID across runtime display
+            // IDs. Keep geometry and display links on the actual desktop.
+            let panel = mirrored && displayId == source ? physical : nil
             let safeAreaTop = screen.safeAreaInsets.top
             return Monitor(
                 id: ID(displayId: displayId),
@@ -134,9 +151,9 @@ struct Monitor: Identifiable, Hashable {
                 notchRange: notchRange(of: screen),
                 notchHeight: safeAreaTop,
                 backingScale: screen.backingScaleFactor,
-                physicalSize: physicalSize(reported: CGDisplayScreenSize(displayId), logical: screen.frame.size),
-                name: screen.localizedName,
-                displayUUID: SkyLight.displayUUID(for: displayId),
+                physicalSize: physicalSize(reported: CGDisplayScreenSize(panel?.id ?? displayId), logical: screen.frame.size),
+                name: panel?.name ?? screen.localizedName,
+                displayUUID: panel?.uuid ?? SkyLight.displayUUID(for: displayId),
                 isMain: isMain(displayId: displayId, frame: screen.frame, mainDisplayId: mainDisplayId),
                 hasNativeDynamicIsland: safeAreaTop > 0 && TouchDisplay.isPROLEDMac && CGDisplayIsBuiltin(displayId) != 0
             )

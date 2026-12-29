@@ -55,6 +55,7 @@ enum StatusMenuFocusNavigation {
 
 enum StatusMenuPage: CaseIterable, Hashable, Sendable {
     case root
+    case desktopScale
     case advanced
     case diagnostics
     case help
@@ -62,6 +63,7 @@ enum StatusMenuPage: CaseIterable, Hashable, Sendable {
     var title: String {
         switch self {
         case .root: "OmniWM"
+        case .desktopScale: "Desktop Scale"
         case .advanced: "Advanced"
         case .diagnostics: "Diagnostics"
         case .help: "Help & Links"
@@ -71,6 +73,7 @@ enum StatusMenuPage: CaseIterable, Hashable, Sendable {
     var icon: String {
         switch self {
         case .root: "menubar.rectangle"
+        case .desktopScale: "display"
         case .advanced: "slider.horizontal.3"
         case .diagnostics: "stethoscope"
         case .help: "questionmark.circle"
@@ -79,7 +82,7 @@ enum StatusMenuPage: CaseIterable, Hashable, Sendable {
 
     var menuItem: StatusMenuItem? {
         switch self {
-        case .root: nil
+        case .root, .desktopScale: nil
         case .advanced: .advanced
         case .diagnostics: .diagnostics
         case .help: .helpLinks
@@ -241,14 +244,8 @@ struct StatusMenuPanelView: View {
                         controller.mouseEventHandler.ungroupTabbedWorkspace(workspace)
                     }
                 }
-                if model.hasVisiblePageRows {
-                    ForEach(
-                        StatusMenuPage.allCases.filter { page in
-                            guard page != .root, let item = page.menuItem else { return false }
-                            return model.isMenuItemVisible(item)
-                        },
-                        id: \.self
-                    ) { destination in
+                if !model.visiblePages.isEmpty {
+                    ForEach(model.visiblePages, id: \.self) { destination in
                         MenuActionRow(
                             icon: destination.icon,
                             label: destination.title,
@@ -392,6 +389,7 @@ struct StatusMenuPanelView: View {
     private var pageContent: some View {
         switch page {
         case .root: EmptyView()
+        case .desktopScale: StatusMenuDesktopScaleView(scale: model.desktopScale)
         case .advanced: StatusMenuAdvancedView(model: model)
         case .diagnostics: StatusMenuDiagnosticsView(model: model)
         case .help: StatusMenuHelpLinksView(model: model)

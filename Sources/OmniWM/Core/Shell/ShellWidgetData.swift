@@ -63,6 +63,7 @@ enum ShellDataKey: String, CaseIterable, Sendable {
     case ambient
     case homelab
     case nightShift
+    case desktopScale
     case wifiNetworks
     case barWindowLayout
     case visibleContainers
@@ -72,11 +73,12 @@ enum ShellDataKey: String, CaseIterable, Sendable {
     case sensors
     case statusItems
 
-    // Each pair comes from the same source, so its fields can share invalidation.
+    // Related fields share invalidation so the VM can track demand in one word.
     private static let sharedDependencies: [[Self]] = [
         [.app, .bundle],
         [.focusSymbol, .focusModes],
         [.spectrum, .tempo],
+        [.nightShift, .desktopScale],
     ]
     private static let dependencyGroups = allCases
         .filter { !sharedDependencies.joined().contains($0) }
@@ -174,6 +176,7 @@ struct ShellWidgetData: Equatable, Sendable {
     var microphone: ShellMicrophone?
     var brightness: ShellBrightness?
     var nightShift: ShellNightShift?
+    var desktopScale: ShellDesktopScale?
     var outputs: [ShellAudioOutput]?
     var audioApps: ShellAudioApps?
     var ambient = ShellAmbientState()
@@ -231,6 +234,7 @@ extension ShellWidgetData {
             | Self.changed(.microphone, when: microphone != previous.microphone)
             | Self.changed(.brightness, when: brightness != previous.brightness)
             | Self.changed(.nightShift, when: nightShift != previous.nightShift)
+            | Self.changed(.desktopScale, when: desktopScale != previous.desktopScale)
             | Self.changed(.outputs, when: outputs != previous.outputs)
             | Self.changed(.audioApps, when: audioApps != previous.audioApps)
             | Self.changed(.ambient, when: ambient != previous.ambient)
