@@ -32,6 +32,10 @@ final class DesktopScale {
         case scale115 = 115
         case scale120 = 120
         case threeK = 125
+        case scale130 = 130
+        case scale135 = 135
+        case scale140 = 140
+        case scale145 = 145
         case larger = 150
         case largest = 200
 

@@ -79,32 +79,65 @@ local function brightnessCard(ctx, unavailable: string)
     return card{ look.heading("Brightness"), ui.column(rows) }
 end
 
-local function desktopScaleCard(scale)
-    local rows = { look.heading("Desktop Scale") }
-    local presets = { w = INNER, gap = 6 }
-    local columns = math.min(4, #scale.presets)
-    local width = (INNER - presets.gap * (columns - 1)) / math.max(1, columns)
-    for _, percent in scale.presets do
-        local selected = scale.preset == percent
-        local enabled = not (selected or scale.changing)
-        presets[#presets + 1] = ui.stack{ w = width, h = 32, radius = look.radius(7),
-            fill = if selected then "accent/0.18" else "foreground/0.06",
-            hover = if enabled then look.hover else nil,
-            onClick = if enabled then "desktop-scale " .. tostring(percent) else nil,
-            look.text{ text = tostring(percent) .. "%", size = 13,
-                weight = if selected then "semibold" else "regular",
-                color = if selected then "accent" else "foreground" } }
-        if #presets == columns then
-            rows[#rows + 1] = ui.row(presets)
-            presets = { w = INNER, gap = 6 }
-        end
+local function desktopScaleCard(ctx, scale)
+    local presets = scale.presets
+    local last = #presets - 1
+    local largest = presets[#presets]
+    local draft = ctx.state.desktopScaleDrag or ctx.state.desktopScaleDraft
+    local selected = if draft and draft.base == scale.preset and not scale.changing then draft.value else scale.preset
+    local index = table.find(presets, selected) or last
+    local canApply = not scale.changing and selected ~= scale.preset
+    local function clearDraft(owner)
+        owner.state.desktopScaleDrag = nil
+        owner.state.desktopScaleDraft = nil
     end
-    if #presets > 0 then rows[#rows + 1] = ui.row(presets) end
+    local rows = { look.heading("Desktop Scale"),
+        ui.row{ w = INNER, gap = 8,
+            look.text{ text = tostring(presets[1]) .. "%", w = 34, size = 11, color = "secondaryForeground" },
+            ui.slider{ key = "desktop-scale", value = (math.min(index, last) - 1) / (last - 1),
+                w = INNER - 84, h = 20, color = "accent", help = "Desktop scale",
+                onChange = if scale.changing then nil else function(owner, event)
+                    if event.phase == "cancelled" then
+                        owner.state.desktopScaleDrag = nil
+                    elseif event.value then
+                        local step = 1 + math.round(math.clamp(event.value, 0, 1) * (last - 1))
+                        local choice = { base = scale.preset, value = presets[step] }
+                        if event.phase == "ended" or not event.phase then
+                            owner.state.desktopScaleDrag = nil
+                            owner.state.desktopScaleDraft = choice
+                        else
+                            owner.state.desktopScaleDrag = choice
+                        end
+                    end
+                end },
+            look.text{ text = tostring(presets[last]) .. "%", w = 34, size = 11, color = "secondaryForeground" } },
+        ui.row{ w = INNER, gap = 6,
+            look.text{ text = tostring(selected) .. "%", size = 13, weight = "semibold", grow = 1 },
+            ui.stack{ w = 56, h = 28, radius = look.radius(7), help = "Select " .. tostring(largest) .. "%",
+                fill = if selected == largest then "accent/0.18" else "foreground/0.06",
+                hover = if not scale.changing then look.hover else nil,
+                onClick = if scale.changing then nil else function(owner)
+                    owner.state.desktopScaleDrag = nil
+                    owner.state.desktopScaleDraft = { base = scale.preset, value = largest }
+                end,
+                look.text{ text = tostring(largest) .. "%", size = 12 } },
+            ui.stack{ w = 64, h = 28, radius = look.radius(7), help = "Apply desktop scale",
+                fill = if canApply then "accent/0.18" else "foreground/0.06",
+                hover = if canApply then look.hover else nil,
+                onClick = if canApply then function(owner)
+                    clearDraft(owner)
+                    omniwm.run("desktop-scale " .. tostring(selected))
+                end else nil,
+                look.text{ text = "Apply", size = 12, weight = "semibold",
+                    color = if canApply then "accent" else "secondaryForeground" } } } }
     if scale.changing then
         rows[#rows + 1] = look.text{ text = "Changing display scale…", size = 12, color = "secondaryForeground" }
     elseif scale.canRestore then
-        rows[#rows + 1] = ui.row{ w = INNER, h = 27, gap = 8, radius = look.radius(6),
-            hover = look.hover, onClick = "desktop-scale restore",
+        rows[#rows + 1] = ui.row{ w = INNER, h = 27, gap = 8, radius = look.radius(6), help = "Restore Native Display",
+            hover = look.hover, onClick = function(owner)
+                clearDraft(owner)
+                omniwm.run("desktop-scale restore")
+            end,
             look.glyph{ name = "arrow.uturn.backward", w = 16, h = 16, size = 12, color = "secondaryForeground" },
             look.text{ text = "Restore Native Display", size = 12 } }
     end
@@ -123,7 +156,7 @@ local function displaysTab(ctx)
     local nightShiftStatus = if not available then unavailable elseif enabled then "On" else "Off"
     local rows = { w = CONTENT, gap = 8, center = false, brightnessCard(ctx, unavailable) }
     local desktopScale = ctx.data.desktopScale
-    if desktopScale then rows[#rows + 1] = desktopScaleCard(desktopScale) end
+    if desktopScale then rows[#rows + 1] = desktopScaleCard(ctx, desktopScale) end
     rows[#rows + 1] = card{ hover = if available then look.hover else nil,
             onClick = if not available then nil elseif enabled then "night-shift off" else "night-shift on",
             ui.row{ w = INNER, gap = 8,
