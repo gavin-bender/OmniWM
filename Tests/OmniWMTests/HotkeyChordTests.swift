@@ -521,8 +521,7 @@ final class HotkeyChordTests: XCTestCase {
         let existing = HIDKeyboardModifierMapping(source: 0x70000006E, destination: 0x70000006E)
         for original in [[], [existing]] {
             let store = UserKeyMappingStoreStub(
-                value: original.isEmpty ? nil : CapsLockHyperMapping
-                    .propertyValue(for: original)
+                value: original.isEmpty ? nil : HIDKeyboardModifierMapping.propertyValue(for: original)
             )
             let remapper = store.makeRemapper()
             XCTAssertTrue(remapper.apply())
