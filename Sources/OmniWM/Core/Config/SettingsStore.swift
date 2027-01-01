@@ -70,14 +70,6 @@ final class SettingsStore {
         didSet { scheduleSave() }
     }
 
-    var darkModeOnDoNotDisturbKey = SettingsStore.defaultExport.darkModeOnDoNotDisturbKey {
-        didSet {
-            saveChange(\.darkModeOnDoNotDisturbKey, from: oldValue) { _ in
-                if !isApplyingExport { onDynamicHotkeysChanged?() }
-            }
-        }
-    }
-
     private var hyperKeyModifiersStorage = SettingsStore.defaultExport.hyperKeyModifiers
 
     var hyperKeyModifiers: HyperKeyModifiers {

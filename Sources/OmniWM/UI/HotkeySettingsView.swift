@@ -111,16 +111,6 @@ struct HotkeySettingsView: View {
                     }
                 }
 
-                Toggle("Do Not Disturb Key Toggles Dark Mode", isOn: $settings.darkModeOnDoNotDisturbKey)
-                    .id("Do Not Disturb Key Toggles Dark Mode")
-                    .settingsField(.generalDarkModeOnDoNotDisturbKey)
-                SettingsCaption(
-                    "Press the moon key to switch macOS between Light and Dark. Requires Input Monitoring and reserves F20 while active."
-                )
-                if let failure = controller.doNotDisturbKeyRemapFailure {
-                    SettingsCaption(doNotDisturbKeyRemapFailureMessage(failure))
-                }
-
                 Toggle("Pause Palette Paste During Secure Input", isOn: $settings.pausePalettePasteDuringSecureInput)
                     .id("Pause Palette Paste During Secure Input")
                     .settingsField(.generalPausePalettePasteDuringSecureInput)
@@ -281,14 +271,6 @@ struct HotkeySettingsView: View {
 extension HotkeySettingsView {
     private func startChordRecording(for actionId: String) {
         recordingTarget = .chord(actionId)
-    }
-
-    private func doNotDisturbKeyRemapFailureMessage(_ failure: DoNotDisturbKeyRemapFailure) -> String {
-        switch failure {
-        case .eventTapUnavailable: "OmniWM couldn’t capture keyboard input. Check Input Monitoring."
-        case .keyInUse: "An existing OmniWM shortcut uses F20."
-        case .remapUnavailable: "macOS couldn’t apply the remap. Check Input Monitoring and existing keyboard remaps."
-        }
     }
 
     private func systemHyperTriggerFailureMessage(_ failure: SystemHyperTriggerFailure) -> String {

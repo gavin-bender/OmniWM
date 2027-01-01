@@ -74,9 +74,7 @@ extension HotkeyCenter {
                 setKeyboardMode(.normal)
             }
         }
-        if refreshRegistrations, isRunning, presenceChanged || needsDoNotDisturbKeyTap {
-            refreshCommandHotkeyRegistrations()
-        }
+        if refreshRegistrations, isRunning, presenceChanged { refreshCommandHotkeyRegistrations() }
         return true
     }
 
@@ -204,8 +202,7 @@ extension HotkeyCenter {
     }
 
     var keyboardTapRequiredOutsideModes: Bool {
-        configuration.systemHyperTrigger.isEnabled || !sideSpecificDispatch.isEmpty || windowSwitcherEnabled
-            || tabGroupsVisible || needsDoNotDisturbKeyTap
+        configuration.systemHyperTrigger.isEnabled || !sideSpecificDispatch.isEmpty || windowSwitcherEnabled || tabGroupsVisible
     }
 
     private var keyboardModeCaptureUnavailable: Bool {
@@ -245,7 +242,6 @@ extension HotkeyCenter {
             retireHeldBindings()
             applyRegistrationFilters()
         }
-        if kind == .paused || previousKind == .paused { reconcileDoNotDisturbKeyRemap() }
         if kind != .normal, previousKind == .normal, windowSwitcherInput.isActive {
             windowSwitcherInput.cancel(generation: windowSwitcherInput.generation)
             onWindowSwitcherAction?(.cancel, windowSwitcherInput.generation)

@@ -8,18 +8,32 @@ import IOKit.hidsystem
 struct HIDKeyboardModifierMapping: Equatable {
     let source: UInt64
     let destination: UInt64
+}
+
+enum CapsLockHyperMapping {
+    static let capsLockSource: UInt64 = 0x700000039
+    static let f18Destination: UInt64 = 0x70000006D
+    static let f18KeyCode = UInt32(kVK_F18)
     static let userKeyMappingKey = "UserKeyMapping"
     private static let sourceKey = "HIDKeyboardModifierMappingSrc"
     private static let destinationKey = "HIDKeyboardModifierMappingDst"
 
-    func applying(to mappings: [Self]) -> [Self] {
-        mappings.filter { $0.source != source } + [self]
+    static let omniMapping = HIDKeyboardModifierMapping(
+        source: capsLockSource,
+        destination: f18Destination
+    )
+
+    static func applying(to mappings: [HIDKeyboardModifierMapping]) -> [HIDKeyboardModifierMapping] {
+        mappings.filter { $0.source != capsLockSource } + [omniMapping]
     }
 
-    func restoring(current: [Self], original: [Self]) -> [Self] {
-        var restored = current.filter { $0 != self }
-        if !restored.contains(where: { $0.source == source }) {
-            restored.append(contentsOf: original.filter { $0.source == source && $0 != self })
+    static func restoring(
+        current: [HIDKeyboardModifierMapping],
+        original: [HIDKeyboardModifierMapping]
+    ) -> [HIDKeyboardModifierMapping] {
+        var restored = current.filter { $0 != omniMapping }
+        if !restored.contains(where: { $0.source == capsLockSource }) {
+            restored.append(contentsOf: original.filter { $0.source == capsLockSource && $0 != omniMapping })
         }
         return restored
     }
@@ -43,20 +57,7 @@ struct HIDKeyboardModifierMapping: Equatable {
     }
 }
 
-enum CapsLockHyperMapping {
-    static let capsLockSource: UInt64 = 0x700000039
-    static let f18KeyCode = UInt32(kVK_F18)
-    static let omniMapping = HIDKeyboardModifierMapping(source: capsLockSource, destination: 0x70000006D)
-}
-
-enum DoNotDisturbKeyMapping {
-    static let keyCode = UInt32(kVK_F20)
-    // Generic Desktop System Do Not Disturb (0x01/0x9B) to Keyboard F20 (0x07/0x6F).
-    static let mapping = HIDKeyboardModifierMapping(source: 0x10000009B, destination: 0x70000006F)
-}
-
-final class HIDKeyRemapper {
-    private let mapping: HIDKeyboardModifierMapping
+final class CapsLockHyperRemapper {
     private let readUserKeyMapping: () -> Any?
     private let writeUserKeyMapping: (CFArray) -> Bool
     private var originalMappings: [HIDKeyboardModifierMapping]?
@@ -66,36 +67,29 @@ final class HIDKeyRemapper {
     }
 
     init(
-        mapping: HIDKeyboardModifierMapping,
         readUserKeyMapping: @escaping () -> Any? = {
             IOHIDEventSystemClientCopyProperty(
                 IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault),
-                HIDKeyboardModifierMapping.userKeyMappingKey as CFString
+                CapsLockHyperMapping.userKeyMappingKey as CFString
             )
         },
         writeUserKeyMapping: @escaping (CFArray) -> Bool = {
             IOHIDEventSystemClientSetProperty(
                 IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault),
-                HIDKeyboardModifierMapping.userKeyMappingKey as CFString,
+                CapsLockHyperMapping.userKeyMappingKey as CFString,
                 $0
             )
         }
     ) {
-        self.mapping = mapping
         self.readUserKeyMapping = readUserKeyMapping
         self.writeUserKeyMapping = writeUserKeyMapping
     }
 
-    func apply(preservingExistingMappings: Bool = false) -> Bool {
+    func apply() -> Bool {
         if hasPendingRestore { return true }
-        guard let currentMappings = readMappings() else { return false }
-        if preservingExistingMappings, currentMappings.contains(where: {
-            $0 != mapping && ($0.source == mapping.source || $0.destination == mapping.destination
-                || $0.source == mapping.destination)
-        }) {
-            return false
-        }
-        guard writeMappings(mapping.applying(to: currentMappings)) else { return false }
+        guard let currentMappings = readMappings(),
+              writeMappings(CapsLockHyperMapping.applying(to: currentMappings))
+        else { return false }
         originalMappings = currentMappings
         return true
     }
@@ -103,16 +97,16 @@ final class HIDKeyRemapper {
     func restore() {
         guard let originalMappings,
               let currentMappings = readMappings(),
-              writeMappings(mapping.restoring(current: currentMappings, original: originalMappings))
+              writeMappings(CapsLockHyperMapping.restoring(current: currentMappings, original: originalMappings))
         else { return }
         self.originalMappings = nil
     }
 
     private func readMappings() -> [HIDKeyboardModifierMapping]? {
-        HIDKeyboardModifierMapping.mappings(fromPropertyValue: readUserKeyMapping())
+        CapsLockHyperMapping.mappings(fromPropertyValue: readUserKeyMapping())
     }
 
     private func writeMappings(_ mappings: [HIDKeyboardModifierMapping]) -> Bool {
-        writeUserKeyMapping(HIDKeyboardModifierMapping.propertyValue(for: mappings))
+        writeUserKeyMapping(CapsLockHyperMapping.propertyValue(for: mappings))
     }
 }

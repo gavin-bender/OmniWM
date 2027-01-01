@@ -14,7 +14,6 @@ extension WMController {
     }
 
     func keyboardModeDidChange(_ kind: KeyboardModeKind) {
-        refreshHotkeyFailureSnapshots()
         if keyboardModeKind != kind {
             keyboardModeKind = kind
             surfaceReconciler.noteBordersAndBarsChanged()

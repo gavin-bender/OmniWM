@@ -63,7 +63,6 @@ extension SettingsStore {
         hyperKeyModifiers = SettingsStore.defaultExport.hyperKeyModifiers
         hotkeyBindings = withDynamicHotkeys(HotkeyBindingRegistry.defaults())
         systemHyperTrigger = SettingsStore.defaultExport.systemHyperTrigger
-        darkModeOnDoNotDisturbKey = SettingsStore.defaultExport.darkModeOnDoNotDisturbKey
     }
 
     func withDynamicHotkeys(_ bindings: [HotkeyBinding]) -> [HotkeyBinding] {

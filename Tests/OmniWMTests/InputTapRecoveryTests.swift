@@ -115,10 +115,9 @@ final class InputTapRecoveryTests: XCTestCase {
         let tap = Tap()
         let escapeKey: UInt64 = 0x700000029
         let original = HIDKeyboardModifierMapping(source: CapsLockHyperMapping.capsLockSource, destination: escapeKey)
-        var stored = HIDKeyboardModifierMapping.propertyValue(for: [original])
+        var stored = CapsLockHyperMapping.propertyValue(for: [original])
         var acceptsWrites = true
-        let remapper = HIDKeyRemapper(
-            mapping: CapsLockHyperMapping.omniMapping,
+        let remapper = CapsLockHyperRemapper(
             readUserKeyMapping: { stored },
             writeUserKeyMapping: { value in
                 guard acceptsWrites else { return false }
@@ -132,21 +131,20 @@ final class InputTapRecoveryTests: XCTestCase {
         center.start()
         let task = try XCTUnwrap(center.tapRecovery.retryTask)
         await task.value
-        XCTAssertEqual(HIDKeyboardModifierMapping.mappings(fromPropertyValue: stored), [CapsLockHyperMapping.omniMapping])
+        XCTAssertEqual(CapsLockHyperMapping.mappings(fromPropertyValue: stored), [CapsLockHyperMapping.omniMapping])
         acceptsWrites = false
         center.stop()
         XCTAssertTrue(center.capsLockHyperRemapActive)
         acceptsWrites = true
         center.stop()
         XCTAssertFalse(center.capsLockHyperRemapActive)
-        XCTAssertEqual(HIDKeyboardModifierMapping.mappings(fromPropertyValue: stored), [original])
+        XCTAssertEqual(CapsLockHyperMapping.mappings(fromPropertyValue: stored), [original])
     }
 
     func testFailedTapCreationNeverWritesCapsLockMappings() async throws {
         let tap = Tap()
         var writes = 0
-        let remapper = HIDKeyRemapper(
-            mapping: CapsLockHyperMapping.omniMapping,
+        let remapper = CapsLockHyperRemapper(
             readUserKeyMapping: { nil },
             writeUserKeyMapping: { _ in
                 writes += 1

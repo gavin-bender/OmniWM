@@ -29,7 +29,6 @@ struct SettingsExport: Equatable {
     var hotkeyBindings: [HotkeyBinding]
     var systemHyperTrigger: SystemHyperTrigger
     var hyperKeyModifiers: HyperKeyModifiers
-    var darkModeOnDoNotDisturbKey = false
 
     var workspaceBar: WorkspaceBar
     var island: Island

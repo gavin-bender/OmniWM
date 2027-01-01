@@ -35,12 +35,6 @@ enum SystemHyperTriggerFailure: Equatable {
     case capsLockRemapUnavailable
 }
 
-enum DoNotDisturbKeyRemapFailure: Equatable {
-    case eventTapUnavailable
-    case keyInUse
-    case remapUnavailable
-}
-
 struct HotkeyRegistrationPlan: Equatable {
     let registrations: [HotkeyPlannedRegistration]
     let sideSpecificRegistrations: [HotkeyPlannedRegistration]
@@ -63,15 +57,9 @@ struct HotkeyRegistrationPlan: Equatable {
 struct HotkeyRuntimeConfiguration: Equatable {
     let bindings: [HotkeyBinding]
     let systemHyperTrigger: SystemHyperTrigger
-    let darkModeOnDoNotDisturbKey: Bool
 
-    init(
-        bindings: [HotkeyBinding] = [],
-        systemHyperTrigger: SystemHyperTrigger = .default,
-        darkModeOnDoNotDisturbKey: Bool = false
-    ) {
+    init(bindings: [HotkeyBinding] = [], systemHyperTrigger: SystemHyperTrigger = .default) {
         self.bindings = bindings
         self.systemHyperTrigger = systemHyperTrigger
-        self.darkModeOnDoNotDisturbKey = darkModeOnDoNotDisturbKey
     }
 }

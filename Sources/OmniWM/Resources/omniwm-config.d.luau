@@ -224,7 +224,6 @@ export type OmniWMSettings = {
         animationSpeed: number?,
         animationsEnabled: boolean?,
         captureFreeWorkspaceSwipes: boolean?,
-        darkModeOnDoNotDisturbKey: boolean?,
         defaultLayoutType: ("default" | "niri" | "dwindle" | "tabbed")?,
         focusBorderFadeIn: boolean?,
         focusBorderFadeInDuration: number?,

@@ -38,18 +38,12 @@ final class HotkeyCenter {
     init(
         sleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-        capsLockHyperRemapper: HIDKeyRemapper = HIDKeyRemapper(mapping: CapsLockHyperMapping.omniMapping),
-        doNotDisturbKeyRemapper: HIDKeyRemapper = HIDKeyRemapper(mapping: DoNotDisturbKeyMapping.mapping),
-        toggleDarkMode: @escaping @MainActor () -> Void = {
-            Task { @MainActor in _ = ShellAppearanceCommand.toggle.perform() }
-        },
+        capsLockHyperRemapper: CapsLockHyperRemapper = CapsLockHyperRemapper(),
         tapOverride: HotkeyTapOperations? = nil
     ) {
         keyboardModeSleep = sleep
         keyboardModeNow = now
         self.capsLockHyperRemapper = capsLockHyperRemapper
-        self.doNotDisturbKeyRemapper = doNotDisturbKeyRemapper
-        self.toggleDarkMode = toggleDarkMode
         self.tapOverride = tapOverride
         tapRecovery.ownerAllowsRetry = { [weak self] in self?.canRetryKeyboardTap == true }
     }
@@ -79,10 +73,7 @@ final class HotkeyCenter {
     var externalWindowSwitcherTap: CFMachPort?
     var externalWindowSwitcherRunLoopSource: CFRunLoopSource?
     var hyperTrigger = HyperTriggerStateMachine(trigger: .none, capsLockRemapped: false)
-    private let capsLockHyperRemapper: HIDKeyRemapper
-    private let doNotDisturbKeyRemapper: HIDKeyRemapper
-    private let toggleDarkMode: @MainActor () -> Void
-    private(set) var doNotDisturbKeyRemapFailure: DoNotDisturbKeyRemapFailure?
+    private let capsLockHyperRemapper: CapsLockHyperRemapper
     private var capsLockToggler = CapsLockToggler()
     var capsLockHyperRemapActive: Bool {
         capsLockHyperRemapper.hasPendingRestore
@@ -147,15 +138,13 @@ final class HotkeyCenter {
     func updateBindings(
         _ newBindings: [HotkeyBinding],
         systemHyperTrigger newSystemHyperTrigger: SystemHyperTrigger = .default,
-        darkModeOnDoNotDisturbKey: Bool = false,
         namedModes: NamedKeyModes? = nil,
         force: Bool = false,
         preservingRegistrations: Bool = false
     ) {
         let nextConfiguration = HotkeyRuntimeConfiguration(
             bindings: newBindings,
-            systemHyperTrigger: newSystemHyperTrigger,
-            darkModeOnDoNotDisturbKey: darkModeOnDoNotDisturbKey
+            systemHyperTrigger: newSystemHyperTrigger
         )
         let preserve = preservingRegistrations && !force && configuration.systemHyperTrigger == newSystemHyperTrigger
         let bindingsChanged = force || nextConfiguration != configuration
@@ -165,13 +154,12 @@ final class HotkeyCenter {
             registrationPlan = Self.registrationPlan(for: newBindings)
             retireRemovedLegacyHolds()
         }
-        var modeRequirementsChanged = false
+        var modePresenceChanged = false
         if let namedModes {
-            let modePresenceChanged = namedKeyModes.isEmpty != namedModes.isEmpty
-            modeRequirementsChanged = updateNamedKeyModes(namedModes, refreshRegistrations: false)
-                && (modePresenceChanged || darkModeOnDoNotDisturbKey)
+            modePresenceChanged = namedKeyModes.isEmpty != namedModes.isEmpty
+            updateNamedKeyModes(namedModes, refreshRegistrations: false)
         }
-        if isRunning, bindingsChanged || modeRequirementsChanged {
+        if isRunning, bindingsChanged || modePresenceChanged {
             refreshCommandHotkeyRegistrations(preservingRegistrations: preserve)
         }
     }
@@ -219,10 +207,7 @@ final class HotkeyCenter {
 
     func refreshCommandHotkeyRegistrations(preservingRegistrations: Bool = false) {
         var tapReady = true
-        defer {
-            reconcileDoNotDisturbKeyRemap()
-            updateTapRecovery(tapReady: tapReady)
-        }
+        defer { updateTapRecovery(tapReady: tapReady) }
         let plan = commandRegistrationPlan
         registrationFailures = plan.failures
         if preservingRegistrations, !commandHotkeysSuspended {
@@ -335,8 +320,6 @@ final class HotkeyCenter {
     }
 
     func stopHyperTriggerTap() {
-        doNotDisturbKeyRemapper.restore()
-        doNotDisturbKeyRemapFailure = nil
         resetTransientInputState()
         tearDownHyperTriggerTap()
     }
@@ -351,46 +334,6 @@ final class HotkeyCenter {
 }
 
 extension HotkeyCenter {
-    var needsDoNotDisturbKeyTap: Bool {
-        configuration.darkModeOnDoNotDisturbKey && !commandHotkeysSuspended
-    }
-
-    func reconcileDoNotDisturbKeyRemap() {
-        doNotDisturbKeyRemapFailure = nil
-        guard isRunning, needsDoNotDisturbKeyTap, keyboardModeKind != .paused else {
-            doNotDisturbKeyRemapper.restore()
-            return
-        }
-
-        let keyCode = DoNotDisturbKeyMapping.keyCode
-        if configuration.systemHyperTrigger.keyboardKeyCode == keyCode
-            || configuration.bindings.contains(where: {
-                $0.binding.chordBinding?.keyCode == keyCode || $0.modeKey?.keyCode == keyCode
-            })
-            || namedKeyModes.modes.contains(where: { mode in mode.entries.contains { $0.binding.keyCode == keyCode } })
-        {
-            doNotDisturbKeyRemapper.restore()
-            doNotDisturbKeyRemapFailure = .keyInUse
-        } else if hyperTriggerTap.map({ isTapEnabled($0) }) != true {
-            doNotDisturbKeyRemapper.restore()
-            doNotDisturbKeyRemapFailure = .eventTapUnavailable
-        } else if !doNotDisturbKeyRemapper.apply(preservingExistingMappings: true) {
-            doNotDisturbKeyRemapFailure = .remapUnavailable
-        }
-    }
-
-    private func handleDoNotDisturbKey(type: CGEventType, event: CGEvent) -> Bool {
-        guard needsDoNotDisturbKeyTap, doNotDisturbKeyRemapper.hasPendingRestore, doNotDisturbKeyRemapFailure == nil,
-              keyboardModeKind != .paused, type == .keyDown || type == .keyUp,
-              event.getIntegerValueField(.keyboardEventKeycode) == Int64(DoNotDisturbKeyMapping.keyCode)
-        else { return false }
-
-        if type == .keyDown, event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
-            toggleDarkMode()
-        }
-        return true
-    }
-
     private func updateTapRecovery(tapReady: Bool) {
         if tapReady {
             tapRecovery.clear()
@@ -403,7 +346,6 @@ extension HotkeyCenter {
     }
 
     func handleHyperTriggerEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
-        if isRunning, handleDoNotDisturbKey(type: type, event: event) { return nil }
         if type == .keyDown || type == .keyUp, isRunning, !heldTapKeys.isEmpty,
            heldTapKeys.contains(UInt32(event.getIntegerValueField(.keyboardEventKeycode)))
         {
@@ -426,11 +368,6 @@ extension HotkeyCenter {
         case .tapDisabledByUserInput:
             InputTapHealth.recordTapDisabled(mouse: false, byTimeout: false)
             resetTransientInputState(reconcileTap: hyperTriggerTap.map { isTapEnabled($0) } == true)
-            if doNotDisturbKeyRemapper.hasPendingRestore {
-                Task { @MainActor [weak self] in
-                    self?.reconcileDoNotDisturbKeyRemap()
-                }
-            }
             return Unmanaged.passUnretained(event)
         case _ where !isRunning:
             return Unmanaged.passUnretained(event)
