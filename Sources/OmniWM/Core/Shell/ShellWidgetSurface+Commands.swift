@@ -487,7 +487,9 @@ extension ShellWidgetSurface {
         let resolved: NSImage? = switch name {
         case "omniwm": OmniWMBrandMark.tintedStatusImage(pointSize: pointSize, tint: tint)
         case "omniwm.lock": OmniWMBrandMark.secureInputStatusImage(pointSize: pointSize, tint: tint)
-        default: NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
+        default:
+            ShellDeskSpeaker(rawValue: name)?.image(pointSize: pointSize, tint: tint)
+                ?? NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
         }
         guard let symbol = resolved else { return nil }
         var rect = CGRect(

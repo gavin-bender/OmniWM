@@ -45,12 +45,17 @@ struct ShellAudioOutput: Equatable, Sendable {
     let isDefault: Bool
     let kind: String
 
-    init(id: AudioObjectID, name: String, transport: String, isDefault: Bool, bluetoothKind: String? = nil) {
+    init(
+        id: AudioObjectID, name: String, transport: String, isDefault: Bool,
+        bluetoothKind: String? = nil, terminalType: UInt32? = nil
+    ) {
         self.id = id
         self.name = name
         self.transport = transport
         self.isDefault = isDefault
-        kind = ShellAudio.outputKind(name: name, transport: transport, bluetoothKind: bluetoothKind)
+        kind = ShellAudio.outputKind(
+            name: name, transport: transport, bluetoothKind: bluetoothKind, terminalType: terminalType
+        )
     }
 
     func write(into writer: inout ShellValueWriter) {
@@ -178,13 +183,14 @@ enum ShellAudio {
         uid?.hasPrefix(privateDeviceUIDPrefix) == true
     }
 
-    private static func objects(_ address: AudioObjectPropertyAddress) -> [AudioObjectID] {
+    private static func objects(
+        _ address: AudioObjectPropertyAddress, on object: AudioObjectID = AudioObjectID(kAudioObjectSystemObject)
+    ) -> [AudioObjectID] {
         var address = address
         var size: UInt32 = 0
-        let system = AudioObjectID(kAudioObjectSystemObject)
-        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr else { return [] }
+        guard AudioObjectGetPropertyDataSize(object, &address, 0, nil, &size) == noErr else { return [] }
         var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &objects) == noErr else { return [] }
+        guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &objects) == noErr else { return [] }
         return Array(objects.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
     }
 
@@ -192,7 +198,7 @@ enum ShellAudio {
         var pairedKinds: [String: String]?
         return devices().compactMap { device in
             let deviceUID = uid(of: device)
-            guard canBeDefaultOutput(device), !isOwn(uid: deviceUID),
+            guard !isOwn(uid: deviceUID), let stream = firstEligibleOutputStream(device),
                   let name = string(kAudioObjectPropertyName, of: device)
             else {
                 return nil
@@ -204,8 +210,11 @@ enum ShellAudio {
                 pairedKinds = kinds
                 bluetoothKind = kinds[address]
             }
+            let terminal = link == "usb" || link == "thunderbolt"
+                ? value(kAudioStreamPropertyTerminalType, of: stream) : nil
             return ShellAudioOutput(
-                id: device, name: name, transport: link, isDefault: device == current, bluetoothKind: bluetoothKind
+                id: device, name: name, transport: link, isDefault: device == current,
+                bluetoothKind: bluetoothKind, terminalType: terminal
             )
         }.sorted { ($0.name, $0.id) < ($1.name, $1.id) }
     }
@@ -227,20 +236,13 @@ enum ShellAudio {
         }
     }
 
-    private static func canBeDefaultOutput(_ device: AudioObjectID) -> Bool {
-        hasStreams(device, scope: kAudioDevicePropertyScopeOutput)
-            && value(kAudioDevicePropertyDeviceCanBeDefaultDevice, of: device, scope: kAudioDevicePropertyScopeOutput)
-            == 1
-    }
-
-    private static func hasStreams(_ device: AudioObjectID, scope: AudioObjectPropertyScope) -> Bool {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyStreams,
-            mScope: scope,
-            mElement: kAudioObjectPropertyElementMain
+    private static func firstEligibleOutputStream(_ device: AudioObjectID) -> AudioStreamID? {
+        let scope = kAudioDevicePropertyScopeOutput
+        guard value(kAudioDevicePropertyDeviceCanBeDefaultDevice, of: device, scope: scope) == 1 else { return nil }
+        let address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreams, mScope: scope, mElement: kAudioObjectPropertyElementMain
         )
-        var size: UInt32 = 0
-        return AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size) == noErr && size > 0
+        return objects(address, on: device).first
     }
 
     private static func value(
@@ -391,7 +393,13 @@ extension ShellAudio {
         uid.firstMatch(of: /(?:[0-9A-Fa-f]{2}[-:]){5}[0-9A-Fa-f]{2}/).map { ShellBluetooth.address(String($0.output)) }
     }
 
-    static func outputKind(name: String, transport: String, bluetoothKind: String? = nil) -> String {
+    static func outputKind(
+        name: String, transport: String, bluetoothKind: String? = nil, terminalType: UInt32? = nil
+    ) -> String {
+        func namedSpeaker() -> Bool {
+            name.localizedCaseInsensitiveContains("speaker") || name.localizedCaseInsensitiveContains("G560")
+        }
+
         switch transport {
         case "bluetooth":
             let kinds = [
@@ -400,7 +408,11 @@ extension ShellAudio {
                 ("AirPods", "airpods"),
                 ("Beats", "beats")
             ]
-            return kinds.first { name.localizedCaseInsensitiveContains($0.0) }?.1 ?? bluetoothKind ?? "headphones"
+            if let match = kinds.first(where: { name.localizedCaseInsensitiveContains($0.0) }) { return match.1 }
+            return namedSpeaker() ? "speaker" : bluetoothKind ?? "headphones"
+        case "usb", "thunderbolt":
+            if terminalType == kAudioStreamTerminalTypeHeadphones { return "other" }
+            return terminalType == kAudioStreamTerminalTypeSpeaker || namedSpeaker() ? "speaker" : "other"
         case "hdmi",
              "displayport": return "display"
         case "airplay": return "airplay"

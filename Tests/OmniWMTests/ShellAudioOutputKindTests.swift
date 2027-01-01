@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
+import CoreAudio
 @testable import OmniWM
 import OmniWMScriptHost
 import OmniWMShellCore
@@ -55,6 +56,10 @@ final class ShellAudioOutputKindTests: XCTestCase {
             KindCase(name: "Studio Display", transport: "displayport", kind: "display"),
             KindCase(name: "Living Room", transport: "airplay", kind: "airplay"),
             KindCase(name: "MacBook Pro Speakers", transport: "builtin", kind: "builtin"),
+            KindCase(name: "G560 Gaming Speaker", transport: "usb", kind: "speaker"),
+            KindCase(name: "Logitech G560", transport: "bluetooth", kind: "speaker"),
+            KindCase(name: "USB SPEAKERS", transport: "usb", kind: "speaker"),
+            KindCase(name: "Speaker Tap", transport: "virtual", kind: "other"),
             KindCase(name: "Scarlett 2i2", transport: "usb", kind: "other"),
             KindCase(name: "CalDigit TS4", transport: "thunderbolt", kind: "other"),
             KindCase(name: "Mystery", transport: "other", kind: "other"),
@@ -71,6 +76,15 @@ final class ShellAudioOutputKindTests: XCTestCase {
                 "\(entry.name) over \(entry.transport) class=\(entry.bluetoothKind ?? "nil")"
             )
         }
+    }
+
+    func testWiredSpeakerTerminalIdentifiesAnOutputWithOnlyAModelName() {
+        XCTAssertEqual(ShellAudio.outputKind(
+            name: "Model 42", transport: "usb", terminalType: kAudioStreamTerminalTypeSpeaker
+        ), "speaker")
+        XCTAssertEqual(ShellAudio.outputKind(
+            name: "Speaker / Headset", transport: "usb", terminalType: kAudioStreamTerminalTypeHeadphones
+        ), "other")
     }
 
     func testBluetoothOutputUIDsYieldTheirPairedDeviceAddress() {
@@ -112,7 +126,7 @@ final class ShellAudioOutputKindTests: XCTestCase {
             ("airpodsmax", "airpodsmax"),
             ("beats", "beats.headphones"),
             ("headphones", "headphones"),
-            ("speaker", "hifispeaker"),
+            ("speaker", "omniwm.speaker.wave.2"),
             ("display", "tv"),
             ("airplay", "airplayaudio")
         ]
@@ -144,7 +158,40 @@ final class ShellAudioOutputKindTests: XCTestCase {
         XCTAssertEqual(try renderVolumeBar(volume: nil, muted: false, outputs: nil), ["speaker.fill"])
     }
 
-    func testAMutedVolumeBarShowsTheSlashedSpeakerWhateverTheDevice() throws {
+    func testDeskSpeakerTracksVolumeAndDisappearsWhenSwitchingBackToBuiltIn() throws {
+        let widget = try ShellRenderedWidget("volume")
+        func selectSpeaker(_ selected: Bool) {
+            widget.set("outputs") { writer in
+                writer.array(2)
+                ShellAudioOutput(id: 1, name: "MacBook Pro Speakers", transport: "builtin", isDefault: !selected)
+                    .write(into: &writer)
+                ShellAudioOutput(id: 2, name: "G560 Gaming Speaker", transport: "usb", isDefault: selected)
+                    .write(into: &writer)
+            }
+        }
+        selectSpeaker(true)
+        let levels: [(Double?, Bool, ShellDeskSpeaker)] = [
+            (nil, false, .idle), (0, false, .muted), (33, false, .low), (34, false, .medium),
+            (66, false, .medium), (67, false, .high), (80, true, .muted), (80, false, .high)
+        ]
+        for (volume, muted, speaker) in levels {
+            widget.set("volume") { writer in volume.map { writer.number($0) } ?? writer.null() }
+            widget.set("muted") { $0.bool(muted) }
+            widget.render(ShellBarData())
+            XCTAssertTrue(widget.strings().contains(speaker.rawValue))
+            XCTAssertTrue(widget.surface.symbolImages.keys.contains { $0.name == speaker.rawValue })
+        }
+        let popout = widget.renderPopout().filter { $0.kind == .symbol }.map { widget.text.string($0.content.text) }
+        XCTAssertTrue(popout.contains(ShellDeskSpeaker.idle.rawValue))
+        XCTAssertTrue(popout.contains(ShellDeskSpeaker.high.rawValue))
+
+        selectSpeaker(false)
+        widget.render(ShellBarData())
+        XCTAssertTrue(widget.strings().contains("speaker.wave.3.fill"))
+        XCTAssertFalse(widget.strings().contains(ShellDeskSpeaker.high.rawValue))
+    }
+
+    func testAMutedVolumeBarShowsTheSlashedSpeakerForAirPods() throws {
         let symbols = try renderVolumeBar(volume: 40, muted: true, outputs: [
             OutputFixture(id: 3, name: "AirPods Pro", transport: "bluetooth", kind: "airpodspro", isDefault: true)
         ])

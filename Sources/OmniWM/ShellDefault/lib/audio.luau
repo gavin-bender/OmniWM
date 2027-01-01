@@ -11,22 +11,22 @@ local TRANSPORT = {
 }
 local DEVICE = {
     airpods = "airpods", airpodspro = "airpodspro", airpodsmax = "airpodsmax", beats = "beats.headphones",
-    headphones = "headphones", speaker = "hifispeaker", display = "tv", airplay = "airplayaudio",
+    headphones = "headphones", display = "tv", airplay = "airplayaudio",
 }
 
 function audio.symbol(volume: number?, muted: boolean?, kind: string?): string
     if muted or volume == 0 then
-        return "speaker.slash.fill"
+        return if kind == "speaker" then "omniwm.speaker.mute" else "speaker.slash.fill"
     end
     local device = kind and DEVICE[kind]
     if device then
         return device
     end
     if not volume then
-        return "speaker.fill"
+        return if kind == "speaker" then "omniwm.speaker" else "speaker.fill"
     end
-    return if volume < 34 then "speaker.wave.1.fill" elseif volume < 67 then "speaker.wave.2.fill"
-        else "speaker.wave.3.fill"
+    local waves = if volume < 34 then "1" elseif volume < 67 then "2" else "3"
+    return if kind == "speaker" then "omniwm.speaker.wave." .. waves else "speaker.wave." .. waves .. ".fill"
 end
 
 local function defaultOutput(outputs)
@@ -74,7 +74,8 @@ function audio.model(ctx)
     m.outputs = {}
     for _, device in ctx.data.outputs or {} do
         local output = { name = device.name, default = device.default == true, transport = device.transport,
-            symbol = TRANSPORT[device.transport] or "hifispeaker.fill", select = "volume output " .. device.id }
+            symbol = if device.kind == "speaker" then "omniwm.speaker" else TRANSPORT[device.transport] or "hifispeaker.fill",
+            select = "volume output " .. device.id }
         m.outputs[#m.outputs + 1] = output
         if output.default then
             m.output = output
