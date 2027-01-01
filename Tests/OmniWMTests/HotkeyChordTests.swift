@@ -483,7 +483,7 @@ final class HotkeyChordTests: XCTestCase {
             destination: 300
         )
 
-        let mappings = CapsLockHyperMapping.applying(to: [unrelated, existingCapsLock])
+        let mappings = CapsLockHyperMapping.omniMapping.applying(to: [unrelated, existingCapsLock])
 
         XCTAssertEqual(mappings, [unrelated, CapsLockHyperMapping.omniMapping])
     }
@@ -495,7 +495,7 @@ final class HotkeyChordTests: XCTestCase {
             destination: 300
         )
 
-        let mappings = CapsLockHyperMapping.restoring(
+        let mappings = CapsLockHyperMapping.omniMapping.restoring(
             current: [unrelated, CapsLockHyperMapping.omniMapping],
             original: [originalCapsLock]
         )
@@ -509,7 +509,7 @@ final class HotkeyChordTests: XCTestCase {
             destination: 400
         )
 
-        let mappings = CapsLockHyperMapping.restoring(
+        let mappings = CapsLockHyperMapping.omniMapping.restoring(
             current: [CapsLockHyperMapping.omniMapping, externalCapsLock],
             original: []
         )
@@ -553,7 +553,7 @@ final class HotkeyChordTests: XCTestCase {
             remapper.restore()
             XCTAssertEqual(store.writeCount, 1)
 
-            store.value = CapsLockHyperMapping.propertyValue(for: [CapsLockHyperMapping.omniMapping])
+            store.value = HIDKeyboardModifierMapping.propertyValue(for: [CapsLockHyperMapping.omniMapping])
             remapper.restore()
             XCTAssertEqual(store.mappings, [])
             XCTAssertEqual(store.writeCount, 2)
@@ -563,7 +563,7 @@ final class HotkeyChordTests: XCTestCase {
     func testCapsLockHyperRemapperRemovesLeftoverOmniMappingAfterUncleanExit() {
         let existing = HIDKeyboardModifierMapping(source: 0x70000006E, destination: 0x70000006E)
         let store = UserKeyMappingStoreStub(
-            value: CapsLockHyperMapping.propertyValue(for: [existing, CapsLockHyperMapping.omniMapping])
+            value: HIDKeyboardModifierMapping.propertyValue(for: [existing, CapsLockHyperMapping.omniMapping])
         )
         let remapper = store.makeRemapper()
 
@@ -898,11 +898,12 @@ private final class UserKeyMappingStoreStub {
     }
 
     var mappings: [HIDKeyboardModifierMapping]? {
-        CapsLockHyperMapping.mappings(fromPropertyValue: value)
+        HIDKeyboardModifierMapping.mappings(fromPropertyValue: value)
     }
 
-    func makeRemapper() -> CapsLockHyperRemapper {
-        CapsLockHyperRemapper(
+    func makeRemapper() -> HIDKeyRemapper {
+        HIDKeyRemapper(
+            mapping: CapsLockHyperMapping.omniMapping,
             readUserKeyMapping: { self.value },
             writeUserKeyMapping: { value in
                 self.value = value

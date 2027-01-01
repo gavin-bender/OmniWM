@@ -20,6 +20,7 @@ extension SettingsStore {
             hotkeyBindings: hotkeyBindings,
             systemHyperTrigger: systemHyperTrigger,
             hyperKeyModifiers: hyperKeyModifiers,
+            darkModeOnDoNotDisturbKey: darkModeOnDoNotDisturbKey,
             workspaceBar: workspaceBar.export(),
             island: island.export(),
             scratchpads: SettingsExport.Scratchpads(labels: scratchpadLabels, autoHide: scratchpadAutoHide),
@@ -66,6 +67,7 @@ extension SettingsStore {
     }
 
     func applyServiceSettings(_ export: SettingsExport) {
+        darkModeOnDoNotDisturbKey = export.darkModeOnDoNotDisturbKey
         preventSleepEnabled = export.preventSleepEnabled
         updateChecksEnabled = export.updateChecksEnabled
         tileSettingsWindow = export.tileSettingsWindow

@@ -281,6 +281,7 @@ extension WMController {
         hotkeys.updateBindings(
             enabledBindings,
             systemHyperTrigger: settings.systemHyperTrigger,
+            darkModeOnDoNotDisturbKey: settings.darkModeOnDoNotDisturbKey,
             namedModes: resolved?.namedModes,
             force: force,
             preservingRegistrations: resolved?.preservingRegistrations == true

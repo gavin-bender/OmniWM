@@ -53,6 +53,7 @@ final class WMController {
     var configScriptDiagnostic: String?
     private(set) var hotkeyRegistrationFailures: [HotkeyCommand: HotkeyRegistrationFailureReason] = [:]
     private(set) var systemHyperTriggerFailure: SystemHyperTriggerFailure?
+    private(set) var doNotDisturbKeyRemapFailure: DoNotDisturbKeyRemapFailure?
     private(set) var windowSwitcherInputAvailable = false
     var keyboardModeKind = KeyboardModeKind.normal
     @ObservationIgnored var scriptFocusObservers = ConfigScriptFocusObservers()
@@ -480,6 +481,7 @@ extension WMController {
     func refreshHotkeyFailureSnapshots() {
         hotkeyRegistrationFailures = hotkeys.registrationFailures
         systemHyperTriggerFailure = hotkeys.systemHyperTriggerFailure
+        doNotDisturbKeyRemapFailure = hotkeys.doNotDisturbKeyRemapFailure
         windowSwitcherInputAvailable = hotkeys.isWindowSwitcherAvailable
     }
 

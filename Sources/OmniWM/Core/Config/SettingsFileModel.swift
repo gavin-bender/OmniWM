@@ -44,6 +44,7 @@ struct SettingsFileModel: Codable, Equatable {
         var hotkeysEnabled: Bool
         var systemHyperTrigger: SystemHyperTrigger
         var hyperKeyModifiers: HyperKeyModifiers
+        var darkModeOnDoNotDisturbKey: Bool?
         var defaultLayoutType: LayoutType
         var preventSleepEnabled: Bool
         var updateChecksEnabled: Bool
@@ -81,6 +82,7 @@ extension SettingsFileModel.General {
             hotkeysEnabled: export.hotkeysEnabled,
             systemHyperTrigger: export.systemHyperTrigger,
             hyperKeyModifiers: export.hyperKeyModifiers,
+            darkModeOnDoNotDisturbKey: export.darkModeOnDoNotDisturbKey,
             defaultLayoutType: export.defaultLayoutType,
             preventSleepEnabled: export.preventSleepEnabled,
             updateChecksEnabled: export.updateChecksEnabled,
@@ -248,6 +250,7 @@ extension SettingsFileModel {
             hotkeyBindings: hotkeys,
             systemHyperTrigger: general.systemHyperTrigger,
             hyperKeyModifiers: general.hyperKeyModifiers,
+            darkModeOnDoNotDisturbKey: general.darkModeOnDoNotDisturbKey ?? false,
             workspaceBar: workspaceBar,
             island: island,
             scratchpads: scratchpads,

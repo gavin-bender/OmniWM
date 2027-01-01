@@ -349,6 +349,7 @@ extension SettingsSearchIndex {
         setting("Template Placeholders", section: .appTheming),
         setting("Controls", section: .hotkeys, anchor: "Controls"),
         setting("System Hyper Trigger", section: .hotkeys, anchor: "System Hyper Trigger"),
+        setting("Do Not Disturb Key Toggles Dark Mode", section: .hotkeys, anchor: "Do Not Disturb Key Toggles Dark Mode"),
         setting("Request Permission", section: .hotkeys, anchor: "Request Permission"),
         setting(
             "Pause Palette Paste During Secure Input",

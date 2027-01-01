@@ -153,6 +153,21 @@ final class SettingsFileModelTests: XCTestCase {
     }
 
     @MainActor
+    func testDarkModeOnDoNotDisturbKeyDefaultsOffAndRoundTrips() throws {
+        let settings = makeSettingsStore()
+        XCTAssertFalse(settings.darkModeOnDoNotDisturbKey)
+
+        settings.darkModeOnDoNotDisturbKey = true
+        let data = try SettingsLuauDocument.initialSource(settings.toExport())
+        settings.darkModeOnDoNotDisturbKey = false
+        settings.applyExport(try SettingsLuauDocument(data).export)
+        XCTAssertTrue(settings.darkModeOnDoNotDisturbKey)
+
+        settings.applyExport(try SettingsLuauDocument(Data("return {}".utf8)).export)
+        XCTAssertFalse(settings.darkModeOnDoNotDisturbKey)
+    }
+
+    @MainActor
     func testSecureInputExplanationDefaultsOnAndRoundTrips() throws {
         let settings = makeSettingsStore()
         XCTAssertTrue(settings.showSecureInputExplanation)
